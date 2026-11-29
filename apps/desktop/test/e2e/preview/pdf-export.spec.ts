@@ -37,7 +37,7 @@ for (const theme of themes) for (const source of ['Markdown', 'Web Reader'] as c
         dialog.showSaveDialog = (async () => ({ canceled: false, filePath: target })) as typeof dialog.showSaveDialog;
       }, target);
       await openApplicationMenu(f.page, 'File');
-      await f.page.getByRole('menuitem', { name: 'Export as PDF…', exact: true }).click();
+      await f.page.getByRole('menuitem', { name: 'Save as PDF…', exact: true }).click();
       await expect.poll(() => readFile(target).then(data => data.subarray(0, 5).toString()).catch(() => ''), { timeout: 20_000 }).toBe('%PDF-');
       await expect(original).toHaveAttribute('aria-selected', 'true');
 

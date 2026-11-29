@@ -1,3 +1,4 @@
+import { hint } from '../shell/shortcut-hint';
 /**
  * The vocabulary between the workspace and the DOCX engine. Nothing here imports
  * the engine, so sessions, the toolbar and their tests never load it.
@@ -58,9 +59,9 @@ export interface DocxEngine {
 
 /** Toolbar controls, named by the engine's public slot ids. */
 export const DOCX_TOGGLES = [
-  { id: 'text.bold', label: 'Bold (Ctrl+B)' },
-  { id: 'text.italic', label: 'Italic (Ctrl+I)' },
-  { id: 'text.underline', label: 'Underline (Ctrl+U)' },
+  { id: 'text.bold', label: hint('Bold', 'CmdOrCtrl+B') },
+  { id: 'text.italic', label: hint('Italic', 'CmdOrCtrl+I') },
+  { id: 'text.underline', label: hint('Underline', 'CmdOrCtrl+U') },
   { id: 'text.strike', label: 'Strikethrough' },
 ] as const;
 export const DOCX_SCRIPTS = [
@@ -80,8 +81,8 @@ export const DOCX_LISTS = [
   { id: 'list.indent', label: 'Increase indent' },
 ] as const;
 export const DOCX_HISTORY = [
-  { id: 'history.undo', label: 'Undo (Ctrl+Z)' },
-  { id: 'history.redo', label: 'Redo (Ctrl+Y)' },
+  { id: 'history.undo', label: hint('Undo', 'CmdOrCtrl+Z') },
+  { id: 'history.redo', label: hint('Redo', 'CmdOrCtrl+Shift+Z') },
 ] as const;
 export const DOCX_EXTRAS = [
   { id: 'format.clear', label: 'Clear formatting' },

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { hint } from '../shell/shortcut-hint';
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, tick, untrack } from 'svelte';
   import { VList, type VListHandle } from 'virtua/svelte';
   import type { AppActions } from '../ports/ui-actions';
@@ -31,7 +33,7 @@
   const token = crypto.randomUUID();
   const separator = $derived(tab.path.includes('\\') && !tab.path.includes('/') ? '\\' : '/');
   const join = (folder: string, name: string) => `${folder.replace(/[\\/]+$/, '')}${separator}${name}`;
-  const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+  const message = errorReason;
 
   let listing = $state<FolderListing | null>(null);
   let loadError = $state(''), error = $state(''), loading = $state(false);
@@ -206,12 +208,16 @@
     if (surface) resize.observe(surface);
     if (listElement) resize.observe(listElement);
     const propertiesRequest = (event: Event) => { if (active) showProperties((event as CustomEvent<string>).detail); };
+    // View ▸ Find on a folder tab is the folder's own search, as the key is.
+    const findRequest = () => { if (active && focused) openSearch(); };
+    window.addEventListener('setdown:folder-find', findRequest);
     window.addEventListener('setdown:folder-properties', propertiesRequest);
     window.addEventListener('setdown:explorer-command', command);
     window.addEventListener('setdown:focus-folder', focusRequest);
     window.addEventListener('focus', windowFocus);
     window.addEventListener(FILE_DRAG_END, clearDrop);
     return () => {
+      window.removeEventListener('setdown:folder-find', findRequest);
       closeMenu(); marqueeStop();
       window.removeEventListener(FILE_DRAG_END, clearDrop);
       stopChanges(); stopProgress(); desktop.files.watch(token, null); resize.disconnect();
@@ -750,17 +756,17 @@
             else if (event.key === 'ArrowDown' || event.key === 'Enter') { event.preventDefault(); if (paths[0]) { select(paths[0]); } listElement?.focus({ preventScroll: true }); }
           }} />
       {/if}
-      <button class="folder-icon-button" type="button" aria-label="Search" title="Search (Ctrl+F)" aria-pressed={filterOpen} onclick={() => { if (filterOpen) closeSearch(); else openSearch(); }}>
+      <button class="folder-icon-button" type="button" aria-label="Search" title={hint('Search this folder', 'CmdOrCtrl+F')} aria-pressed={filterOpen} onclick={() => { if (filterOpen) closeSearch(); else openSearch(); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.5 15.5 4.5 4.5"/></svg>
       </button>
-      <button class="folder-icon-button" type="button" aria-label={grid ? 'List view' : 'Grid view'} title={grid ? 'List view (Ctrl+1)' : 'Grid view (Ctrl+2)'}
+      <button class="folder-icon-button" type="button" aria-label={grid ? 'List view' : 'Grid view'} title={grid ? hint('List view', 'CmdOrCtrl+1') : hint('Grid view', 'CmdOrCtrl+2')}
         onclick={() => setView({ layout: grid ? 'list' : 'grid' })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={grid ? 'M4 6h16M4 12h16M4 18h16' : 'M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z'}/></svg>
       </button>
-      <button class="folder-icon-button" type="button" aria-label="New Folder" title="New Folder (Ctrl+Shift+N)" disabled={!listing?.writable || inTrash} onclick={() => { creating = 'directory'; }}>
+      <button class="folder-icon-button" type="button" aria-label="New Folder" title={hint('New folder', 'CmdOrCtrl+Shift+N')} disabled={!listing?.writable || inTrash} onclick={() => { creating = 'directory'; }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h6l2 2h10v11H3zM12 11v6m-3-3h6"/></svg>
       </button>
-      <button class="folder-icon-button optional" type="button" aria-label={tab.view.showHidden ? 'Hide Hidden Files' : 'Show Hidden Files'} title="Hidden files (Ctrl+H)"
+      <button class="folder-icon-button optional" type="button" aria-label={tab.view.showHidden ? 'Hide Hidden Files' : 'Show Hidden Files'} title={hint(tab.view.showHidden ? 'Hide hidden files' : 'Show hidden files', 'CmdOrCtrl+H')}
         aria-pressed={tab.view.showHidden} onclick={() => setView({ showHidden: !tab.view.showHidden })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.75"/>{#if !tab.view.showHidden}<path d="M4 20 20 4"/>{/if}</svg>
       </button>
@@ -952,13 +958,13 @@
   .folder-crumbs span { color: var(--app-muted-text); opacity: .6; }
   .folder-icon-button { display: grid; place-items: center; flex: 0 0 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--app-muted-text); cursor: pointer; }
   .folder-icon-button:hover, .folder-icon-button[aria-pressed="true"] { background: var(--app-hover); color: var(--app-text); }
-  .folder-icon-button:disabled { opacity: .35; cursor: default; }
+  .folder-icon-button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .folder-icon-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .folder-text-button { flex: 0 0 auto; height: 28px; padding: 0 10px; border: 1px solid var(--app-border); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-  .folder-text-button:disabled { opacity: .4; cursor: default; }
+  .folder-text-button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .narrow .folder-icon-button.optional { display: none; }
   .folder-filter { flex: 1 1 120px; min-width: 70px; max-width: 240px; height: 26px; padding: 0 8px; border: 1px solid var(--app-border); border-radius: 5px; background: var(--app-canvas); color: inherit; font: inherit; }
-  .folder-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 12px; color: #b94f4f; border-bottom: 1px solid var(--app-border); overflow-wrap: anywhere; }
+  .folder-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 12px; color: var(--app-danger-text); border-bottom: 1px solid var(--app-border); overflow-wrap: anywhere; }
   .folder-error button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 16px; }
   /* A column flex box gives the virtual list a definite height whether or not
      the optional create row or empty message is present. */
@@ -1008,10 +1014,10 @@
   .picker-name span { color: var(--app-muted-text); }
   .picker-name input, .folder-picker-bar select { min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-canvas); color: inherit; font: inherit; }
   .picker-name input { flex: 1; }
-  .picker-name input[aria-invalid="true"] { border-color: #b94f4f; }
+  .picker-name input[aria-invalid="true"] { border-color: var(--app-danger-text); }
   .folder-picker-bar select { max-width: 100%; }
   .picker-feedback { flex: 1 1 80px; min-width: 0; overflow: hidden; color: var(--app-muted-text); text-overflow: ellipsis; white-space: nowrap; }
   .folder-picker-bar button { flex: 0 0 auto; height: 30px; padding: 0 14px; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-canvas); color: inherit; font: inherit; cursor: pointer; }
   .folder-picker-bar button.primary { border-color: transparent; background: var(--app-accent); color: var(--app-accent-text, #fff); }
-  .folder-picker-bar button:disabled { opacity: .45; cursor: default; }
+  .folder-picker-bar button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
 </style>

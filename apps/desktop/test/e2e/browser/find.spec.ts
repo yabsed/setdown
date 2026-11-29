@@ -120,7 +120,7 @@ test('web find follows tab lifetime and app zoom without changing page bounds', 
       .find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL().includes('browser-find-overlay=1'))!.getBounds());
     expect(bounds.y).toBe(Math.round((bar.y + bar.height + 2) * 1.3));
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(Math.round((bar.x + bar.width) * 1.3));
-    await panel.getByRole('button', { name: 'Close web search' }).click();
+    await panel.getByRole('button', { name: 'Close find' }).click();
     await expect.poll(() => findOverlayVisible(f.app)).toBe(false);
     await openFromPage(f);
     await f.page.getByRole('button', { name: 'Reload page', exact: true }).click();

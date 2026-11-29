@@ -41,7 +41,7 @@ test('Git activity badge counts pending resources and refreshes without opening 
     await icon.click();
     const changed = window.locator('.scm-group').filter({ has: window.getByText('CHANGES', { exact: true }) });
     const staged = window.locator('.scm-group').filter({ has: window.getByText('STAGED CHANGES', { exact: true }) });
-    await changed.getByRole('button', { name: 'Stage All', exact: true }).click();
+    await changed.getByRole('button', { name: 'Stage All Changes', exact: true }).click();
     await expect(staged.locator('.git-change-open')).toHaveCount(2);
     await expect(badge).toHaveText('2');
     await writeFile(documentPath, '# Changed again\n');
@@ -49,7 +49,7 @@ test('Git activity badge counts pending resources and refreshes without opening 
     await changed.getByRole('button', { name: 'Collapse CHANGES' }).click();
     await expect(badge).toHaveText('3');
     await changed.getByRole('button', { name: 'Expand CHANGES' }).click();
-    await changed.getByRole('button', { name: 'Stage All', exact: true }).click();
+    await changed.getByRole('button', { name: 'Stage All Changes', exact: true }).click();
     await expect(changed.locator('.git-change-open')).toHaveCount(0);
     await expect(badge).toHaveText('2');
     await window.getByRole('textbox', { name: 'Commit message' }).fill('both documents');

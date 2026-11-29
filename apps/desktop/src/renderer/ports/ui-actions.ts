@@ -100,8 +100,12 @@ export type AppActions = BrowserActions & TerminalActions & FolderActions & {
   cancelProjectGit(): void;
   dismissProjectGitNotice(): void;
   toggleSurface(): void;
-  /** Writes the focused document as a PDF: Markdown through its preview, Office files through a print layout. */
-  exportPdf(): void;
+  /**
+   * "Save as PDF", the one command behind the address-bar button, File ▸ Save as PDF… and each surface's menu.
+   * A document tab: Markdown through its preview, Office files through a print layout. A web tab (by its
+   * id, focused or not): the page as it prints, its article in reader mode, or the PDF file it shows.
+   */
+  saveAsPdf(tabId?: string): void;
   openTable(): void;
   openLink(): void;
   submitTable(): void;

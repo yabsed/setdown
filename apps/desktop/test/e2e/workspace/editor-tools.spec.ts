@@ -126,7 +126,7 @@ test('F1 and the menu at the cursor open the app’s command list in the editor 
       await list.getByRole('searchbox').press('Escape'); await expect(list).toBeHidden();
       await page.keyboard.press('Shift+F10');
       const menu = page.getByRole('dialog', { name: 'Actions here', exact: true });
-      await menu.getByRole('option', { name: /All Commands…/ }).click();
+      await menu.getByRole('option', { name: /Commands…/ }).click();
       await expect(list).toBeVisible();
       await list.getByRole('searchbox').press('Escape'); await expect(list).toBeHidden();
     }

@@ -148,5 +148,5 @@
     cursor: pointer;
   }
   .side-view-menu button:hover:not(:disabled), .side-view-menu button:focus-visible { background: var(--app-hover); outline: 0; }
-  .side-view-menu button:disabled { color: var(--app-subtle-text); opacity: .48; cursor: default; }
+  .side-view-menu button:disabled { color: var(--app-subtle-text); opacity: var(--app-disabled-opacity, .4); cursor: default; }
 </style>

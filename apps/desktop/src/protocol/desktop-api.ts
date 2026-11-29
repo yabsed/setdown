@@ -311,6 +311,7 @@ export type AppCommand = 'reload-document' | 'image:undo' | 'image:redo' | 'offi
   | 'reader-select-all'
   | 'new-web-tab'
   | 'new-folder-tab'
+  | 'new-terminal'
   | 'reopen-web-tab'
   | 'clear-browsing-data'
   | 'focus-location'
@@ -346,7 +347,8 @@ export type MarkTexApi = {
   saveReadingPosition(record: import('../core/reading/reading-position').ReadingRecord): void;
   flushReadingPositions(): void;
   readPdfRange(path: string, begin: number, end: number, version: DiskVersion): Promise<Uint8Array>;
-  showPdfSelectionMenu(path: string, selection: string): Promise<void>;
+  /** Shows a PDF's menu for the text selected in it (which may be none); resolves with the row chosen, for the rows the reader itself carries out. */
+  showPdfMenu(path: string, selection: string): Promise<import('../core/reading/reading-menu').ReadingMenuCommand | null | void>;
   imageEdit: import('./image-edit').ImageEditApi;
   docxEdit: import('./docx-edit').DocxEditApi;
   pptxEdit: import('./pptx-edit').PptxEditApi;

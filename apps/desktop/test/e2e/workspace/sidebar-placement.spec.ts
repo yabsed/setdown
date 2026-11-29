@@ -133,7 +133,7 @@ test('with two groups the side panel opens in the focused group, as every other 
 
     // Terminal: a new session, and a row of the list, show in the focused group.
     await panel(page, 'Terminal').click();
-    await page.getByRole('button', { name: 'New terminal session' }).click();
+    await page.getByRole('region', { name: 'Terminal sessions' }).locator('header').getByRole('button', { name: 'New terminal', exact: true }).click();
     await expect(selected(left)).toHaveText(/Terminal 1/);
     await expect(page.locator('.terminal-content:not(.inactive) .xterm')).toBeVisible();
     await besideUntouched();

@@ -170,7 +170,7 @@ test('terminal find searches scrollback, wrapped and Korean text without writing
     const id = await surface.getAttribute('data-terminal-id');
     await page.evaluate(id => window.marktex.terminal.write(id!, 'cat output.txt\r'), id);
     await expect(count).toHaveText(/\/ 6$/);
-    await surface.getByRole('button', { name: 'Close terminal search' }).click(); await expect(input).toBeFocused();
+    await surface.getByRole('button', { name: 'Close find' }).click(); await expect(input).toBeFocused();
     await expect(surface.getByRole('button', { name: 'Find in terminal', exact: true })).toHaveCount(0);
     await input.press('Control+f'); await expect(find).toBeFocused();
     const bounds = (await surface.boundingBox())!, panel = (await surface.locator('.terminal-find').boundingBox())!;

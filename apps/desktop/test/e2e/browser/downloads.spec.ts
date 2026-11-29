@@ -26,8 +26,8 @@ test('downloads expose native progress and controls, retain completed files acro
     await expect(report).toHaveAttribute('data-state', 'completed');
     expect(await readFile(path.join(f.root, 'report.txt'), 'utf8')).toBe('Downloaded by Setdown.');
     await report.getByRole('button', { name: 'Open download: report.txt', exact: true }).click();
-    await report.getByRole('button', { name: 'Show download in folder: report.txt', exact: true }).click();
-    // "Show in folder" opens a Setdown folder tab with the download selected, not the system file manager.
+    await report.getByRole('button', { name: 'Reveal download in folder tab: report.txt', exact: true }).click();
+    // "Reveal in folder tab" opens a Setdown folder tab with the download selected, not the system file manager.
     const folderTab = f.page.getByRole('tab', { name: path.basename(f.root), exact: false });
     await expect(folderTab).toHaveAttribute('aria-selected', 'true');
     await expect(f.page.locator('.folder-content:not(.inactive) .folder-row[aria-selected="true"] .folder-label')).toHaveText('report.txt');

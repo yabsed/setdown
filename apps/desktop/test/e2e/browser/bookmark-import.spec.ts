@@ -12,7 +12,7 @@ test('bookmark HTML imports folders atomically, pages beyond 100, survives resta
     await writeFile(file, '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>한글 Folder</H3><DL>' + Array.from({ length: 205 }, (_, i) => `<DT><A HREF="https://example.com/${i}">Bookmark ${i}</A>`).join('') + `<DT><A HREF="${url}">Same URL, separate folder</A><DT><A HREF="javascript:alert(1)">Skip</A></DL></DL>`);
     await f.app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog;
-      dialog.showMessageBox = (async (_owner, options) => { if (!options?.message?.includes('206')) throw Error('Import preview count is wrong'); return { response: 0, checkboxChecked: false }; }) as typeof dialog.showMessageBox;
+      dialog.showMessageBox = (async (_owner, options) => { if (!options?.message?.includes('206')) throw Error('Import preview count is wrong'); return { response: 1, checkboxChecked: false }; }) as typeof dialog.showMessageBox;
     }, file);
     const result = await f.page.evaluate(() => window.marktex.browser.importBookmarks());
     expect(result).toMatchObject({ added: 206, skipped: 1 });
@@ -48,7 +48,7 @@ test('bookmarks export as the HTML file other browsers import, and import back w
     await writeFile(source, '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>읽을 것 &amp; 문서</H3><DL><DT><A HREF="https://example.com/a?x=1&amp;y=2">첫 문서</A><DT><H3>Nested</H3><DL><DT><A HREF="https://example.com/deep">Deep</A></DL></DL></DL>');
     await f.app.evaluate(({ dialog }, files) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [(globalThis as { importFrom?: string }).importFrom ?? files.source] })) as typeof dialog.showOpenDialog;
-      dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox;
+      dialog.showMessageBox = (async (_owner: unknown, options: Electron.MessageBoxOptions) => ({ response: Math.max(0, options.buttons!.indexOf('Import')), checkboxChecked: false })) as typeof dialog.showMessageBox;
       dialog.showSaveDialog = (async (_owner: unknown, options: Electron.SaveDialogOptions) => {
         if (!/^bookmarks_\d{4}_\d{2}_\d{2}\.html$/.test(String(options.defaultPath))) throw Error(`Unexpected default name: ${options.defaultPath}`);
         return { canceled: false, filePath: files.exported };

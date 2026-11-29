@@ -255,7 +255,7 @@ test('file URLs and web addresses replace the current tab, including PDFs outsid
     const reader = f.page.getByRole('region', { name: 'PDF reader', exact: true });
     await expect(reader).toHaveAttribute('data-pdf-pages', '2');
     await expect(reader.getByRole('combobox', { name: 'PDF zoom' })).toHaveValue('1.2');
-    await expect(f.page.getByRole('button', { name: 'Reset pdf zoom', exact: true })).toHaveText('120%');
+    await expect(f.page.getByRole('button', { name: 'Reset PDF zoom', exact: true })).toHaveText('120%');
     await expect(reader.locator('[data-page-number="1"] .textLayer')).toContainText('PDF page 1');
     await expect.poll(() => f.app.evaluate(({ webContents }, id) => !!webContents.fromId(id), contentsId)).toBe(false);
     await go(pathToFileURL(image).href);

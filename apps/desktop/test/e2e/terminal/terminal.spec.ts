@@ -253,7 +253,7 @@ for (const direction of ['right', 'down'] as const) test(`terminal tabs split ${
     const list = page.getByRole('region', { name: 'Terminal sessions' });
     await expect(list).toBeVisible();
     await expect(list.locator('.session')).toHaveCount(1);
-    await list.getByRole('button', { name: 'New terminal session' }).click();
+    await list.locator('header').getByRole('button', { name: 'New terminal', exact: true }).click();
     await expect(page.getByRole('tab', { name: /^Terminal \d/ })).toHaveCount(2);
     await expect(list.locator('.session')).toHaveCount(2);
     await run(input(page), 'exit 7');
@@ -283,7 +283,7 @@ test('terminal list opens without creating a process; a terminal tab uses projec
     const list = page.getByRole('region', { name: 'Terminal sessions' });
     await expect(list).toContainText('No open terminals.');
     await expect(page.locator('.terminal-surface')).toHaveCount(0);
-    await list.getByRole('button', { name: 'New terminal session' }).click();
+    await list.locator('header').getByRole('button', { name: 'New terminal', exact: true }).click();
     await expect(page.getByRole('tab', { name: /^Terminal \d/ })).toBeVisible();
     await run(input(page), 'printf "%s" "$$" > shell-pid.txt; pwd > project-cwd.txt');
     await expect.poll(() => readFile(path.join(root, 'project-cwd.txt'), 'utf8').catch(() => '')).toBe(root + '\n');

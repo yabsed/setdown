@@ -140,6 +140,8 @@ test('compact address panels own input above live pages and work for Markdown, f
     const originalWidth = (await address.boundingBox())!.width;
     await width(1000);
     await expect.poll(async () => (await address.boundingBox())!.width).toBeGreaterThan(originalWidth + 50);
+    const savePdf = bar.getByRole('button', { name: 'Save as PDF', exact: true });
+    await expect(savePdf).toBeVisible();
     await bar.screenshot({ path: test.info().outputPath('expanded-address.png') });
     // A medium pane still has room for an editable address, including at the
     // app zoom used by the compact desktop toolbar.
@@ -147,6 +149,9 @@ test('compact address panels own input above live pages and work for Markdown, f
     await width(500);
     await expect(address).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Open address and search' })).toBeHidden();
+    // The address outranks the Save as PDF button: the button leaves a pane this narrow, and File ▸ Save as PDF… remains.
+    await expect(savePdf).toBeHidden();
+    expect((await f.page.evaluate(() => window.marktex.getApplicationMenu('application-menu-file'))).find(row => row.id === 'menu-export-pdf')?.enabled).toBe(true);
     await address.focus();
     const inputStyle = await address.evaluate(element => {
       const style = getComputedStyle(element);

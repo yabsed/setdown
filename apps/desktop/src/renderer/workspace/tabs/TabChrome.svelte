@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from '../../shell/shortcut-hint';
   import { tabScroll } from './tab-scroll';
   import { tick } from 'svelte';
   import { view } from '../workspace-view.svelte';
@@ -178,16 +179,16 @@ import type { AppActions } from '../../ports/ui-actions';
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H5v18h14V9M13 3v6h6M13 3l6 6M8 15h8m-3-3 3 3-3 3"/></svg>
       </button>
     {/if}
-    <button class="new-resource-button new-tab-button" type="button" title="New Markdown document (Ctrl/Cmd+N)" aria-label="New document" onclick={() => { actions.focusGroup(groupId); actions.newDocument(); }}>
+    <button class="new-resource-button new-tab-button" type="button" title={hint('New document', 'CmdOrCtrl+N')} aria-label="New document" onclick={() => { actions.focusGroup(groupId); actions.newDocument(); }}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6M13 3v5h5M13 3l5 5v3M8 12h4M8 16h2M18 14v7M14.5 17.5h7"/></svg>
     </button>
-    <button class="new-resource-button new-web-tab-button" type="button" title="New web tab (Ctrl/Cmd+T)" aria-label="New web tab" onclick={() => { actions.focusGroup(groupId); actions.newWebTab(); }}>
+    <button class="new-resource-button new-web-tab-button" type="button" title={hint('New web tab', 'CmdOrCtrl+T')} aria-label="New web tab" onclick={() => { actions.focusGroup(groupId); actions.newWebTab(); }}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 10a8 8 0 1 0-9 9M3 11h15M11 3c-3 4-3 12 0 16M11 3c1.5 2 2.3 4.5 2.4 7M18 14v7M14.5 17.5h7"/></svg>
     </button>
     <button class="new-resource-button new-terminal-tab-button" type="button" title="New terminal" aria-label="New terminal" onclick={() => actions.newTerminal(groupId)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7M6 8l4 4-4 4M18 14v7M14.5 17.5h7"/></svg>
     </button>
-    <button class="new-resource-button new-folder-tab-button" type="button" title="New folder tab (Ctrl/Cmd+Shift+E)" aria-label="New folder tab" onclick={() => actions.newFolderTab(groupId)}>
+    <button class="new-resource-button new-folder-tab-button" type="button" title={hint('New folder tab', 'CmdOrCtrl+Shift+E')} aria-label="New folder tab" onclick={() => actions.newFolderTab(groupId)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 20H3.5V5.5h6l2 2.5h9V12M18 14v7M14.5 17.5h7"/></svg>
     </button>
   </div>

@@ -8,7 +8,7 @@ import type { AppActions } from '../ports/ui-actions';
 <section class="terminal-list" aria-label="Terminal sessions">
   <header class="side-view-title">
     <span>TERMINALS</span>
-    <button aria-label="New terminal session" title="New terminal" onclick={() => actions.newTerminal()}>
+    <button aria-label="New terminal" title="New terminal" onclick={() => actions.newTerminal()}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
   </header>
@@ -26,7 +26,7 @@ import type { AppActions } from '../ports/ui-actions';
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 6 6 6-6 6M13 18h6"/></svg>
         <span class="name">{tab.title}{tab.exited ? ' (exited)' : ''}</span><small>{tab.cwd || 'Starting…'}</small>
       </button>
-      <button class="kill" title="End terminal process" aria-label={`Close terminal ${tab.title}`} onclick={() => actions.closeTerminalSession(tab.id)}>
+      <button class="kill" title="Close terminal (ends its process)" aria-label={`Close terminal ${tab.title}`} onclick={() => actions.closeTerminalSession(tab.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>

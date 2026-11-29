@@ -17,6 +17,10 @@ import type { AppActions } from '../../ports/ui-actions';
   import { stepSuggestion } from './suggestion-selection';
   import { scrollSideways } from '../tabs/tab-scroll';
   import { hangulContinuation } from './hangul-continuation';
+  import { hint, keys } from '../../shell/shortcut-hint';
+  import { SAVE_AS_PDF } from '../../../core/ui/command-names';
+  import { errorReason } from '../../../core/ui/error-reason';
+  import { canSaveWebPdf } from '../../../core/browser/browser-state';
   let { actions, groupId }: { actions: AppActions; groupId: string } = $props();
   const group = $derived(view.groups.find(g => g.id === groupId));
   const tab = $derived(view.tabs.find(t => t.id === group?.activeId));
@@ -61,7 +65,8 @@ import type { AppActions } from '../../ports/ui-actions';
   const passwords = $derived(tab ? browser.passwords[tab.id] ?? null : null);
   const media = $derived(view.mediaTabs.find(item => item.id === tab?.id));
   const office = $derived(!review && media?.document.kind === 'office');
-  const exporting = $derived(!!tab && !!view.pdfExports[tab.id]);
+  // A web tab can be saved as a PDF: the page as it prints, its article in reader mode, or the PDF it shows.
+  const webPdf = $derived(!!web && canSaveWebPdf(web));
   const zoomScope = $derived(tab?.kind === 'terminal' && !review ? 'terminal' : 'text');
   const folder = $derived(!review && tab?.kind === 'folder');
   const zoomId = $derived(tab?.id);
@@ -74,6 +79,9 @@ import type { AppActions } from '../../ports/ui-actions';
     ? !!project.gitDiff && isMarkdownPath(project.gitDiff.filePath)
       && project.gitDiff.originalText !== null && project.gitDiff.modifiedText !== null
     : markdown);
+  const modeLabel = $derived(project.gitDiffActive && project.gitDiff
+    ? project.gitDiffMode === 'rendered' ? 'View Source Diff' : 'View Rendered Diff'
+    : view.surface === 'viewer' ? 'Switch to Editor' : 'Switch to Reader');
   const canInsert = $derived(project.gitDiffActive
     ? project.gitDiffMode === 'source' && !!project.gitDiff && !project.gitDiff.staged && !project.gitDiff.history
       && project.gitDiff.originalText !== null && project.gitDiff.modifiedText !== null
@@ -95,7 +103,7 @@ import type { AppActions } from '../../ports/ui-actions';
     if (url?.startsWith('http')) void actions.browserPlaces(url, 'bookmarks').then(rows => { if (web?.url === url) bookmarked = rows.some(p => p.url === url); }).catch(() => {});
   });
   let bar = $state<HTMLElement>(), controls = $state<HTMLElement>();
-  let compact = $state(false), panelMode = $state<'address' | null>(null);
+  let compact = $state(false), tight = $state(false), panelMode = $state<'address' | null>(null);
   let placement = $state(0);
   let popupToken = $state(crypto.randomUUID());
   let popupRequested = false;
@@ -194,7 +202,13 @@ import type { AppActions } from '../../ports/ui-actions';
     const laidOut = (element: Element) => { const style = getComputedStyle(element); return style.display !== 'none' && style.position !== 'absolute'; };
     const controlWidth = Array.from(controls.children).filter(element => element !== field && element instanceof HTMLElement && !element.hidden && !element.classList.contains('location-search') && laidOut(element))
       .reduce((sum, element) => sum + element.getBoundingClientRect().width + 3, 0);
-    const addressWidth = controls.clientWidth - controlWidth;
+    // The address outranks the Save as PDF button, which File and the tab's own menu also hold. In a narrow bar the
+    // button leaves first, so the field folds into the compact panel at the widths it did before the button was here.
+    const pdf = controls.querySelector<HTMLElement>('.save-pdf-button'), gap = pdf?.parentElement === controls ? 3 : 0;
+    const addressWidth = controls.clientWidth - controlWidth + (pdf && laidOut(pdf) ? pdf.getBoundingClientRect().width + gap : 0);
+    if (!pdf) tight = false;
+    else if (!tight && addressWidth - 28 - gap < 144) tight = true;
+    else if (tight && addressWidth - 28 - gap >= 160) tight = false;
     if (!compact && addressWidth < 120) compact = true;
     else if (compact && addressWidth >= 144) compact = false;
   }
@@ -232,21 +246,29 @@ import type { AppActions } from '../../ports/ui-actions';
   });
 </script>
 
-<div bind:this={bar} class="location-bar" data-group-id={groupId} data-location-panel={panelMode ?? undefined} class:compact class:loading={web?.loading}>
+{#snippet savePdf(id: string, disabled: boolean)}
+  {@const saving = !!view.pdfExports[id]}
+  <button class="location-icon save-pdf-button" type="button" disabled={disabled || saving} aria-busy={saving}
+    title={saving ? 'Saving PDF…' : SAVE_AS_PDF} aria-label={SAVE_AS_PDF} onclick={() => actions.saveAsPdf(id)}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 3v4h4M11.5 10.5v6M9 14l2.5 2.5L14 14"/></svg>
+  </button>
+{/snippet}
+
+<div bind:this={bar} class="location-bar" data-group-id={groupId} data-location-panel={panelMode ?? undefined} class:compact class:tight class:loading={web?.loading}>
   <div bind:this={controls} class="location-controls">
-  <button class="location-icon location-back" aria-label="Back" title="Back (Alt+Left)" disabled={!tab?.canGoBack || !!review} onclick={() => actions.navigateHistory(tab!.id, -1)}>
+  <button class="location-icon location-back" aria-label="Back" title={hint('Back', 'Alt+Left')} disabled={!tab?.canGoBack || !!review} onclick={() => actions.navigateHistory(tab!.id, -1)}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
-  <button class="location-icon" aria-label="Forward" title="Forward (Alt+Right)" disabled={!tab?.canGoForward || !!review} onclick={() => actions.navigateHistory(tab!.id, 1)}>
+  <button class="location-icon" aria-label="Forward" title={hint('Forward', 'Alt+Right')} disabled={!tab?.canGoForward || !!review} onclick={() => actions.navigateHistory(tab!.id, 1)}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5 7 7-7 7M5 12h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   {#if web}
-    <button class="location-icon location-reload" aria-label={web.loading ? 'Stop loading' : 'Reload page'} title={web.loading ? 'Stop loading' : 'Reload page'}
+    <button class="location-icon location-reload" aria-label={web.loading ? 'Stop loading' : 'Reload page'} title={web.loading ? 'Stop loading' : hint('Reload page', 'CmdOrCtrl+R')}
       onclick={event => actions.browserCommand(tab!.id, web.loading ? 'stop' : event.shiftKey ? 'reload-no-cache' : 'reload')}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={web.loading ? 'M6 6l12 12M18 6 6 18' : 'M21 3v5h-5M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'} fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
   {:else if tab && tab.kind !== 'terminal'}
-    <button class="location-icon location-reload" aria-label={folder ? 'Refresh folder' : 'Reload file'} title={folder ? 'Refresh folder (F5)' : tab.isUntitled ? 'Save this document before reloading' : 'Reload file (Ctrl/Cmd+R)'} disabled={tab.isUntitled} onclick={() => void actions.reloadLocalDocument(tab.id)}>
+    <button class="location-icon location-reload" aria-label={folder ? 'Refresh folder' : 'Reload file'} title={folder ? hint('Refresh folder', 'F5') : tab.isUntitled ? 'Save this document before reloading' : hint('Reload file', 'CmdOrCtrl+R')} disabled={tab.isUntitled} onclick={() => void actions.reloadLocalDocument(tab.id)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3v5h-5M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
   {/if}
@@ -284,11 +306,8 @@ import type { AppActions } from '../../ports/ui-actions';
     </button>
     </div>
     {#if web}
-      {#if web.pdf}
-        <button aria-label="Save PDF" title="Save PDF" onclick={() => actions.browserCommand(tab!.id, 'save')}>↓</button>
-      {:else}
-        <ExtensionActions {actions} tabId={tab!.id} />
-      {/if}
+      <!-- Extensions act on pages. A PDF read from the web is a document. -->
+      {#if !web.pdf}<ExtensionActions {actions} tabId={tab!.id} />{/if}
       <button class="location-icon" aria-label="Site controls" title="Site controls" disabled={!web.url.startsWith('http')}
         onclick={() => actions.browserCommand(tab!.id, 'site-info')}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 10h2v7h-2zm0-4h2v2h-2zm1-4a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 1.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17z"/></svg>
@@ -297,12 +316,6 @@ import type { AppActions } from '../../ports/ui-actions';
         aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark page'} title={bookmarked ? 'Remove bookmark' : 'Bookmark page'}
         disabled={!web.url.startsWith('http')} onclick={() => void actions.browserBookmark(web.url, web.title, !bookmarked)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.78 5.63L21 9.54l-4.5 4.38 1.06 6.19L12 17.19l-5.56 2.92 1.06-6.19L3 9.54l6.22-.91Z"/></svg>
-      </button>
-      <button class="location-icon reader-toggle" class:active={reading} aria-pressed={reading}
-        aria-label={reading ? 'Exit reader mode' : 'Enter reader mode'}
-        title={reading ? 'Exit reader mode' : 'Reader mode (Esc)'} disabled={!!web.pdf || !web.url.startsWith('http')}
-        onclick={() => reading ? actions.browserReaderExit(tab!.id, browser.readerPositions[tab!.id]) : actions.browserReaderEnter(tab!.id)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c4.75 0 8.27 3.13 9.66 6.35a1.62 1.62 0 0 1 0 1.3C20.27 15.87 16.75 19 12 19s-8.27-3.13-9.66-6.35a1.62 1.62 0 0 1 0-1.3C3.73 8.13 7.25 5 12 5Zm0 1.5c-4 0-7 2.63-8.28 5.45a.12.12 0 0 0 0 .1C5 14.87 8 17.5 12 17.5s7-2.63 8.28-5.45a.12.12 0 0 0 0-.1C19 9.13 16 6.5 12 6.5Zm0 2.25A3.25 3.25 0 1 1 12 15.25 3.25 3.25 0 0 1 12 8.75Zm0 1.5A1.75 1.75 0 1 0 12 13.75 1.75 1.75 0 0 0 12 10.25Z"/></svg>
       </button>
     {/if}
   {#if web && requests.length}
@@ -314,7 +327,7 @@ import type { AppActions } from '../../ports/ui-actions';
   {#if web && passwords}
     <button class="location-icon password-key" class:permission-request={!!passwords.save}
       aria-label={passwords.save ? `Save password for ${passwords.save.username || 'this login'}` : 'Fill a saved password'}
-      title={passwords.save ? `${passwords.save.update ? 'Update the saved password' : 'Save the password'} for ${passwords.save.origin}` : `${passwords.fill} saved ${passwords.fill === 1 ? 'password fits' : 'passwords fit'} this page (Ctrl+\\)`}
+      title={passwords.save ? `${passwords.save.update ? 'Update the saved password' : 'Save the password'} for ${passwords.save.origin}` : `${passwords.fill} saved ${passwords.fill === 1 ? 'password fits' : 'passwords fit'} this page (${keys('CmdOrCtrl+\\')})`}
       onclick={() => actions.browserCommand(tab!.id, 'passwords')}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9.5a4 4 0 1 1 3.87 5H10.5v2H8.25v2H5.5v-2.75l4.06-4.06A4 4 0 0 1 8 9.5Zm6-1.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z" transform="translate(1 0)"/></svg>
     </button>
@@ -332,8 +345,10 @@ import type { AppActions } from '../../ports/ui-actions';
     </button>
   {/if}
   {#if tab && browser.auth[tab.id]}
-    <button aria-label="Sign in to website" title={`Sign in to ${browser.auth[tab.id].origin}`}
-      onclick={() => { browser.authId = tab.id; }}>Sign in</button>
+    <button class="location-icon permission-request" aria-label="Sign in to website" title={`Sign in to ${browser.auth[tab.id].origin}`}
+      onclick={() => { browser.authId = tab.id; }}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5Z"/></svg>
+    </button>
   {/if}
   {#if tab && !web && tab.kind !== 'terminal' && !folder && !markdown && !review && !media && !isNotebookDocument(tab.path)}
     <DocumentLanguageStatus tabId={tab.id} />
@@ -341,20 +356,23 @@ import type { AppActions } from '../../ports/ui-actions';
   {#if tab && !web && !review && isNotebookDocument(tab.path)}
     <NotebookLanguageStatus tabId={tab.id} />
   {/if}
+  {#if web}
+    {@render savePdf(tab!.id, !webPdf)}
+    <button class="location-icon reader-toggle" class:active={reading} aria-pressed={reading}
+      aria-label={reading ? 'Exit reader mode' : 'Enter reader mode'}
+      title={hint(reading ? 'Exit reader mode' : 'Enter reader mode', 'CmdOrCtrl+E')} disabled={!!web.pdf || !web.url.startsWith('http')}
+      onclick={() => reading ? actions.browserReaderExit(tab!.id, browser.readerPositions[tab!.id]) : actions.browserReaderEnter(tab!.id)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c4.75 0 8.27 3.13 9.66 6.35a1.62 1.62 0 0 1 0 1.3C20.27 15.87 16.75 19 12 19s-8.27-3.13-9.66-6.35a1.62 1.62 0 0 1 0-1.3C3.73 8.13 7.25 5 12 5Zm0 1.5c-4 0-7 2.63-8.28 5.45a.12.12 0 0 0 0 .1C5 14.87 8 17.5 12 17.5s7-2.63 8.28-5.45a.12.12 0 0 0 0-.1C19 9.13 16 6.5 12 6.5Zm0 2.25A3.25 3.25 0 1 1 12 15.25 3.25 3.25 0 0 1 12 8.75Zm0 1.5A1.75 1.75 0 1 0 12 13.75 1.75 1.75 0 0 0 12 10.25Z"/></svg>
+    </button>
+  {/if}
   {#if focusedGroup}
     <div class="location-actions">
-      {#if office}
-        <button class="location-icon export-pdf-button" type="button" disabled={exporting} aria-busy={exporting}
-          title={exporting ? 'Saving PDF…' : 'Save as PDF'} aria-label="Save as PDF" onclick={actions.exportPdf}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 3v4h4M11.5 10.5v6M9 14l2.5 2.5L14 14"/></svg>
-        </button>
-      {/if}
       <button class="editor-action insert-table-button" class:review-editor-action={project.gitDiffActive} type="button" hidden={!canInsert}
         title="Insert table" aria-label="Insert table" onclick={actions.openTable}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.75A1.75 1.75 0 0 1 5.75 3h12.5A1.75 1.75 0 0 1 20 4.75v14.5A1.75 1.75 0 0 1 18.25 21H5.75A1.75 1.75 0 0 1 4 19.25V4.75Zm1.5 3.75h4.75v-4H5.75a.25.25 0 0 0-.25.25V8.5Zm6.25 0h6.75V4.75a.25.25 0 0 0-.25-.25h-6.5v4Zm-6.25 1.5v4h4.75v-4H5.5Zm6.25 0v4h6.75v-4h-6.75ZM5.5 15.5v3.75c0 .14.11.25.25.25h4.5v-4H5.5Zm6.25 4h6.5a.25.25 0 0 0 .25-.25V15.5h-6.75v4Z"/></svg>
       </button>
       <button class="editor-action insert-link-button" class:review-editor-action={project.gitDiffActive} type="button" hidden={!canInsert}
-        title="Insert URL (Ctrl/Cmd+K)" aria-label="Insert URL" onclick={actions.openLink}>
+        title={hint('Insert link', 'CmdOrCtrl+K')} aria-label="Insert link" onclick={actions.openLink}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 15.5 8 17a3.54 3.54 0 0 1-5-5l3-3a3.54 3.54 0 0 1 5 0 .75.75 0 0 1-1.06 1.06 2.04 2.04 0 0 0-2.88 0l-3 3a2.04 2.04 0 0 0 2.88 2.88l1.5-1.5A.75.75 0 1 1 9.5 15.5Zm5-7L16 7a3.54 3.54 0 0 1 5 5l-3 3a3.54 3.54 0 0 1-5 0 .75.75 0 0 1 1.06-1.06 2.04 2.04 0 0 0 2.88 0l3-3a2.04 2.04 0 0 0-2.88-2.88l-1.5 1.5A.75.75 0 1 1 14.5 8.5Zm1.03.97a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 0 1-1.06-1.06l5-5a.75.75 0 0 1 1.06 0Z"/></svg>
       </button>
       <button class="viewer-action toc-toggle" class:is-active={view.tocOpen} type="button"
@@ -363,15 +381,11 @@ import type { AppActions } from '../../ports/ui-actions';
         aria-label={view.tocOpen ? 'Close outline' : 'Open outline'} onclick={actions.toggleToc}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h2v2H4v-2Zm4 .25h12v1.5H8v-1.5ZM4 11h2v2H4v-2Zm4 .25h12v1.5H8v-1.5ZM4 16.5h2v2H4v-2Zm4 .25h12v1.5H8v-1.5Z"/></svg>
       </button>
+      {#if !project.gitDiffActive && tab && (office || (markdown && view.surface !== 'empty'))}{@render savePdf(tab.id, false)}{/if}
       <span class="location-action-divider" aria-hidden="true" hidden={project.gitDiffActive || !markdown}></span>
       <button class="mode-toggle" type="button"
         hidden={!canRender || (!project.gitDiffActive && view.surface === 'empty') || project.gitDiffLoading}
-        title={`${project.gitDiffActive && project.gitDiff
-          ? project.gitDiffMode === 'rendered' ? 'View Source Diff' : 'View Rendered Diff'
-          : view.surface === 'viewer' ? 'Switch to Editor' : 'Switch to Viewer'} (Ctrl/Cmd+E)`}
-        aria-label={project.gitDiffActive && project.gitDiff
-          ? project.gitDiffMode === 'rendered' ? 'View Source Diff' : 'View Rendered Diff'
-          : view.surface === 'viewer' ? 'Switch to Editor' : 'Switch to Viewer'} onclick={actions.toggleSurface}>
+        title={hint(modeLabel, 'CmdOrCtrl+E')} aria-label={modeLabel} onclick={actions.toggleSurface}>
         {#if project.gitDiffActive && project.gitDiff ? project.gitDiffMode === 'rendered' : view.surface === 'viewer'}
           <svg class="mode-icon is-visible" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.862 3.487a2.25 2.25 0 0 1 3.182 3.182L8.41 18.303a2 2 0 0 1-.878.507l-3.42 1.026 1.026-3.42a2 2 0 0 1 .507-.878L16.862 3.487Zm1.06 1.06L6.705 15.765a.5.5 0 0 0-.127.22l-.538 1.792 1.792-.538a.5.5 0 0 0 .22-.127L19.104 5.608a.75.75 0 0 0-1.182-1.06Z"/></svg>
         {:else}
@@ -391,7 +405,7 @@ import type { AppActions } from '../../ports/ui-actions';
   {/if}
   </div>
   {#if error || (browser.error && groupId === view.focusedGroupId)}
-    <span class="location-error" role="alert">{error || browser.error}<button aria-label="Dismiss browser error" onclick={() => { error = ''; browser.error = ''; }}>×</button></span>
+    <span class="location-error" role="alert">{errorReason(error || browser.error)}<button aria-label="Dismiss browser error" onclick={() => { error = ''; browser.error = ''; }}>×</button></span>
   {/if}
 </div>
 
@@ -401,10 +415,10 @@ import type { AppActions } from '../../ports/ui-actions';
   .location-bar { position: relative; z-index: 15; display: flex; align-items: center; gap: 3px; height: 34px; padding: 3px 9px; box-sizing: border-box; background: var(--app-chrome); border-bottom: 1px solid var(--app-border); color: var(--app-text); }
   .location-controls { display:flex; align-items:center; gap:3px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
   .location-search { margin-left:auto; }
-  .location-search[hidden], .compact .location-field { display:none; }
+  .location-search[hidden], .compact .location-field, .tight .save-pdf-button { display:none; }
   .location-field { position: relative; display: flex; flex: 1; width: 0; min-width: 0; }
   button { flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; min-width: 26px; height: 26px; cursor: pointer; font-size: 16px; }
-  button:hover { background: var(--app-hover); } button:disabled { opacity: .35; cursor: default; }
+  button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   input { width: 0; flex: 1; height: 25px; padding: 0 26px 0 9px; border: 1px solid transparent; border-radius: 5px; background: var(--app-canvas); color: inherit; font: 12px/1.4 var(--app-font-family); outline: none; text-overflow: ellipsis; }
   input:focus { border-color: var(--app-muted-text); }
   /* The links are the field's own text, drawn where the field draws it. */
@@ -419,7 +433,7 @@ import type { AppActions } from '../../ports/ui-actions';
   .location-clear[hidden] { display: none; }
   .location-clear:hover { color: var(--app-text); }
   .location-clear svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
-  .location-error { color: #b94f4f; }
+  .location-error { color: var(--app-danger-text); }
   .bookmarked { color: var(--app-text); }
   .loading { box-shadow: inset 0 -2px var(--app-muted-text); }
   .location-error { position: absolute; top: 34px; left: 10px; right: 10px; background: var(--app-chrome); padding: 8px; font-size: 12px; }
@@ -428,7 +442,7 @@ import type { AppActions } from '../../ports/ui-actions';
   .location-reload svg { width: 16px; height: 16px; }
   .bookmark-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
   .bookmark-toggle.bookmarked svg { fill: currentColor; }
-  .export-pdf-button svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .save-pdf-button svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .location-icon:hover, .location-icon.active, .location-icon.bookmarked { color: var(--app-text); }
   .location-icon.active { background: var(--app-hover); }
   .permission-request { color: var(--app-text); box-shadow: inset 0 0 0 1px var(--app-border); }

@@ -13,9 +13,9 @@ installed Python kernel.
 - Select a cell with its execution-count button. Shift-click selects a range; Ctrl/Cmd-click toggles a cell. In cell selection mode, Ctrl/Cmd+C/X/V copies, cuts and pastes whole cells, including metadata, attachments and outputs. Arrow keys move selection; Shift extends it; Delete removes the selected cells. Enter edits and Esc returns to cell selection.
 - Add code/Markdown cells from the notebook toolbar. Drag the dotted header handle
   to reorder the selected cells; the insertion line shows the destination. Cell controls move, duplicate,
-  delete, or change the cell type. Clear Output removes that cell's saved outputs.
+  delete, or change the cell type. Clear output removes that cell's saved outputs.
 - `Ctrl/Cmd+S`, Save As, Auto Save, unsaved-tab indicators and close confirmation
-  use the existing document workflow. `Ctrl/Cmd+F` searches sources, complete stored text outputs, or rendered Markdown text; case-sensitive and regular-expression modes are available. Replace All changes sources in one cell operation. The first Enter selects the first match; finding Markdown keeps its reader open and leaves focus in the search field.
+  use the existing document workflow. `Ctrl/Cmd+F` searches sources, complete stored text outputs, or rendered Markdown text; case-sensitive and regular-expression modes are available. Replace all changes sources in one cell operation. The first Enter selects the first match; finding Markdown keeps its reader open and leaves focus in the search field.
 - Text Undo belongs to the focused cell editor. The notebook toolbar's Undo/Redo
   buttons handle cell operations. Deleting and restoring a cell keeps its text
   history while the notebook remains open. Window transfer preserves the current
@@ -33,7 +33,7 @@ mounted offscreen. Long cells reserve their full height while Monaco renders onl
 one notebook viewport; its internal offset follows the outer scroll. Virtual views
 use Monaco's textarea input path to preserve ordinary input and IME across disposal. Offscreen
 outputs reserve their measured height. Input and output can be collapsed separately.
-Copy Output copies the full available text, and multi-format outputs offer a format
+Copy output copies the full available text, and multi-format outputs offer a format
 selector. These presentation choices do not rewrite saved output bundles.
 
 ## Run Python
@@ -243,7 +243,7 @@ The same command handler backs toolbar, context and keyboard actions.
   objects show their type instead of recursively inspecting arbitrary attributes.
 - Search uses a worker, debounces edits and terminates expressions exceeding two
   seconds. It finds text in offscreen/truncated outputs and shows a match excerpt.
-  Replace All rechecks every cell revision before changing any source. Regex replacement
+  Replace all rechecks every cell revision before changing any source. Regex replacement
   supports JavaScript capture substitutions; literal replacement keeps `$` unchanged.
 
 ## External notebook tools
@@ -258,7 +258,7 @@ sessions** stops local tool servers owned by this window. Closing the window or 
 also stops them. Jupyter configuration, trust state and runtime files have their own
 Setdown application-data directories.
 
-HTML, Markdown, script and PDF export run **nbconvert** on the current snapshot without
+**Save as HTML…**, **Save as Markdown…**, **Save as script…** and **Save as PDF…** run **nbconvert** on the current snapshot without
 executing cells or overwriting the notebook. Save dialogs choose a separate destination.
 Markdown image assets are copied to a companion folder; an existing asset folder is
 never silently overwritten. WebPDF uses nbconvert’s Chromium exporter and may download

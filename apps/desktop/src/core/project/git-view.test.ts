@@ -14,7 +14,7 @@ describe('the button under the commit message', () => {
     expect(gitPrimaryAction(view({ staged: 1 }), '  ')).toEqual({ label: 'Commit', title: 'Enter a commit message' });
     // A message without anything staged is one click away from a commit.
     expect(gitPrimaryAction(view({ unstaged: 3 }), 'fix')).toEqual({ label: 'Commit', title: 'Stage changes before committing',
-      reason: 'Nothing is staged yet.', remedy: { label: 'Stage All', request: { operation: 'stage', paths: [] } } });
+      reason: 'Nothing is staged yet.', remedy: { label: 'Stage All Changes', request: { operation: 'stage', paths: [] } } });
     expect(gitPrimaryAction(view({ unstaged: 3 }), '')).toEqual({ label: 'Commit', title: 'Stage changes before committing' });
     const conflicted = gitPrimaryAction(view({ staged: 1, conflicts: 1 }), 'fix');
     expect(conflicted).toMatchObject({ label: 'Commit', reason: expect.stringContaining('Resolve the conflicts') });

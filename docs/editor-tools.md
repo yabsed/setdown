@@ -1,7 +1,7 @@
 # Editor tools
 
-Open **File → Commands…** (`Ctrl/Cmd+Shift+P`) or the source editor's **Setdown:
-Search Commands…** context action. The palette combines Setdown commands with the
+Open **File → Commands…** (`Ctrl/Cmd+Shift+P`), or **Commands…** in the source
+editor's context menu (`F1`). It has the same name wherever it is offered. The palette combines Setdown commands with the
 installed Monaco actions, searches prefixes/substrings/fuzzy matches, and prefers
 recent successful commands. Unavailable commands show their reason. **Command
 help and examples**, **Inspect keyboard commands**, **Show effective settings for

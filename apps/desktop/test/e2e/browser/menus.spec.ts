@@ -54,7 +54,7 @@ for (const surface of ['text', 'notebook'] as const) test(`the ${surface} editor
     await f.page.screenshot({ path: test.info().outputPath(`monaco-context-menu-${surface}.png`) });
     // OS input must hit the shell menu in the part previously covered by the
     // native browser. CDP locator clicks alone would bypass that hit testing.
-    const action = surface === 'text' ? menu.getByRole('option', { name: /All Commands/ }) : menu.getByRole('menuitem', { name: /Command Palette/ });
+    const action = surface === 'text' ? menu.getByRole('option', { name: /Commands…/ }) : menu.getByRole('menuitem', { name: /Command Palette/ });
     const actionBounds = (await action.boundingBox())!;
     const hit = { x: Math.max(webBounds.x + 15, actionBounds.x + actionBounds.width - 15), y: actionBounds.y + actionBounds.height / 2 };
     expect(hit.x).toBeLessThan(actionBounds.x + actionBounds.width);

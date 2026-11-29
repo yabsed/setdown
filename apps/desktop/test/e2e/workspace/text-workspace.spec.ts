@@ -32,7 +32,7 @@ test('text startup, Esc and save never create a Markdown preview and preserve BO
     const window = await application.firstWindow();
     await expect(window.locator('.shell')).toHaveAttribute('data-surface', 'editor');
     await expect(window.locator('.shell')).toHaveAttribute('data-document-kind', 'text');
-    await expect(window.getByRole('button', { name: 'Switch to Viewer', exact: true })).toHaveCount(0);
+    await expect(window.getByRole('button', { name: 'Switch to Reader', exact: true })).toHaveCount(0);
     const editor = window.locator('.editor-surface').getByRole('textbox', { name: 'Editor content' });
     await editor.press('Control+End');
     await editor.pressSequentially('tail');

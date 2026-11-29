@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import type { AppActions } from '../ports/ui-actions';
   import type { BookmarkListing, BookmarkImportResult } from '../../core/browser/bookmarks';
   import { browser } from './browser-state.svelte';
@@ -21,7 +22,7 @@
   async function exportFile() {
     busy = true; error = ''; exported = '';
     try { const result = await actions.browserExportBookmarks(); if (result) exported = `Exported ${result.bookmarks} bookmarks to ${result.path}`; }
-    catch (reason) { error = String(reason).replace(/^Error: Error invoking remote method '[^']+': (?:Error: )?/, ''); } finally { busy = false; }
+    catch (reason) { error = errorReason(reason); } finally { busy = false; }
   }
   async function undo() {
     if (!imported) return;
@@ -52,7 +53,7 @@
 </div>
 <style>
   .bookmarks { display: flex; flex-direction: column; min-height: 0; gap: 6px; padding: 0 8px 10px; }
-  button { border: 0; border-radius: 4px; padding: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; } button:hover { background: var(--app-hover); } button:disabled { opacity: .5; cursor: default; }
+  button { border: 0; border-radius: 4px; padding: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; } button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .transfer { display: flex; flex-wrap: wrap; gap: 3px; } nav, .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; } nav button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .items { overflow: auto; min-height: 0; } .item { display: flex; align-items: center; } .open { flex: 1; display: flex; flex-direction: column; min-width: 0; text-align: left; gap: 5px; padding: 9px 7px; }
   .open span, small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } small { opacity: .6; } p { padding: 4px; line-height: 1.6; overflow-wrap: anywhere; } .pagination { justify-content: space-between; }

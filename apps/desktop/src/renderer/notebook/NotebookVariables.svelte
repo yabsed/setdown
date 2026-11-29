@@ -35,5 +35,5 @@
   .variables { border-top: 1px solid var(--app-border); padding: 8px 14px; max-height: 35%; overflow: auto; flex-shrink: 0; font-size: 12px; }
   .actions { display: flex; align-items: center; gap: 12px; } .table-scroll { overflow: auto; max-height: 220px; }
   table { border-collapse: collapse; text-align: left; } td, th { padding: 3px 12px; border-bottom: 1px solid var(--app-border); max-width: 400px; overflow-wrap: anywhere; }
-  button { font: inherit; background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border); cursor: pointer; } button:disabled { opacity: .5; }
+  button { font: inherit; background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border); cursor: pointer; } button:disabled { opacity: var(--app-disabled-opacity, .4); }
 </style>

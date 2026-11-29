@@ -377,7 +377,7 @@ test('keeps staged and live working-tree reviews in separate tabs', async () => 
     await expect.poll(reading.hasVisible).toBe(true);
     await expect.poll(() => reading.evaluate('document.body.innerText')).toContain('Shared draft');
 
-    await changed.getByRole('button', { name: 'Stage All' }).click();
+    await changed.getByRole('button', { name: 'Stage All Changes', exact: true }).click();
     await expect.poll(() => readFile(documentPath, 'utf8')).toContain('Shared draft continues');
     await expect.poll(async () => (await exec('git', ['show', ':review.md'], { cwd: root })).stdout)
       .toContain('Shared draft continues');

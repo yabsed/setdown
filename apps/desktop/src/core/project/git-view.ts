@@ -71,7 +71,7 @@ export function gitPrimaryAction(view: GitRepositoryView, message: string): GitP
     ? { label: 'Commit', title: `Commit ${plural(view.staged, 'staged file')}${view.detached ? '' : ` on ${view.branch}`}`, request: { operation: 'commit', message } }
     : { label: 'Commit', title: 'Enter a commit message' };
   if (view.unstaged) return { label: 'Commit', title: 'Stage changes before committing',
-    ...(message.trim() ? { reason: 'Nothing is staged yet.', remedy: { label: 'Stage All', request: { operation: 'stage', paths: [] } } } : {}) };
+    ...(message.trim() ? { reason: 'Nothing is staged yet.', remedy: { label: 'Stage All Changes', request: { operation: 'stage', paths: [] } } } : {}) };
   return gitRemoteAction(view) ?? { label: 'Commit', title: 'No changes to commit' };
 }
 

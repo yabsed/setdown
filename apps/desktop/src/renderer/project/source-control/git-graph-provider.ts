@@ -16,13 +16,13 @@ export class ElectronGitGraphProvider implements GitGraphProvider {
     return new Promise((resolve, reject) => {
       const abort = () => {
         this.desktop.cancelGitGraph(id);
-        reject(new DOMException('Graph request canceled.', 'AbortError'));
+        reject(new DOMException('Graph request cancelled.', 'AbortError'));
       };
       combined.addEventListener('abort', abort, { once: true });
       this.desktop.requestGitGraph({ id, root: this.root, method, params } as GitGraphRequest)
         .then((result) => {
           if (combined.aborted) return;
-          if (result === null) reject(new DOMException('Graph request canceled.', 'AbortError'));
+          if (result === null) reject(new DOMException('Graph request cancelled.', 'AbortError'));
           else resolve(result as GitGraphMethods[M]['result']);
         }, reject)
         .finally(() => combined.removeEventListener('abort', abort));

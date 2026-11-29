@@ -267,7 +267,7 @@
       disabled={!project.git?.repository || project.gitBusy} onclick={() => actions.runProjectGitRemote('push')}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2M5 5l3-3 3 3M3 11v2h10v-2" /></svg>
     </button>
-    <button type="button" class="history-refresh" aria-label="Refresh Git Graph" title="Refresh Graph"
+    <button type="button" class="history-refresh" aria-label="Refresh Git Graph" title="Refresh Git Graph"
       disabled={!expanded || project.gitBusy} onclick={() => { error = ''; actions.refreshProjectGit(); graph?.refresh(); }}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5 5 0 1 0 .1 4M13 2v4H9" /></svg></button>
     {/if}
   </header>
@@ -284,7 +284,7 @@
 <style>
   .git-history-pane { position: relative; display: flex; flex-direction: column; flex-grow: 0; flex-shrink: 0; min-height: 24px; min-width: 0; }
   .history-refresh svg, .history-action svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-  .history-refresh:disabled { opacity: .4; }
+  .history-refresh:disabled { opacity: var(--app-disabled-opacity, .4); }
   .history-resize { position: absolute; top: -3px; left: 0; right: 0; height: 6px; padding: 0; border: 0; background: transparent; cursor: row-resize; touch-action: none; z-index: 2; }
   .history-resize:hover, .history-resize:focus-visible { background: var(--app-focus-ring); }
   .history-graph { flex: 1; min-height: 0; overflow: hidden; }

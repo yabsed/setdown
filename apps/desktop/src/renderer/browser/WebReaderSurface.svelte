@@ -44,7 +44,7 @@
     if (command === 'select-all') selectAll();
     else if (command === 'find') window.dispatchEvent(new Event('setdown:browser-find'));
     else if (command === 'export-markdown') await exportArticle('markdown');
-    else if (command === 'export-pdf') await exportArticle('pdf');
+    else if (command === 'export-pdf') actions.saveAsPdf(id);
   }
   function selectAll() {
     container.focus({ preventScroll: true });

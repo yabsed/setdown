@@ -38,7 +38,7 @@ export type BrowserDialogAnswer = { accepted: boolean; value?: string; mute?: bo
 export const BROWSER_DATA_CATEGORIES = ['history', 'cookies', 'cache', 'downloads', 'site-settings', 'passwords'] as const;
 export type BrowserDataCategory = typeof BROWSER_DATA_CATEGORIES[number];
 export type BrowserDataClearResult = { cleared: BrowserDataCategory[]; failed: Array<{ category: BrowserDataCategory; error: string }> };
-export type BrowserCommand = 'back' | 'forward' | 'reload' | 'stop' | 'activate' | 'focus' | 'mute' | 'external' | 'save' | 'protection'
+export type BrowserCommand = 'back' | 'forward' | 'reload' | 'stop' | 'activate' | 'focus' | 'mute' | 'external' | 'save' | 'save-pdf' | 'protection'
   | 'pdf-original' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'reload-no-cache' | 'permissions' | 'passwords' | 'site-info'
   /** Print the page; show its source in a new tab; continue past a certificate error; review a waiting security-key request. */
   | 'print' | 'view-source' | 'trust-certificate' | 'security-key';
@@ -82,7 +82,7 @@ export type BrowserApi = {
   layout(entries: Array<{ id: string; bounds: PreviewBounds; canGoBack?: boolean; canGoForward?: boolean }>, covered?: boolean): void;
   capture(id: string): Promise<string | null>;
   pdfRange(id: string, token: string, begin: number, end: number): Promise<Uint8Array>;
-  pdfMenu(id: string, token: string, selection: string): Promise<void>;
+  pdfMenu(id: string, token: string, selection: string): Promise<import('../core/reading/reading-menu').ReadingMenuCommand | null | void>;
   readerExtract(id: string): Promise<ReaderSnapshot | null>;
   readerMenu(id: string, context: { selection: string; link: string }): Promise<import('../core/reading/reading-menu').ReadingMenuCommand | null>;
   readerExport(id: string, format: 'markdown' | 'pdf'): Promise<{ canceled: boolean; path?: string }>;

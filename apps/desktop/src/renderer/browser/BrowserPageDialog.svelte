@@ -54,9 +54,9 @@
         <label class="mute"><input type="checkbox" bind:checked={mute} /> Don’t let this page show more dialogs</label>
       {/if}
     </div>
-    <footer>
-      {#if request?.kind !== 'alert'}<button type="button" onclick={() => answer(false)}>Cancel</button>{/if}
-      <button type="submit">OK</button>
+    <footer class="dialog-actions">
+      {#if request?.kind !== 'alert'}<button class="close-cancel" type="button" onclick={() => answer(false)}>Cancel</button>{/if}
+      <button class="close-save" type="submit">OK</button>
     </footer>
   </form>
 </dialog>

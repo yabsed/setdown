@@ -123,7 +123,7 @@
     {#if mode === 'list' || mode === 'details'}<button type="button" disabled={busy} aria-label="Check again for installed tools" title="Check again for installed tools" onclick={() => perform(() => api.rescan())}>
       <svg class:scanning={busy} viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.46-3.54L13 6M13 2v4H9"/></svg>
     </button>{/if}
-    <button type="button" aria-label="Close language support" title="Hide Language Support" onclick={onclose}>
+    <button type="button" aria-label="Close language support" title="Close language support" onclick={onclose}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>
     </button>
   </header>
@@ -270,7 +270,7 @@
   input[type='search'] { height: 28px; }
   input:focus, select:focus { outline: 1px solid var(--app-focus-ring); outline-offset: -1px; }
   button { color: inherit; font: inherit; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: default; }
+  button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   button:focus-visible, summary:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: -1px; }
   .server-list { flex: 1; min-height: 0; overflow: auto; }
   .server-group > summary { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; font-size: 10px; font-weight: 600; text-transform: uppercase; cursor: pointer; user-select: none; }

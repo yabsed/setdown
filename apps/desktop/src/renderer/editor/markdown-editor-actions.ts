@@ -9,11 +9,11 @@ export function installMarkdownEditorActions(api: typeof Monaco,
   const update = () => capability.set(editor.getModel()?.getLanguageId() === 'markdown');
   const precondition = 'setdownMarkdownDocument && !editorReadonly && !compositionInProgress';
   const installed = [editor.onDidChangeModel(update), editor.onDidChangeModelLanguage(update),
-    editor.addAction({ id: 'setdown.insertLink', label: 'Insert URL',
+    editor.addAction({ id: 'setdown.insertLink', label: 'Insert Link…',
       keybindings: [api.KeyMod.CtrlCmd | api.KeyCode.KeyK],
       contextMenuGroupId: '1_modification', precondition,
       run: () => { if (capability.get() && canEdit()) actions.insertLink(); },
-    }), editor.addAction({ id: 'setdown.insertTable', label: 'Insert Table',
+    }), editor.addAction({ id: 'setdown.insertTable', label: 'Insert Table…',
       contextMenuGroupId: '1_modification', precondition,
       run: () => { if (capability.get() && canEdit()) actions.insertTable(); },
     })];

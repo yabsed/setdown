@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { ExportPdfResult } from '../../protocol/desktop-api';
 import type { WindowState } from '../windows/window-state';
 import type { PreviewRenderer } from './preview-renderer';
+import { SAVE_AS_PDF } from '../../core/ui/command-names';
 
 export async function waitForPrintablePreview(window: BrowserWindow): Promise<void> {
   await window.webContents.executeJavaScript(`new Promise((resolve) => {
@@ -53,6 +54,7 @@ export async function exportPdf(
   if (!document || document.path !== documentPath) return { canceled: true };
   const baseName = document.name.replace(/\.[^.]+$/, '') || 'document';
   const result = await pathDialog.showSaveDialog(state.window, {
+    title: SAVE_AS_PDF,
     defaultPath: path.join(
       document.isUntitled ? app.getPath('documents') : path.dirname(document.path),
       `${baseName}.pdf`,

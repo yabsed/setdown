@@ -1,3 +1,4 @@
+import { SAVE_AS_MARKDOWN, SAVE_AS_PDF } from '../../core/ui/command-names';
 import { app } from 'electron';
 import { pathDialog } from '../dialogs/path-picker';
 import { promises as fs } from 'node:fs';
@@ -125,9 +126,9 @@ export class NotebookTools {
       const format = ({ 'export-html': 'html', 'export-markdown': 'markdown', 'export-script': 'script', 'export-webpdf': 'webpdf' } as Record<string, string>)[action];
       if (!format) throw Error('Unsupported notebook action.');
       const extension = format === 'webpdf' ? 'pdf' : format === 'markdown' ? 'md' : format === 'script' ? (notebook.metadata?.language_info?.file_extension?.replace(/^\./, '') || 'py') : 'html';
-      const destination = await pathDialog.showSaveDialog(state.window, { title: `Export notebook as ${format}`, defaultPath: file.replace(/\.ipynb$/i, '.' + extension) });
+      const destination = await pathDialog.showSaveDialog(state.window, { title: ({ html: 'Save as HTML', markdown: SAVE_AS_MARKDOWN, script: 'Save as script', webpdf: SAVE_AS_PDF } as Record<string, string>)[format], defaultPath: file.replace(/\.ipynb$/i, '.' + extension) });
       if (destination.canceled || !destination.filePath) return {};
-      if (path.resolve(destination.filePath) === path.resolve(file)) throw Error('Export cannot overwrite the notebook.');
+      if (path.resolve(destination.filePath) === path.resolve(file)) throw Error('The notebook itself cannot be overwritten. Choose another name.');
       await execute(this.python, ['-I', '-m', 'nbconvert', '--to', format, '--output', 'export', '--output-dir', dir, ...(format === 'webpdf' ? ['--allow-chromium-download'] : []), snapshot], undefined, 300_000);
       const names = await fs.readdir(dir), result = names.find(name => name.startsWith('export.') && name !== 'export.ipynb');
       if (!result) throw Error('The exporter did not produce a file.');

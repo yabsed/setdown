@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import type { VisibleProjectEntry } from '../project-state.svelte';
 
 /** Filter only the loaded tree. Never recursively crawl disk for a keystroke. */
@@ -31,5 +32,5 @@ export function typeaheadMatch(names: { path: string; name: string }[], current:
 
 /** The sidebar shows what went wrong, not the IPC channel that carried it. */
 export function errorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+  return errorReason(error);
 }

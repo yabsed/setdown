@@ -61,7 +61,7 @@ async function session(prefix: string, first: string, prepare?: (root: string) =
     if (via === 'button') await button.click();
     else {
       await openApplicationMenu(page, 'File');
-      await page.getByRole('menuitem', { name: 'Export as PDF…', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Save as PDF…', exact: true }).click();
     }
     await expect.poll(async () => (await record()).asked.length).toBe(before + 1);
     expect((await record()).asked.at(-1)).toBe(path.join(root, `${name.replace(/\.[^.]+$/, '')}.pdf`));
@@ -274,7 +274,7 @@ test('prepares the PDF in a hidden, offline window, one export per document at a
     // While one export of this document is under way, asking again starts no second one.
     await s.page.evaluate(() => window.marktex.executeApplicationMenuItem('menu-export-pdf'));
     await s.page.keyboard.press('Control+f');
-    await expect(s.reader.getByPlaceholder('Search document')).toBeFocused();
+    await expect(s.reader.getByPlaceholder('Find in document')).toBeFocused();
     expect((await s.record()).asked).toHaveLength(1);
     await s.answer({ canceled: false, filePath: target });
     await expect(s.button).toBeEnabled({ timeout: 60_000 });
@@ -282,7 +282,7 @@ test('prepares the PDF in a hidden, offline window, one export per document at a
     // One window did the work without ever being shown or focused, and it is gone again.
     expect(await s.record()).toMatchObject({ created: 1, shown: 0, focused: 0 });
     expect(await focused()).toEqual([true]);
-    await expect(s.reader.getByPlaceholder('Search document')).toBeFocused();
+    await expect(s.reader.getByPlaceholder('Find in document')).toBeFocused();
 
     // Nothing in the export's own session reaches the network; a session without that rule shows the request would arrive.
     const fetched = (partition: string) => s.app.evaluate(async ({ session }, { partition, url }) => {
@@ -318,7 +318,7 @@ test('a cancelled or failed export writes nothing and says why', async () => {
     await s.answer({ canceled: false, filePath: target });
     const dialog = await alert;
     expect(dialog.type()).toBe('alert');
-    expect(dialog.message()).toMatch(/^Could not export the PDF\.\n\S/);
+    expect(dialog.message()).toMatch(/^Could not save the PDF\.\n\S/);
     expect(dialog.message()).not.toContain('remote method');
     await dialog.accept();
     await expect(s.button).toBeEnabled();

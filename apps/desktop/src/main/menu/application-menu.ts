@@ -5,6 +5,7 @@ import { PREVIEW_THEMES, type PreviewThemeId } from '../../core/preview/preview-
 import { SEARCH_ENGINES, type SearchEngineId } from '../../core/browser/search-engines';
 import { officeEditorOf } from '../../core/document/document-capabilities';
 import type { WindowState } from '../windows/window-state';
+import { FIND, SAVE_AS_PDF } from '../../core/ui/command-names';
 
 type MenuContext = {
   showMemory?: () => void;
@@ -117,29 +118,36 @@ export function installApplicationMenu(context: MenuContext) {
     {
       id: 'application-menu-file', label: 'File', submenu: [
         { id: 'menu-editor-commands', label: 'Commands…', accelerator: 'CmdOrCtrl+Shift+P', click: () => command('editor-commands') },
-        { id: 'menu-new-window', label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => context.createWindow() },
+        { type: 'separator' },
+        // New: one row for each kind of tab, in the order of the tab strip's buttons, then a window.
+        { id: 'menu-new-document', label: 'New Document', accelerator: 'CmdOrCtrl+N', click: () => command('new-document') },
         { id: 'menu-new-web', label: 'New Web Tab', accelerator: 'CmdOrCtrl+T', click: () => command('new-web-tab') },
+        { id: 'menu-new-terminal', label: 'New Terminal', click: () => command('new-terminal') },
         { id: 'menu-new-folder-tab', label: 'New Folder Tab', accelerator: 'CmdOrCtrl+Shift+E', click: () => command('new-folder-tab') },
-        { id: 'menu-reopen-web', label: 'Reopen Closed Web Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => command('reopen-web-tab') },
-        { id: 'menu-clear-browsing-data', label: 'Clear Browsing Data…', accelerator: 'CmdOrCtrl+Shift+Delete', click: () => command('clear-browsing-data') },
-        { id: 'menu-default-browser', label: 'Set as Default Browser…', click: () => { const current = state(); if (current) context.chooseDefaultBrowser(current); } },
-        { id: 'menu-search-engine', label: 'Search Engine', submenu: SEARCH_ENGINES.map(engine => ({
-          id: `search-engine-${engine.id}`, label: engine.label, type: 'radio' as const,
-          checked: engine.id === context.searchEngine(), click: () => context.setSearchEngine(engine.id),
-        })) },
-        { id: 'menu-location', label: 'Open Location…', click: () => command('focus-location') },
-        { id: 'menu-new-document', label: 'New', accelerator: 'CmdOrCtrl+N', click: () => command('new-document') },
+        { id: 'menu-new-window', label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => context.createWindow() },
+        { type: 'separator' },
         { id: 'menu-open-document', label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => {
           const current = state();
           if (current) void context.openDocument(current);
         } },
         { id: 'menu-open-folder', label: 'Open Folder…', click: () => command('open-folder') },
+        { id: 'menu-location', label: 'Open Location…', click: () => command('focus-location') },
+        { id: 'menu-reopen-web', label: 'Reopen Closed Web Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => command('reopen-web-tab') },
         { type: 'separator' },
+        // Out to a file or to paper. "Save as PDF…" is the same command on every tab that can become one.
         { id: 'save', label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => command('save') },
         { id: 'menu-save-as', label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => command('save-as') },
-        { id: 'menu-export-pdf', label: 'Export as PDF…', click: () => command('export-pdf') },
+        { id: 'menu-export-pdf', label: `${SAVE_AS_PDF}…`, click: () => command('export-pdf') },
         // The key belongs to the page first (an online editor prints its own document); the page preload sends it on.
-        { id: 'menu-print-web', label: 'Print Web Page…', accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: () => command('print-web-page') },
+        { id: 'menu-print-web', label: 'Print…', accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: () => command('print-web-page') },
+        { type: 'separator' },
+        // How this window browses the web.
+        { id: 'menu-search-engine', label: 'Search Engine', submenu: SEARCH_ENGINES.map(engine => ({
+          id: `search-engine-${engine.id}`, label: engine.label, type: 'radio' as const,
+          checked: engine.id === context.searchEngine(), click: () => context.setSearchEngine(engine.id),
+        })) },
+        { id: 'menu-default-browser', label: 'Set as Default Browser…', click: () => { const current = state(); if (current) context.chooseDefaultBrowser(current); } },
+        { id: 'menu-clear-browsing-data', label: 'Clear Browsing Data…', accelerator: 'CmdOrCtrl+Shift+Delete', click: () => command('clear-browsing-data') },
         { type: 'separator' },
         { id: 'menu-close-tab', label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: () => command('close-tab') },
         { type: 'separator' },
@@ -148,14 +156,24 @@ export function installApplicationMenu(context: MenuContext) {
     },
     {
       id: 'application-menu-view', label: 'View', submenu: [
-        { id: 'menu-memory', label: 'Memory Usage…', click: () => context.showMemory?.() },
-        { id: 'menu-toggle-terminal', label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: () => command('toggle-terminal') },
+        // What the tab shows.
+        { id: 'menu-toggle-surface', label: 'Toggle Reader / Editor', accelerator: 'CmdOrCtrl+E', click: () => command('toggle-surface') },
+        { id: 'preview-find', label: FIND, accelerator: 'CmdOrCtrl+F', click: () => command('open-find') },
+        { id: 'menu-reload', label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => {
+          const current = state();
+          if (current) context.reloadWindow(current);
+        } },
+        { id: 'menu-reload-no-cache', label: 'Reload Without Cache', accelerator: 'CmdOrCtrl+Shift+R', click: () => {
+          const current = state(); if (current) context.reloadWindow(current, true);
+        } },
+        { type: 'separator' },
+        // Where things are in the window.
         { id: 'menu-toggle-folder-tools', label: 'Toggle Folder Tools', click: () => command('toggle-folder-tools') },
-        { id: 'menu-toggle-surface', label: 'Toggle Viewer / Editor', accelerator: 'CmdOrCtrl+E', click: () => command('toggle-surface') },
+        { id: 'menu-toggle-terminal', label: 'Toggle Terminal Sessions', accelerator: 'Ctrl+`', click: () => command('toggle-terminal') },
         { id: 'menu-next-tab', label: 'Next Tab', accelerator: 'Ctrl+Tab', click: () => command('next-tab') },
         { id: 'menu-previous-tab', label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', click: () => command('previous-tab') },
         { type: 'separator' },
-        { id: 'preview-find', label: 'Find in Preview', accelerator: 'CmdOrCtrl+F', click: () => command('open-find') },
+        // How it looks.
         {
           id: 'menu-theme', label: 'Theme', submenu: [...PREVIEW_THEMES.map((theme) => ({
             id: `preview-theme-${theme.id}`,
@@ -170,23 +188,18 @@ export function installApplicationMenu(context: MenuContext) {
         },
         { id: 'menu-markdown-word-wrap', label: 'Markdown Word Wrap', type: 'checkbox', checked: context.markdownWordWrap(),
           click: (item) => { item.checked = context.toggleMarkdownWordWrap(); } },
+        // The whole window's size. A tab's own zoom is at the end of its address bar.
+        { id: 'menu-zoom-in', label: 'App Zoom In', accelerator: 'CmdOrCtrl+Plus', click: () => context.zoom(1) },
+        { id: 'menu-zoom-out', label: 'App Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => context.zoom(-1) },
+        { id: 'menu-reset-zoom', label: 'Reset App Zoom', accelerator: 'CmdOrCtrl+0', click: () => context.zoom(0) },
         { type: 'separator' },
-        { id: 'menu-reload', label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => {
-          const current = state();
-          if (current) context.reloadWindow(current);
-        } },
-        { id: 'menu-reload-no-cache', label: 'Reload Without Cache', accelerator: 'CmdOrCtrl+Shift+R', click: () => {
-          const current = state(); if (current) context.reloadWindow(current, true);
-        } },
+        // For looking inside.
+        { id: 'menu-memory', label: 'Memory Usage…', click: () => context.showMemory?.() },
         // A web tab is inspected like a page in any browser; other tabs have only the app itself to inspect.
         { id: 'menu-toggle-devtools', label: 'Toggle Developer Tools', accelerator: 'CmdOrCtrl+Shift+I', click: toggleDevTools },
         // Declared twice to give the same command its second, conventional key.
         { id: 'menu-toggle-devtools-f12', label: 'Toggle Developer Tools', accelerator: 'F12', visible: false, click: toggleDevTools },
         { id: 'menu-toggle-app-devtools', label: 'Toggle App Developer Tools', accelerator: 'CmdOrCtrl+Shift+Alt+I', click: () => contents()?.toggleDevTools() },
-        { type: 'separator' },
-        { id: 'menu-reset-zoom', label: 'Reset App Zoom', accelerator: 'CmdOrCtrl+0', click: () => context.zoom(0) },
-        { id: 'menu-zoom-in', label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', click: () => context.zoom(1) },
-        { id: 'menu-zoom-out', label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => context.zoom(-1) },
       ],
     },
     {

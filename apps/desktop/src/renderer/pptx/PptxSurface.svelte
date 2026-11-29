@@ -302,16 +302,16 @@
     <div class="deck-trailing">
     {#if view.slides.length}<span class="deck-count" aria-label="Slide">{editing ? `${view.slide + 1} / ${view.slides.length}` : `${view.slides.length} ${view.slides.length === 1 ? 'slide' : 'slides'}`}</span>{/if}
     <div class="deck-group deck-find" role="search">
-      <input bind:this={findInput} type="search" placeholder="Search presentation" aria-label="Search presentation" disabled={!view.ready} bind:value={query}
+      <input bind:this={findInput} type="search" placeholder="Find in presentation" aria-label="Find in presentation" disabled={!view.ready} bind:value={query}
         oninput={() => search(0)}
         onkeydown={(event) => {
           if (event.isComposing) return;
           if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? -1 : 1); }
           else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); }
         }} />
-      {#if query.trim()}<span class="deck-count" role="status">{found.count ? `${found.index + 1}/${found.count}` : '0/0'}</span>{/if}
-      <button type="button" class="deck-icon" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!found.count} onclick={() => search(-1)}>‹</button>
-      <button type="button" class="deck-icon" title="Next match (Enter)" aria-label="Next match" disabled={!found.count} onclick={() => search(1)}>›</button>
+      {#if query.trim()}<span class="deck-count" role="status">{found.count ? `${found.index + 1} / ${found.count}` : '0 / 0'}</span>{/if}
+      <button type="button" class="deck-icon" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!found.count} onclick={() => search(-1)}>↑</button>
+      <button type="button" class="deck-icon" title="Next match (Enter)" aria-label="Next match" disabled={!found.count} onclick={() => search(1)}>↓</button>
     </div>
     {#if editing}
       <div class="deck-group">
@@ -365,7 +365,7 @@
   .deck-count { color: var(--app-muted-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
   button, select, input { color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 3px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
-  button:disabled, select:disabled, input:disabled { opacity: .45; cursor: default; }
+  button:disabled, select:disabled, input:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   select { max-width: 150px; padding-right: 2px; }
   /* A menu of things to add always shows its name: it is as wide as that, not as its longest entry. */
   select[aria-label='Insert shape'] { width: 7em; }

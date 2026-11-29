@@ -1,3 +1,4 @@
+import { keys } from '../shell/shortcut-hint';
 import type { DesktopPort } from '../ports/desktop-port';
 import { isDocumentTab, tabTitle, type WorkspaceState } from '../../core/workspace/workspace-state';
 import { documentIdentity } from '../../core/workspace/document-store';
@@ -98,8 +99,8 @@ export function installWorkspaceTools(options: { desktop: DesktopPort; workspace
           editorToolsNow()?.recordResults('Terminal locations', 'Task output', parsed.entries);
           await explain('Terminal output locations', [`Collected ${parsed.entries.length} locations. Use “Show current result list” to navigate.`, ...parsed.unparsed.map(line => `Unparsed: ${line}`)]);
         }),
-        { ...command('save', 'Save document', async () => { await options.save(); }, 'Ctrl/Cmd+S'), available: () => workspace.activeContent ? undefined : 'Focus an editable document or Working Tree view.' },
-        { ...command('save-as', 'Save document as…', async () => { await options.save(true); }, 'Ctrl/Cmd+Shift+S'), available: () => workspace.activeContent ? undefined : 'Focus an editable document or Working Tree view.' },
+        { ...command('save', 'Save document', async () => { await options.save(); }, keys('CmdOrCtrl+S')), available: () => workspace.activeContent ? undefined : 'Focus an editable document or Working Tree view.' },
+        { ...command('save-as', 'Save document as…', async () => { await options.save(true); }, keys('CmdOrCtrl+Shift+S')), available: () => workspace.activeContent ? undefined : 'Focus an editable document or Working Tree view.' },
         command('buffers', 'Switch to an open document…', async () => {
           const id = await choose('Open documents', workspace.tabs.map(tab => ({ label: tabTitle(tab), detail: `${workspace.groups.owner(tab.id)?.id}${tabs.dirty(tab) ? ' · Unsaved' : ''}`, value: tab.id })));
           if (id) await tabs.activate(id); else return false;

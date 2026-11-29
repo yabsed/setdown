@@ -56,13 +56,13 @@
     else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); input?.select(); }
   }}>
     <input bind:this={input} bind:value={query} aria-label="Find in terminal" placeholder="Find…" maxlength="1000"
-      title={alternate ? 'Search the current screen' : 'Search retained terminal output (up to 50,000 lines)'}
+      title={alternate ? 'Find on the current screen' : 'Find in retained terminal output (up to 50,000 lines)'}
       autocomplete="off" spellcheck="false" oninput={() => find()}
       oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; find(); }} />
     <span class="terminal-find-count" aria-live="polite">{active || (matches >= limit ? '–' : 0)} / {matches}{matches >= limit ? '+' : ''}</span>
     <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => find(true, true)}>↑</button>
     <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => find(false, true)}>↓</button>
-    <button type="button" aria-label="Close terminal search" title="Close search (Esc)" onclick={close}>×</button>
+    <button type="button" aria-label="Close find" title="Close find (Esc)" onclick={close}>×</button>
     {#if alternate}
       <div class="terminal-find-scope" role="note">
         Current screen only. This app manages its own history and scrolling.

@@ -6,6 +6,6 @@ export function webPdfPort(desktop: DesktopPort, id: string, token: string): Pdf
     setTabZoom: (...args) => desktop.setTabZoom(...args),
     openLink: url => desktop.openLink(url),
     readPdfRange: (_path, begin, end) => desktop.browser.pdfRange(id, token, begin, end),
-    showPdfSelectionMenu: (_path, selection) => desktop.browser.pdfMenu(id, token, selection),
+    showPdfMenu: (_path, selection) => desktop.browser.pdfMenu(id, token, selection),
   };
 }

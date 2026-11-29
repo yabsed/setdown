@@ -81,7 +81,7 @@
 <style>
   .extensions { overflow: auto; min-height: 0; min-width: 0; padding: 2px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
   button { border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; font: inherit; padding: 7px; }
-  button:hover { background: var(--app-hover); } button:disabled { opacity: .4; cursor: default; }
+  button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   button:focus-visible { outline: 1px solid var(--app-text); outline-offset: -2px; }
   .add-extension { display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--app-border); font-size: 12px; }
   .add-extension span { font-size: 17px; }
@@ -89,7 +89,7 @@
   .install button { text-align: left; overflow-wrap: anywhere; }
   form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; min-width: 0; }
   input { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--app-border); border-radius: 5px; color: inherit; background: var(--app-canvas); font: inherit; }
-  .hint, .empty { margin: 0; line-height: 1.6; opacity: .6; } [role="alert"] { margin: 0; color: #b94f4f; font-size: 11px; overflow-wrap: anywhere; }
+  .hint, .empty { margin: 0; line-height: 1.6; opacity: .6; } [role="alert"] { margin: 0; color: var(--app-danger-text); font-size: 11px; overflow-wrap: anywhere; }
   .extension { border: 1px solid var(--app-border); border-radius: 10px; padding: 10px 8px; min-width: 0; }
   .extension-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .extension-icon { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 7px; background: var(--app-hover); font-size: 18px; }
@@ -100,10 +100,10 @@
   .description { opacity: .6; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .toggle { width: 29px; height: 17px; flex: 0 0 29px; padding: 2px; border-radius: 12px; background: var(--app-muted-text, #888); }
   .toggle span { display: block; width: 13px; height: 13px; border-radius: 50%; background: white; transition: transform .12s; }
-  .toggle.on { background: #7961db; } .toggle.on span { transform: translateX(12px); }
+  .toggle.on { background: var(--app-accent); } .toggle.on span { transform: translateX(12px); }
   .more { padding: 0; width: 22px; height: 26px; flex: 0 0 22px; font-size: 18px; }
   .builtin { font-size: 9px; opacity: .55; }
   .extension-actions { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--app-border); display: flex; flex-direction: column; gap: 2px; }
-  .extension-actions button { text-align: left; font-size: 12px; } .remove { color: #bf555b; }
+  .extension-actions button { text-align: left; font-size: 12px; } .remove { color: var(--app-danger-text); }
   .extension-version, .identifier { opacity: .5; font-size: 10px; padding: 2px 7px; overflow-wrap: anywhere; }
 </style>

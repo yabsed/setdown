@@ -18,7 +18,7 @@ test('preview find keeps Unicode offsets and excludes authored hidden text', asy
     const page = await app.firstWindow(), reading = previews(app);
     await expect.poll(() => reading.evaluate("document.querySelector('.markdown-preview')?.textContent || ''")).toContain('İxvisible');
     await openApplicationMenu(page, 'View');
-    await page.locator('.application-submenu-popup button', { hasText: 'Find in Preview' }).click();
+    await page.locator('.application-submenu-popup [data-menu-item-id="preview-find"]').click();
     const panel = await findOverlay(app);
     const input = panel.getByRole('textbox', { name: 'Find in rendered document' });
     await input.fill('xvisible');
@@ -72,7 +72,7 @@ test('uses the rendered document for TOC, search, and Crossnote themes', async (
     await openApplicationMenu(window, 'View');
     await expect(window.locator('.application-menu-popup')).toBeVisible();
     await expect(window.locator('.application-menu-popup .product-menu-label')).toHaveText(['File', 'View', 'Edit', 'Window']);
-    await expect(window.locator('.application-submenu-popup')).toContainText('Find in Preview');
+    await expect(window.locator('.application-submenu-popup')).toContainText('Find');
     expect(await window.locator('.application-menu-popup').evaluate((element) => ({
       radius: getComputedStyle(element).borderRadius,
       background: getComputedStyle(element).backgroundColor,
@@ -83,11 +83,11 @@ test('uses the rendered document for TOC, search, and Crossnote themes', async (
       background: 'rgb(255, 255, 255)',
       themedBackground: '#ffffff',
     });
-    await window.locator('.application-submenu-popup button', { hasText: 'Find in Preview' }).click();
+    await window.locator('.application-submenu-popup [data-menu-item-id="preview-find"]').click();
     await expect(window.locator('.application-menu-popup')).toBeHidden();
     const panel = await findOverlay(application);
     await expect.poll(() => findOverlayVisible(application)).toBe(true);
-    await panel.getByRole('button', { name: 'Close search', exact: true }).click();
+    await panel.getByRole('button', { name: 'Close find', exact: true }).click();
     await expect.poll(() => findOverlayVisible(application)).toBe(false);
 
     const reading = previews(application);

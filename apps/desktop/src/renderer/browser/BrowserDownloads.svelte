@@ -51,7 +51,7 @@
           {:else}<button aria-label={`Pause download: ${item.name}`} onclick={() => void command(item, 'pause')}>Pause</button>{/if}
           <button aria-label={`Cancel download: ${item.name}`} onclick={() => void command(item, 'cancel')}>Cancel</button>
         {:else}
-          {#if item.state === 'completed'}<button aria-label={`Show download in folder: ${item.name}`} onclick={() => void command(item, 'show')}>Show in folder</button>{/if}
+          {#if item.state === 'completed'}<button aria-label={`Reveal download in folder tab: ${item.name}`} onclick={() => void command(item, 'show')}>Reveal in folder tab</button>{/if}
           {#if item.state === 'cancelled' || item.state === 'interrupted'}<button aria-label={`Download again: ${item.name}`} onclick={() => void command(item, 'retry')}>Download again</button>{/if}
           <button aria-label={`Remove download: ${item.name}`} title="Remove from list; keep the file" onclick={() => void command(item, 'remove')}>Remove</button>
         {/if}

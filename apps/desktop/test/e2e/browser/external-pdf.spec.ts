@@ -54,7 +54,7 @@ test('extensionless external PDFs use Setdown search, outline, zoom, retained ca
     await f.page.evaluate(() => window.getSelection()?.removeAllRanges());
     const output = path.join(f.root, 'saved.pdf');
     await f.app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }); }, output);
-    await f.page.getByRole('button', { name: 'Save PDF', exact: true }).click();
+    await f.page.getByRole('button', { name: 'Save as PDF', exact: true }).click();
     await expect.poll(() => readFile(output).then(bytes => bytes.equals(pdfFixture())).catch(() => false)).toBe(true);
     await f.page.screenshot({ path: test.info().outputPath('external-pdf.png') });
     await address.fill(`${f.origin}/second`); await address.press('Enter');

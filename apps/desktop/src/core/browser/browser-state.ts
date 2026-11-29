@@ -23,3 +23,10 @@ export type BrowserPage = {
   unverified?: boolean;
   protection: 'starting' | 'ready' | 'error';
 };
+
+/**
+ * Whether "Save as PDF" has something to write for this web tab: a page that loaded (it is printed,
+ * or its article in reader mode), or a PDF that arrived whole (its own file is copied).
+ */
+export const canSaveWebPdf = (page: BrowserPage): boolean =>
+  page.pdf ? !!page.pdf.size && !page.pdf.error : !page.startPage && !page.error && !page.sleeping;

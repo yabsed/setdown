@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import type { AppActions } from '../ports/ui-actions';
   import type { BrowserDataCategory } from '../../protocol/browser';
   let { actions, close }: { actions: AppActions; close(): void } = $props();
@@ -20,7 +21,7 @@
       const names = (ids: BrowserDataCategory[]) => ids.map(id => options.find(option => option.id === id)!.label.toLowerCase()).join(', ');
       if (result.cleared.length) done = `Cleared ${names(result.cleared)}.`;
       if (result.failed.length) error = `Could not clear ${result.failed.map(failure => `${names([failure.category])} (${failure.error})`).join('; ')}.`;
-    } catch (reason) { error = String(reason).replace(/^Error: Error invoking remote method '[^']+': (?:Error: )?/, ''); }
+    } catch (reason) { error = errorReason(reason); }
     finally { busy = false; }
   }
 </script>
@@ -32,11 +33,11 @@
   {/each}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if done}<p role="status">{done}</p>{/if}
-  <div class="buttons"><button disabled={busy || !chosen.length} onclick={() => void clear()}>Clear data</button><button disabled={busy} onclick={close}>{done ? 'Done' : 'Cancel'}</button></div>
+  <div class="buttons"><button disabled={busy} onclick={close}>{done ? 'Done' : 'Cancel'}</button><button disabled={busy || !chosen.length} onclick={() => void clear()}>Clear data</button></div>
 </div>
 <style>
   .clear-data { display: flex; flex-direction: column; gap: 7px; margin: 0 12px 10px; padding: 10px; border: 1px solid var(--app-border); border-radius: 5px; overflow: auto; min-height: 0; }
   label { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; } label span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   input { margin: 2px 0 0; } small { opacity: .6; line-height: 1.5; } p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
-  .buttons { display: flex; gap: 4px; } button { flex: 1; border: 0; border-radius: 4px; padding: 6px; background: var(--app-hover); color: inherit; font: inherit; cursor: pointer; } button:disabled { opacity: .4; cursor: default; }
+  .buttons { display: flex; gap: 4px; } button { flex: 1; border: 0; border-radius: 4px; padding: 6px; background: var(--app-hover); color: inherit; font: inherit; cursor: pointer; } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
 </style>

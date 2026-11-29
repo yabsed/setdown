@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { confirmationFocus } from '../../shell/confirmation-focus';
+  import { keys } from '../../shell/shortcut-hint';
   import { onMount, tick } from 'svelte';
   import { tree, rememberTree, under } from './explorer-tree-state.svelte';
   import { errorMessage, presentEntries, typeaheadMatch } from './explorer-presentation';
@@ -401,12 +403,12 @@
   </button>
   <SideViewMenu items={[
     { label: 'Undo File Operation', disabled: busy, run: () => void fileCommand('undo') },
-    { label: 'Refresh Explorer', disabled: !project.folder, run: actions.refreshProjectExplorer },
+    { label: 'Refresh', disabled: !project.folder, run: actions.refreshProjectExplorer },
     { label: 'Collapse Folders', disabled: !project.folder, run: actions.collapseProjectExplorer },
     { label: 'Reveal Active File', disabled: !project.folder, run: () => void actions.revealActiveProjectEntry().then(() => { if (tree.focused) void focusEntry(tree.focused); }).catch(fail) },
     { label: filterOpen ? 'Hide Filter' : 'Filter Loaded Files…', disabled: !project.folder, run: () => { filterOpen = !filterOpen; if (!filterOpen) tree.filter = ''; } },
     { label: tree.showHidden ? 'Hide Hidden Files' : 'Show Hidden Files', run: () => tree.showHidden = !tree.showHidden },
-    { label: tree.sort === 'name' ? 'Sort by Type' : 'Sort by Name', run: () => tree.sort = tree.sort === 'name' ? 'type' : 'name' },
+    { label: tree.sort === 'name' ? 'Sort by Kind' : 'Sort by Name', run: () => tree.sort = tree.sort === 'name' ? 'type' : 'name' },
   ]} />
 </header>
 
@@ -443,7 +445,7 @@
     ondrop={event => { if (event.target === event.currentTarget) void drop(event, project.folder!.path); }}>
     {#if editing?.mode === 'create' && editing.parent === project.folder.path}
       <ExplorerEditRow kind={editing.kind} depth={editing.depth} initial={editing.value}
-        label={`New ${editing.kind} name`} submit={(value) => void submitEdit(value)} cancel={() => editing = null} />
+        label={`New ${editing.kind === 'directory' ? 'folder' : 'file'} name`} submit={(value) => void submitEdit(value)} cancel={() => editing = null} />
     {/if}
     {#each visibleEntries as entry (entry.path)}
       {@const decoration = decorations.get(entry.path)}
@@ -487,7 +489,7 @@
       {/if}
       {#if editing?.mode === 'create' && editing.parent === entry.path}
         <ExplorerEditRow kind={editing.kind} depth={editing.depth} initial={editing.value}
-          label={`New ${editing.kind} name`} submit={(value) => void submitEdit(value)} cancel={() => editing = null} />
+          label={`New ${editing.kind === 'directory' ? 'folder' : 'file'} name`} submit={(value) => void submitEdit(value)} cancel={() => editing = null} />
       {/if}
     {/each}
   </div>
@@ -505,12 +507,12 @@
       <span class="menu-separator"></span>
     {/if}
     {#if menu.entry}
-      <button type="button" role="menuitem" onclick={() => void fileCommand('cut')}>Cut <kbd>Ctrl+X</kbd></button>
-      <button type="button" role="menuitem" onclick={() => void fileCommand('copy')}>Copy <kbd>Ctrl+C</kbd></button>
+      <button type="button" role="menuitem" onclick={() => void fileCommand('cut')}>Cut <kbd>{keys('CmdOrCtrl+X')}</kbd></button>
+      <button type="button" role="menuitem" onclick={() => void fileCommand('copy')}>Copy <kbd>{keys('CmdOrCtrl+C')}</kbd></button>
     {/if}
-    <button type="button" role="menuitem" disabled={!clipboard} onclick={() => void fileCommand('paste')}>Paste <kbd>Ctrl+V</kbd></button>
+    <button type="button" role="menuitem" disabled={!clipboard} onclick={() => void fileCommand('paste')}>Paste <kbd>{keys('CmdOrCtrl+V')}</kbd></button>
     {#if menu.entry}
-      <button type="button" role="menuitem" onclick={() => void fileCommand('duplicate')}>Duplicate <kbd>Ctrl+D</kbd></button>
+      <button type="button" role="menuitem" onclick={() => void fileCommand('duplicate')}>Duplicate <kbd>{keys('CmdOrCtrl+D')}</kbd></button>
     {/if}
     <span class="menu-separator"></span>
     {#if menu.entry}
@@ -523,7 +525,7 @@
       <button type="button" role="menuitem" onclick={() => copy(selectedPaths().map(relativeToRoot).join('\n'))}>Copy Relative Path</button>
       <span class="menu-separator"></span>
       {#if selectedEntries.length === 1}<button type="button" role="menuitem" onclick={() => menu?.entry && beginRename(menu.entry)}>Rename <kbd>F2</kbd></button>{/if}
-      <button type="button" role="menuitem" onclick={() => { trashTarget = [...selectedEntries]; menu = null; }}>Move to Trash <kbd>Del</kbd></button>
+      <button type="button" role="menuitem" onclick={() => { trashTarget = [...selectedEntries]; menu = null; }}>Move to Trash <kbd>Delete</kbd></button>
     {:else}
       <button type="button" role="menuitem" onclick={() => { menu = null; actions.refreshProjectExplorer(); }}>Refresh</button>
       <button type="button" role="menuitem" onclick={() => { menu = null; actions.collapseProjectExplorer(); }}>Collapse Folders</button>
@@ -538,9 +540,9 @@
 {/if}
 
 {#if trashTarget}
-  <div class="project-confirm" role="alertdialog" aria-modal="true" aria-labelledby="trash-title">
+  <div class="project-confirm" role="alertdialog" aria-modal="true" aria-labelledby="trash-title" use:confirmationFocus={() => { trashTarget = null; }}>
     <strong id="trash-title">Move {trashTarget.length === 1 ? `“${trashTarget[0].name}”` : `${topLevelPaths(trashTarget.map(entry => entry.path)).length} items`} to Trash?</strong>
-    <span>You can restore it from the system Trash.</span>
+    <span>You can restore it from Trash.</span>
     <div><button type="button" class="ghost" onclick={() => trashTarget = null}>Cancel</button>
       <button type="button" class="danger" onclick={() => void confirmTrash()}>Move to Trash</button></div>
   </div>
@@ -562,5 +564,5 @@
   .is-cut > svg, .is-cut > span { opacity: .45; }
   .explorer-context-menu { max-height: calc(100vh - 12px); overflow-y: auto; min-width: 230px; }
   .explorer-filter { margin: 4px 8px; min-width: 0; }
-  .explorer-status { padding: 6px 10px; font-size: 12px; color: var(--app-muted); }
+  .explorer-status { padding: 6px 10px; font-size: 12px; color: var(--app-muted-text); }
 </style>

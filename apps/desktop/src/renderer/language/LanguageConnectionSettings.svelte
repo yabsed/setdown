@@ -67,6 +67,6 @@
   input, select, textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 7px; color: var(--app-text); background: var(--app-raised-surface); border: 1px solid var(--app-border); border-radius: 3px; font: inherit; }
   input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, button:focus-visible { outline: 1px solid var(--app-focus-ring); }
   button { color: inherit; background: transparent; border: 1px solid var(--app-border); border-radius: 4px; padding: 5px 8px; cursor: pointer; font: inherit; }
-  button:hover { background: var(--app-hover); } button:disabled { opacity: .6; }
+  button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); }
   details { margin: 10px 0; } summary { cursor: pointer; } .error { color: var(--app-warning-text); overflow-wrap: anywhere; }
 </style>

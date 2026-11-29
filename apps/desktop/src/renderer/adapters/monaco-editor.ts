@@ -696,8 +696,8 @@ export class MonacoEditor {
       ...(selected && !readOnly ? [{ id: 'cut', group: 'edit' as const, label: 'Cut', action: 'editor.action.clipboardCutAction', run: act('editor.action.clipboardCutAction') }] : []),
       { id: 'copy', group: 'edit', label: 'Copy', action: 'editor.action.clipboardCopyAction', run: act('editor.action.clipboardCopyAction') },
       ...(readOnly ? [] : [{ id: 'paste', group: 'edit' as const, label: 'Paste', action: 'editor.action.clipboardPasteAction', run: act('editor.action.clipboardPasteAction') }]),
-      ...own('setdown.insertLink', 'Insert URL'), ...own('setdown.insertTable', 'Insert Table'),
-      { id: 'commands', group: 'edit', label: 'All Commands…', key: 'F1', run: () => { editor.focus(); return editor.getAction('setdown.commands')?.run(); } }];
+      ...own('setdown.insertLink', 'Insert Link…'), ...own('setdown.insertTable', 'Insert Table…'),
+      { id: 'commands', group: 'edit', label: 'Commands…', key: 'F1', run: () => { editor.focus(); return editor.getAction('setdown.commands')?.run(); } }];
     const tab = this.options.tabs().find(view => this.models.get(documentIdentity(view)) === model);
     // What the pointer was told about this place a moment ago would stay open under the menu and
     // around it. Closing it is not enough: a pointer that moved while it was open made the editor

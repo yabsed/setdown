@@ -24,6 +24,8 @@
   --app-warning-text: #583e15;
   --app-warning-border: #c8ad62;
   --app-danger-text: #8d4a40;
+  /* A control that cannot act now. One strength everywhere, so "unavailable" always looks the same. */
+  --app-disabled-opacity: .4;
   --app-shadow: rgba(28, 28, 24, .18);
   --app-overlay: rgba(25, 25, 23, .4);
   color: var(--app-text);
@@ -459,7 +461,7 @@ input, select, textarea { font-family: inherit; }
   cursor: pointer;
 }
 .side-view-title button:hover:not(:disabled) { color: var(--app-text); background: var(--app-hover); }
-.side-view-title button:disabled { opacity: .35; }
+.side-view-title button:disabled { opacity: var(--app-disabled-opacity, .4); }
 .side-view-title svg, .git-branch svg {
   width: 16px;
   height: 16px;
@@ -552,36 +554,44 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
   background: var(--app-surface);
   font: inherit;
 }
+/* The Explorer's menu is drawn in the page; it takes the look of the context menus drawn over native views
+   (.context-menu above), so a right-click shows the same menu in the sidebar and in a folder tab. */
 .project-context-menu {
   position: fixed;
   z-index: 90;
   display: flex;
   flex-direction: column;
-  min-width: 170px;
+  width: max-content;
+  min-width: 210px;
+  max-width: min(360px, calc(100vw - 12px));
   padding: 4px;
   color: var(--app-text);
   border: 1px solid var(--app-strong-border);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--app-raised-surface);
-  box-shadow: 0 7px 22px var(--app-shadow);
+  box-shadow: 0 5px 14px var(--app-shadow);
+  user-select: none;
 }
 .project-context-menu button {
   display: flex;
   align-items: center;
-  min-height: 25px;
-  padding: 3px 8px;
+  min-height: 26px;
+  /* The left inset is the marker column of a menu row. */
+  padding: 3px 19px 3px 21px;
   color: inherit;
   border: 0;
   border-radius: 2px;
   background: transparent;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   text-align: left;
+  white-space: nowrap;
   cursor: default;
 }
 .project-context-menu button:hover, .project-context-menu button:focus-visible { background: var(--app-hover); outline: 0; }
-.project-context-menu kbd { margin-left: auto; color: var(--app-subtle-text); font: inherit; font-size: 9px; }
-.project-context-menu .menu-separator { height: 1px; margin: 3px 5px; background: var(--app-border); }
+.project-context-menu button:disabled { color: var(--app-subtle-text); background: transparent; }
+.project-context-menu kbd { margin-left: auto; padding-left: 24px; color: var(--app-subtle-text); font: inherit; }
+.project-context-menu .menu-separator { height: 1px; margin: 4px 3px; background: var(--app-border); }
 .project-search-box { padding: 4px 9px 7px; }
 .project-search-box input {
   width: 100%;
@@ -676,7 +686,7 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
 }
 .scm-commit > button:hover:not(:disabled) { background: color-mix(in srgb, var(--app-text) 86%, var(--app-surface)); }
 .scm-commit > button:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: 1px; }
-.scm-commit > button:disabled { opacity: .38; cursor: default; }
+.scm-commit > button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
 /* The list keeps a few rows of its own however much stands above it; the pane scrolls once that no longer fits. */
 .scm-groups { flex: 1 0 120px; min-height: 0; overflow: auto; }
 .scm-heading { gap: 2px; }
@@ -726,7 +736,7 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
   cursor: default;
 }
 .scm-heading > button:not(.scm-heading-toggle):hover, .git-change-actions button:hover { color: var(--app-text); background: var(--app-hover); }
-.scm-heading > button:not(.scm-heading-toggle):disabled { opacity: .35; }
+.scm-heading > button:not(.scm-heading-toggle):disabled { opacity: var(--app-disabled-opacity, .4); }
 .git-change {
   display: flex;
   align-items: center;
@@ -1209,6 +1219,8 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
   background: var(--app-accent);
 }
 .close-prompt-form .close-save:hover { filter: brightness(.9); }
+/* A dialog with no third choice on the left: its buttons sit at the right, Cancel before the action, as in the close prompt. */
+.close-prompt-form footer.dialog-actions { justify-content: flex-end; }
 @media (max-width: 620px) {
   .toc-panel { flex-basis: min(220px, 46vw); }
 }

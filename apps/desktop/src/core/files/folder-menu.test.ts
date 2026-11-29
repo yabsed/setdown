@@ -29,11 +29,11 @@ it('offers what the selection allows: folders, documents, archives, search resul
   expect(rows(folderMenu({ ...base, kind: 'document' })).slice(0, 4)).toEqual(['Open', 'Open to the Side', 'Open with Default Application', 'Open With…']);
   expect(rows(folderMenu({ ...base, archive: true }))).toContain('Extract Here');
   expect(rows(folderMenu({ ...base, kind: 'directory', archive: true }))).not.toContain('Extract Here');
-  expect(rows(folderMenu({ ...base, search: true }))).toContain('Open Item Location');
+  expect(rows(folderMenu({ ...base, search: true }))).toContain('Reveal in Folder Tab');
   expect(rows(folderMenu({ ...base, chooses: true }))[0]).toBe('Choose');
   // Several rows: nothing that needs exactly one, and a folder among them is not opened beside.
   const several = rows(folderMenu({ ...base, kind: 'directory', single: false, search: true, archive: true }));
-  for (const label of ['Open in New Tab', 'Open to the Side', 'Open Item Location', 'Rename [F2]', 'Extract Here', 'Add to Bookmarks', 'Open as Workspace Folder', 'Properties [Alt+Enter]'])
+  for (const label of ['Open in New Tab', 'Open to the Side', 'Reveal in Folder Tab', 'Rename [F2]', 'Extract Here', 'Add to Bookmarks', 'Open as Workspace Folder', 'Properties [Alt+Enter]'])
     expect(several).not.toContain(label);
   expect(several.at(-1)).toBe('Open in Terminal');
   const trashed = rows(folderMenu({ ...base, trash: true }));

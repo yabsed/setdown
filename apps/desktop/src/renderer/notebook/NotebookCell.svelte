@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint, keys } from '../shell/shortcut-hint';
   import { onMount, tick, untrack } from 'svelte';
   import type * as M from 'monaco-editor';
   import type { NotebookCell, CellKind } from '../../core/notebook/notebook-document';
@@ -207,7 +208,7 @@
 
 <section role="group" aria-label="Notebook cell" tabindex="-1" class="notebook-cell" class:selected class:editor-focused={focused} class:markdown-cell={kind === 'markdown'} class:reading={!sourceMode} bind:this={container} data-cell-id={cell.id} data-cell-kind={kind}>
   <div class="cell-gutter">
-    {#if kind === 'code' && entry.document.language === 'python'}<button class="run-cell" aria-label="Run cell" title="Run cell (Ctrl/Cmd+Enter)" onclick={() => run()}><NotebookIcon name={executionState === 'running' ? 'sync' : 'play'} spinning={executionState === 'running'} /></button>{/if}
+    {#if kind === 'code' && entry.document.language === 'python'}<button class="run-cell" aria-label="Run cell" title={hint('Run cell', 'CmdOrCtrl+Enter')} onclick={() => run()}><NotebookIcon name={executionState === 'running' ? 'sync' : 'play'} spinning={executionState === 'running'} /></button>{/if}
     <button class="drag-handle" draggable="true" {ondragstart} {ondragend} title="Drag to move cell" aria-label="Drag to move cell"><NotebookIcon name="gripper" /></button>
   </div>
   <div class="cell-toolbar" role="group" aria-label="Cell actions">
@@ -245,7 +246,7 @@
     </div>
   {/if}
   <div class="cell-status">
-    <button class="execution" aria-label="Select cell" aria-pressed={selected} title="Select cell · Shift selects a range · Ctrl/Cmd toggles selection" onclick={onselect}>{kind === 'code' ? `[${executionState === 'running' ? '*' : executionState === 'queued' ? '…' : clear ? ' ' : count ?? ' '}]` : kind === 'raw' ? 'Raw' : 'Md'}</button>
+    <button class="execution" aria-label="Select cell" aria-pressed={selected} title={`Select cell · Shift selects a range · ${keys('CmdOrCtrl')} toggles selection`} onclick={onselect}>{kind === 'code' ? `[${executionState === 'running' ? '*' : executionState === 'queued' ? '…' : clear ? ' ' : count ?? ' '}]` : kind === 'raw' ? 'Raw' : 'Md'}</button>
     {#if executionState}<span class="cell-state" class:error-state={executionState === 'error'} role="status">
       <span title={executionState}>{#if executionState === 'succeeded'}<NotebookIcon name="check" />{:else if executionState === 'running'}<NotebookIcon name="sync" spinning />{:else}{executionState}{/if}</span>
       {#if duration !== undefined}<span>{(duration / 1000).toFixed(2)}s</span>{/if}

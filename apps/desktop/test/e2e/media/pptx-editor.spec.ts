@@ -133,20 +133,20 @@ test('opens a presentation for reading: every slide in one list, tab zoom and fi
     await expect.poll(async () => Math.round(await width() / initial * 100)).toBe(100);
 
     await page.keyboard.press('Control+f');
-    const search = reader.getByPlaceholder('Search presentation');
+    const search = reader.getByPlaceholder('Find in presentation');
     await expect(search).toBeFocused();
     await search.fill('wombat');
     const count = reader.getByRole('search').getByRole('status');
-    await expect(count).toHaveText('1/3');
+    await expect(count).toHaveText('1 / 3');
     await expect(slides(page).nth(0)).toHaveClass(/\bfound\b/);
     await search.press('Enter');
-    await expect(count).toHaveText('2/3');
+    await expect(count).toHaveText('2 / 3');
     await expect(slides(page).nth(1)).toHaveClass(/\bfound\b/);
     await expect(slides(page).nth(0)).not.toHaveClass(/\bfound\b/);
     await search.press('Shift+Enter');
-    await expect(count).toHaveText('1/3');
+    await expect(count).toHaveText('1 / 3');
     await search.fill('no-such-text');
-    await expect(count).toHaveText('0/0');
+    await expect(count).toHaveText('0 / 0');
     await search.press('Escape');
     await expect(search).toHaveValue('');
     await expect(search).not.toBeFocused();
@@ -671,7 +671,7 @@ test('a presentation with unsaved edits is exported as a PDF only after it is sa
     // The PDF is made from the file on disk: exporting now would leave the edit out without saying so.
     await menu(page, 'menu-export-pdf');
     await expect.poll(() => alerts.length).toBe(1);
-    expect(alerts[0]).toMatch(/^Save the document before exporting it as a PDF\./);
+    expect(alerts[0]).toMatch(/^Save the document before saving it as a PDF\./);
     expect(await dialogs()).toBe(0);
     await page.keyboard.press('Control+s');
     await expect(reader).toHaveAttribute('data-pptx-dirty', 'false');

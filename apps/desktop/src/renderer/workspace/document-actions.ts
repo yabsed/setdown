@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import { fileLocation } from '../../core/document/file-location';
 import type { DocumentSnapshot } from '../../protocol/desktop-api';
 import { hasMarkdownPreview, officeEditorOf } from '../../core/document/document-capabilities';
@@ -47,7 +48,7 @@ export class DocumentActions {
       this.options.updateChrome();
       return true;
     } catch (error) {
-      window.alert(`Could not save the document.\n${error instanceof Error ? error.message : String(error)}`);
+      window.alert(`Could not save the document.\n${errorReason(error)}`);
       return false;
     }
   }
@@ -66,7 +67,7 @@ export class DocumentActions {
       }
       this.options.renderTabs(); this.options.updateChrome(); return true;
     } catch (error) {
-      window.alert(`Could not save changes before staging.\n${error instanceof Error ? error.message : String(error)}`);
+      window.alert(`Could not save changes before staging.\n${errorReason(error)}`);
       return false;
     }
   }
@@ -89,7 +90,7 @@ export class DocumentActions {
       if (this.options.tabs.some(tab => this.options.dirty(tab))) { this.options.desktop.finishWindowClose(false); return; }
       this.options.desktop.finishWindowClose(true);
     } catch (error) {
-      window.alert(`Could not save the document.\n${error instanceof Error ? error.message : String(error)}`);
+      window.alert(`Could not save the document.\n${errorReason(error)}`);
       this.options.desktop.finishWindowClose(false);
     }
   }
@@ -97,7 +98,7 @@ export class DocumentActions {
     try {
       const document = await this.options.desktop.openDocument();
       if (document) await this.options.show(document);
-    } catch (error) { window.alert(`Could not open the file.\n${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) { window.alert(`Could not open the file.\n${errorReason(error)}`); }
   }
   async create() {
     const document = await this.options.desktop.newDocument();
@@ -107,23 +108,25 @@ export class DocumentActions {
     const tab = this.options.active();
     if (!tab) return;
     if (tab.document.kind === 'office') return this.exportOfficePdf(tab);
-    if (!hasMarkdownPreview(tab.document)) return;
+    if (!hasMarkdownPreview(tab.document) || view.pdfExports[tab.id]) return;
+    // The address-bar button shows "Saving PDF…" for this tab meanwhile, as it does for an Office document and a web page.
+    view.pdfExports[tab.id] = true;
     try { await this.options.desktop.exportPdf(this.options.text(tab), tab.revision, tab.document.path); }
-    catch (error) { window.alert(`Could not export the PDF.\n${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { window.alert(`Could not save the PDF.\n${errorReason(error)}`); }
+    finally { delete view.pdfExports[tab.id]; }
   }
   /** Office files are laid out again for paper in the main process; one export per document at a time. */
   private async exportOfficePdf(tab: WorkspaceTab) {
     if (view.pdfExports[tab.id]) return;
     // The PDF is laid out from the file on disk. Edits in the Word or presentation editor that are not saved yet would be left out of it silently.
     if (this.options.dirty(tab)) {
-      window.alert('Save the document before exporting it as a PDF.\nThe PDF is made from the saved file, so unsaved edits would be missing from it.');
+      window.alert('Save the document before saving it as a PDF.\nThe PDF is made from the saved file, so unsaved edits would be missing from it.');
       return;
     }
     view.pdfExports[tab.id] = true;
     try { await this.options.desktop.exportOfficePdf(tab.document.path, { ...tab.document.diskVersion }); }
     catch (error) {
-      const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
-      window.alert(`Could not export the PDF.\n${reason}`);
+      window.alert(`Could not save the PDF.\n${errorReason(error)}`);
     } finally { delete view.pdfExports[tab.id]; }
   }
   keepExternalChange() {

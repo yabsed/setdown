@@ -35,7 +35,7 @@ export class BrowserPdf {
       await handle.close(); handle = undefined;
       signal.throwIfAborted();
       this.version = (await readPdfMetadata(this.file)).diskVersion;
-      if (this.disposed) throw Error('This PDF navigation was canceled.');
+      if (this.disposed) throw Error('This PDF navigation was cancelled.');
       return this.version.size;
     } catch (error) {
       await handle?.close();
@@ -46,7 +46,7 @@ export class BrowserPdf {
   async read(begin: number, end: number): Promise<Uint8Array> {
     if (this.disposed || !this.file || !this.version) throw Error('This PDF is no longer available.');
     const bytes = await readPdfRange(this.file, begin, end, this.version);
-    if (this.disposed) throw Error('This PDF navigation was canceled.');
+    if (this.disposed) throw Error('This PDF navigation was cancelled.');
     return bytes;
   }
   async save(destination: string): Promise<void> {

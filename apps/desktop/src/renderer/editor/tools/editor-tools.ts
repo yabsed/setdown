@@ -1,3 +1,4 @@
+import { keys } from '../../shell/shortcut-hint';
 import type * as Monaco from 'monaco-editor';
 import { CopyStore } from '../../../core/editor/copy-store';
 import { ResultHistory, type ResultEntry, type ResultLocation } from '../../../core/editor/result-history';
@@ -103,7 +104,7 @@ export class EditorTools {
     let disposed = false;
     listeners.push({ dispose: () => { disposed = true; } });
     queueMicrotask(() => {
-      if (!disposed) editor.addAction?.({ id: 'setdown.commands', label: 'Setdown: Search Commands…', keybindings: [this.api.KeyCode.F1], contextMenuGroupId: 'navigation', contextMenuOrder: 20,
+      if (!disposed) editor.addAction?.({ id: 'setdown.commands', label: 'Commands…', keybindings: [this.api.KeyCode.F1], contextMenuGroupId: 'navigation', contextMenuOrder: 20,
         run: () => this.palette(editor) });
     });
   }
@@ -284,7 +285,7 @@ export class EditorTools {
     }, { needsEditor: false });
     add('messages', 'Show command messages', 'Commands', 'Review recent failures and their reasons.', () => explain('Command messages', this.registry.messages.map(item => `${new Date(item.time).toLocaleTimeString()} · ${item.command}: ${item.message}`)), { needsEditor: false });
     add('bindings', 'Inspect keyboard commands', 'Commands', 'App bindings, scope and current availability.', async context => {
-      await explain('Keyboard commands', ['Ctrl/Cmd+Shift+P · Commands · app (outside IME)', 'Escape · popup → composition → source/reader (focused surface)',
+      await explain('Keyboard commands', [`${keys('CmdOrCtrl+Shift+P')} · Commands · app (outside IME)`, 'Escape · popup → composition → source/reader (focused surface)',
         'Monaco editor shortcuts: use the built-in command entries; key bindings are scoped to the active editor.',
         ...(await this.options.bindings?.() ?? []),
         ...this.registry.list().filter(command => command.key).map(command => `${command.key} · ${command.title} · ${this.registry.disabled(command, context) ?? 'Available'}`)]);
@@ -578,7 +579,7 @@ export class EditorTools {
       listeners.push(first.onDidDispose(() => link.dispose()), other.onDidDispose(() => link.dispose()), first.onDidChangeModel(() => link.dispose()), other.onDidChangeModel(() => link.dispose()));
       this.scrollLink = link;
     });
-    add('completion.options', 'Change completion preferences for this view…', 'Completion', 'Automatic suggestions and delay for this view; word-source scope for the workspace.', async context => {
+    add('completion.options', 'Change completion settings for this view…', 'Completion', 'Automatic suggestions and delay for this view; word-source scope for the workspace.', async context => {
       const enabled = await choose('Automatic completion', [{ label: 'On', value: true }, { label: 'Off', value: false }]); if (enabled === null) return false;
       const delay = await ask('Completion delay', 'Milliseconds', '100', { number: true, min: 0, max: 2000 }); if (delay === null) return false;
       const scope = await choose('Word suggestions', (['off', 'currentDocument', 'matchingDocuments', 'allDocuments'] as const).map(value => ({ label: value, value }))); if (!scope) return false;

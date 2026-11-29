@@ -68,14 +68,14 @@ test('a web page file opens as a document; its viewer is the page itself, which 
     await expect(f.page.locator('.editor-surface .monaco-editor:visible .view-lines')).toContainText('id="heading"');
     expect(await f.app.evaluate(({ webContents }) => webContents.getAllWebContents().some(wc => wc.getURL().startsWith('setdown-local://')))).toBe(false);
 
-    // View > Toggle Viewer / Editor shows the page in the same tab, under an address that says so.
+    // View > Toggle Reader / Editor shows the page in the same tab, under an address that says so.
     // The menu paints in the shell while a document is shown, and in its own layer over a web page.
     await openApplicationMenu(f.page, 'View');
     const layers = () => [f.page, ...f.app.windows().filter(layer => layer.url().includes('menu-overlay=1'))];
     const row = (layer: Page) => layer.locator('[data-menu-item-id="menu-toggle-surface"]');
     await expect.poll(async () => (await Promise.all(layers().map(layer => row(layer).isVisible().catch(() => false)))).includes(true)).toBe(true);
     for (const layer of layers()) if (await row(layer).isVisible().catch(() => false)) {
-      await expect(row(layer)).toContainText('Toggle Viewer / Editor'); await expect(row(layer)).toBeEnabled(); await row(layer).click(); break;
+      await expect(row(layer)).toContainText('Toggle Reader / Editor'); await expect(row(layer)).toBeEnabled(); await row(layer).click(); break;
     }
     await expect(pageTab).toHaveAttribute('aria-selected', 'true');
     await expect(address).toHaveValue(pageAddress(file));

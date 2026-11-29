@@ -206,10 +206,11 @@ hidden behind a shell overlay are left alone, because they return. `browser/read
 returns to both article shapes repeatedly and sends native keys after a pointer
 and a keyboard tab switch.
 
-Web Reader exposes Export to Markdown and Export to PDF through its existing
+Web Reader exposes Save as Markdown… and Save as PDF… through its existing
 native right-click menu. The reading surface has no export toolbar or overflow
-button above or beside the article. The File menu's existing
-PDF command addresses the active Reader too. `BrowserManager` retains the exact
+button above or beside the article. The address bar's Save as PDF button and the
+File menu's PDF command address the active Reader too
+([Save as PDF, one command](#save-as-pdf-one-command--2026-11-30)). `BrowserManager` retains the exact
 validated article snapshot and document generation used by the reading surface.
 `main/browser/reader-exporter.ts` opens an owned Save dialog, rejects obsolete or
 transferred snapshots, and never replaces the active document. Conversion is
@@ -519,15 +520,69 @@ presentation with that metafile and reads painted and clear points back from the
 slide.
 `scripts/office-viewer-notices.test.mjs` covers the bundled license notices.
 
+### Save as PDF, one command — 2026-11-30
+
+Writing what a tab shows as a PDF is one command with one name, one place and one
+handler. Before this date it had four names (Save PDF, Save as PDF, Export as PDF…,
+Export to PDF…) and three placements (a glyph beside the address, a button among the
+document actions, a row reachable only by right-click), and a live web page had none.
+
+- **Name.** "Save as PDF…" on a menu row, "Save as PDF" on the button and as the save
+  dialog's title. All of them read `SAVE_AS_PDF` in `core/ui/command-names.ts`. "Save"
+  is the verb for writing this tab's content to a file (so the reader's other row is
+  "Save as Markdown…", and a notebook's are "Save as HTML…", "Save as script…");
+  "Export" remains only as the counterpart of "Import" (bookmarks, passwords).
+- **Place.** One icon button, `.save-pdf-button`, immediately before the view switch,
+  which is immediately before zoom: the end of every location bar reads *Save as PDF,
+  view switch, zoom*. It is there for a Markdown document in the reader and in the
+  editor (not in Git review), for an Office document, and for every web tab: a live
+  page, the same page in reader mode, and a PDF read from the web. On a web tab it is
+  disabled, not removed, when there is nothing to write (the start page, a failed
+  load, a PDF still arriving), so entering or leaving reader mode moves no control.
+  Requests that need attention (permissions, a saved password, an unverified
+  certificate, a security key, sign-in) appear before it and never move it.
+  The address outranks it: in a bar too narrow to keep an editable address beside
+  it, the button leaves first (`tight` in `LocationBar.svelte`), so the address
+  folds into the compact panel at the same widths as before the button existed.
+  The menu rows remain.
+- **Elsewhere.** File ▸ Save as PDF… (`menu-export-pdf`) is enabled exactly when the
+  button is. Each surface's own menu has the row too: a Markdown preview, the web
+  reader, a PDF read from the web (`core/reading/reading-menu.ts`) and a live page
+  (`main/browser/browser-context-menu.ts`). A PDF file on disk has no such row: it
+  is a PDF already.
+- **Handler.** `actions.saveAsPdf(tabId?)` (`renderer/app/workspace-controller.ts`).
+  A document goes to `DocumentActions.exportPdf()`. A web tab asks for its reader's
+  article (`browser:reader-export`) or sends the `save-pdf` browser command, which
+  prints the live page (`printToPDF`, backgrounds on, the page's own paper size) or,
+  for a PDF, copies the bytes that were served. `canSaveWebPdf()` in
+  `core/browser/browser-state.ts` is the one rule for the button and the menu row.
+  The page must still be the one that was asked about when the dialog closes.
+- **While it runs** the button of that tab is disabled and `aria-busy`, with the
+  tooltip "Saving PDF…".
+- **The view switch beside it** has one key on every tab, Ctrl/Cmd+E (View ▸ Toggle
+  Reader / Editor): reader ↔ editor on a Markdown document, page ↔ source on a web
+  page file, and page ↔ reader mode on a website. The menu row is disabled where the
+  button is (the start page, a PDF read from the web). A page that handles the key
+  itself keeps it while it has the keyboard; Esc still enters reader mode from a page.
+
+`browser/save-as-pdf.spec.ts` saves a Markdown document from the reader and the
+editor, a live page by the button, the menu and the page's menu, and its reader's
+article, and checks that every dialog is titled "Save as PDF" and that the button
+does not move between live page and reader; its second test switches a website to
+reader mode and back with the menu command. `browser/external-pdf.spec.ts` saves a
+web PDF's original bytes with the same button; `media/office-pdf-export.spec.ts` and
+`preview/pdf-export.spec.ts` cover Office and Markdown output.
+
 ### Office documents as PDF — 2026-11-21
 
 Every Office family can be saved as a PDF: the address bar of an Office tab has a
-Save as PDF button, and File → Export as PDF… is enabled for these documents (not in
-Git review). The save dialog proposes `<name>.pdf` beside the document. The document
+Save as PDF button, and File → Save as PDF… is enabled for these documents (not in
+Git review). Both are the one command described under
+[Save as PDF, one command](#save-as-pdf-one-command--2026-11-30). The save dialog proposes `<name>.pdf` beside the document. The document
 itself stays read-only and byte-identical; Save and Save As are still unavailable.
 The exceptions are a `.docx` open in the Word editor and a `.pptx` open in the
 presentation editor: the PDF is still made from the
-file on disk, so a document with unsaved edits is not exported. An alert asks for a
+file on disk, so a document with unsaved edits is not saved as a PDF. An alert asks for a
 save first, and no save dialog opens (`renderer/workspace/document-actions.ts`).
 
 `main/documents/office-pdf-exporter.ts` reads the file again for the disk version the

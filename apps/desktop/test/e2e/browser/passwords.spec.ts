@@ -127,7 +127,7 @@ test('saved passwords are managed in the Browser side view and move through a CS
     // A saved login is changed in place: the password alone, then the user name.
     await row.getByRole('button', { name: 'Edit login', exact: true }).click();
     const form = f.page.getByRole('form', { name: 'Edit login for https://example.com' });
-    await expect(form.getByLabel('User name')).toHaveValue('ann');
+    await expect(form.getByLabel('Username')).toHaveValue('ann');
     await expect(form.getByLabel('New password')).toHaveValue('');
     await form.getByLabel('New password').fill('rotated');
     await form.getByRole('button', { name: 'Save', exact: true }).click();
@@ -135,7 +135,7 @@ test('saved passwords are managed in the Browser side view and move through a CS
     const id = (await saved(f)).entries.find(entry => entry.username === 'ann')!.id;
     expect(await f.page.evaluate(id => window.marktex.browser.revealPassword(id), id)).toBe('rotated');
     await row.getByRole('button', { name: 'Edit login', exact: true }).click();
-    await form.getByLabel('User name').fill('ann@example.com');
+    await form.getByLabel('Username').fill('ann@example.com');
     await form.getByRole('button', { name: 'Save', exact: true }).click();
     const renamed = f.page.getByRole('group', { name: 'ann@example.com on https://example.com' });
     await expect(renamed).toBeVisible();

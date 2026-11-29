@@ -8,7 +8,7 @@
 .editor-tool-list { overflow-y: auto; max-height: 52vh; }
 .editor-tool-dialog .editor-tool-row { display: flex; flex-direction: column; width: 100%; gap: 4px; border: 0; text-align: left; padding: 9px; }
 .editor-tool-row[aria-selected=true], .editor-tool-row:hover { background: var(--app-hover); }
-.editor-tool-row[aria-disabled=true] { opacity: .65; }
+.editor-tool-row[aria-disabled=true] { opacity: var(--app-disabled-opacity, .4); }
 .editor-tool-row small, .editor-tool-count { color: var(--app-muted-text); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .editor-tool-count { margin: 5px 0; }
 .editor-tool-section { margin: 10px 9px 2px; color: var(--app-muted-text); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }

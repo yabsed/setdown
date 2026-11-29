@@ -22,7 +22,7 @@
   const pdf: PdfPort = {
     readPdfRange: async (_path, begin, end) => held().slice(begin, end),
     // The selection menu of an open document belongs to that document; here Ctrl+C copies.
-    showPdfSelectionMenu: async () => {},
+    showPdfMenu: async () => {},
     openLink: url => electronDesktop.openLink(url),
     setTabZoom: (...args) => electronDesktop.setTabZoom(...args),
   };

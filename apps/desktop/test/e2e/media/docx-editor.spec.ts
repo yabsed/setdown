@@ -94,20 +94,20 @@ test('opens a Word document for reading: read-only pages, tab zoom and in-docume
     await expect.poll(async () => Math.round(await width() / initial * 100)).toBe(100);
 
     await page.keyboard.press('Control+f');
-    const search = reader.getByPlaceholder('Search document');
+    const search = reader.getByPlaceholder('Find in document');
     await expect(search).toBeFocused();
     await search.fill('quokka');
     const count = reader.getByRole('search').getByRole('status');
-    await expect(count).toHaveText('1/1');
+    await expect(count).toHaveText('1 / 1');
     await search.fill('Paragraph 4');
-    await expect(count).toHaveText('1/11');
+    await expect(count).toHaveText('1 / 11');
     await search.press('Enter');
-    await expect(count).toHaveText('2/11');
+    await expect(count).toHaveText('2 / 11');
     await expect.poll(() => scrolled(page)).toBeGreaterThan(500);
     await search.press('Shift+Enter');
-    await expect(count).toHaveText('1/11');
+    await expect(count).toHaveText('1 / 11');
     await search.fill('no-such-text');
-    await expect(count).toHaveText('0/0');
+    await expect(count).toHaveText('0 / 0');
     await search.press('Escape');
     await expect(search).toHaveValue('');
     await expect(search).not.toBeFocused();
@@ -638,7 +638,7 @@ test('a Word document with unsaved edits is exported as a PDF only after it is s
     // The PDF is made from the file on disk: exporting now would leave the edit out without saying so.
     await exportPdf();
     await expect.poll(() => alerts.length).toBe(1);
-    expect(alerts[0]).toMatch(/^Save the document before exporting it as a PDF\./);
+    expect(alerts[0]).toMatch(/^Save the document before saving it as a PDF\./);
     expect(await dialogs()).toBe(0);
     await page.keyboard.press('Control+s');
     await expect(reader).toHaveAttribute('data-docx-dirty', 'false');

@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { DocumentSnapshot } from '../../core/document/document';
 import { readLargeText } from '../editor/large-text';
 import type { DesktopPort } from '../ports/desktop-port';
@@ -6,8 +7,7 @@ const desktop = window.marktex;
 const text = (snapshot: DocumentSnapshot | null) => snapshot ? readLargeText(desktop, snapshot) : snapshot;
 /** A document the main process opened by itself has no caller to tell that its text could not be read. */
 const failed = (error: unknown) => {
-  const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
-  window.alert(`Could not open the file.\n${reason}`);
+  window.alert(`Could not open the file.\n${errorReason(error)}`);
 };
 
 /** 브라우저 전역을 애플리케이션 경계의 명시적인 포트로 바꾼다.

@@ -53,7 +53,7 @@
         <svg class:is-open={expanded} viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
         <strong>{title}</strong><span>{changes.length}</span>
       </button>
-      <button type="button" title={`${primaryLabel} All`} aria-label={`${primaryLabel} All`}
+      <button type="button" title={`${primaryLabel} All Changes`} aria-label={`${primaryLabel} All Changes`}
         disabled={project?.gitBusy} onclick={() => primary(changes.map((change) => change.filePath))}>
         {@render primaryIcon()}
       </button>

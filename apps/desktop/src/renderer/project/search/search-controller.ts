@@ -64,7 +64,7 @@ export class SearchController {
       const { results, limitHit, skipped } = await this.options.desktop.searchProject(payload);
       if (current()) {
         project.searchResults = results; project.error = '';
-        project.searchNotice = [limitHit ? 'Result limit reached. Narrow your search to see remaining matches.' : '', skipped ? `${skipped} file(s) could not be searched (size, access or decoding).` : ''].filter(Boolean).join(' ');
+        project.searchNotice = [limitHit ? 'Result limit reached. Narrow your search to see remaining matches.' : '', skipped ? `${skipped === 1 ? '1 file' : `${skipped} files`} could not be searched (size, access or decoding).` : ''].filter(Boolean).join(' ');
         recordEditorResults(`Project search: ${query}`, 'Project search', results.map(result => ({ label: `${result.relativePath}:${result.line}`, detail: result.preview,
           location: { path: result.path, line: result.line, column: result.column } })), query, group, limitHit || skipped > 0);
       }

@@ -7,6 +7,8 @@
   import BrowserExtensions from './BrowserExtensions.svelte';
   import BrowserPasswords from './BrowserPasswords.svelte';
   import BrowserClearData from './BrowserClearData.svelte';
+  import { hint } from '../shell/shortcut-hint';
+  import { errorReason } from '../../core/ui/error-reason';
   let { actions }: { actions: AppActions } = $props();
   // Opened from a badged activity icon, the view starts where the badge points, as a browser's download button does.
   let query = $state(''), section = $state<'bookmarks' | 'history' | 'downloads' | 'passwords' | 'extensions'>(downloadBadgeCount() ? 'downloads' : 'bookmarks');
@@ -18,22 +20,23 @@
     let current = true; loading = true;
     const timer = setTimeout(() => void actions.browserPlaces(text, scope).then(result => {
       if (current) { rows = result; error = ''; }
-    }).catch(reason => { if (current) error = String(reason); }).finally(() => { if (current) loading = false; }), 100);
+    }).catch(reason => { if (current) error = errorReason(reason); }).finally(() => { if (current) loading = false; }), 100);
     return () => { current = false; clearTimeout(timer); };
   });
   async function deleteHistory(url?: string) {
     deleting = true; error = '';
     try { await actions.browserDeleteHistory(url); confirming = false; }
-    catch (reason) { error = String(reason); }
+    catch (reason) { error = errorReason(reason); }
     finally { deleting = false; }
   }
-  function select(value: typeof section) { section = value; query = ''; error = ''; confirming = false; }
+  // Choosing a section shows that section: a panel left open over the list (clear browsing data) closes.
+  function select(value: typeof section) { section = value; query = ''; error = ''; confirming = false; browser.clearingData = false; }
   // A panel opened by a starting download shows that download, whichever section it was left on.
   $effect(() => { if (browser.downloadsRequested) { browser.downloadsRequested = false; select('downloads'); } });
 </script>
 
 <div class="browser-sidebar">
-  <header><span>Browser</span><button aria-label="New web tab" title="New web tab (Ctrl/Cmd+T)" onclick={() => actions.newWebTab()}>+</button></header>
+  <header><span>Browser</span><button aria-label="New web tab" title={hint('New web tab', 'CmdOrCtrl+T')} onclick={() => actions.newWebTab()}>+</button></header>
   <nav aria-label="Browser library">
     <button class:selected={section === 'bookmarks'} aria-pressed={section === 'bookmarks'} onclick={() => select('bookmarks')}>Bookmarks</button>
     <button class:selected={section === 'history'} aria-pressed={section === 'history'} onclick={() => select('history')}>History</button>
@@ -59,7 +62,7 @@
     {#if confirming}
       <div class="history-confirm" role="group" aria-label="Confirm clear history">
         <span>Clear all browsing history?</span><small>Your bookmarks will be kept.</small>
-        <div><button disabled={deleting} onclick={() => void deleteHistory()}>Clear all history</button><button disabled={deleting} onclick={() => { confirming = false; }}>Cancel</button></div>
+        <div><button disabled={deleting} onclick={() => { confirming = false; }}>Cancel</button><button disabled={deleting} onclick={() => void deleteHistory()}>Clear all history</button></div>
       </div>
     {:else}<div class="clear-actions"><button class="clear-history" disabled={deleting} onclick={() => { confirming = true; }}>Clear history…</button><button class="clear-history" onclick={() => { browser.clearingData = true; }}>Clear browsing data…</button></div>{/if}
   {/if}
@@ -98,7 +101,7 @@
   .clear-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin: 0 12px 6px; }
   .clear-history { padding: 5px 7px; font: inherit; color: var(--app-muted-text); }
   .history-confirm { display: flex; flex-direction: column; gap: 7px; margin: 0 12px 10px; padding: 9px; border: 1px solid var(--app-border); border-radius: 5px; }
-  .history-confirm button { padding: 6px; font: inherit; } button:disabled { opacity: .4; cursor: default; }
+  .history-confirm button { padding: 6px; font: inherit; } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .delete-history { width: 22px; height: 28px; font-size: 17px; opacity: .6; }
   .places { overflow: auto; min-height: 0; padding: 0 6px 12px; } .place { display: flex; align-items: center; gap: 3px; }
   .open-place { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; text-align: left; padding: 9px 7px; }

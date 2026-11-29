@@ -878,7 +878,7 @@ in VS Code and as every other command does. This holds with one group or several
 and for every view of the panel: Explorer opens (click, double click, Enter,
 Open, "Reveal in Folder Tab", "Open in Terminal"), Search results, Source Control
 changes and history entries, the Browser panel's new tab, bookmarks, history and
-a download's "Show in folder", and new and listed Terminal sessions. The group
+a download's "Reveal in folder tab", and new and listed Terminal sessions. The group
 that is clicked into is the one the next item
 opens in; another group on screen keeps its tabs, its selected tab and its
 reading position.
@@ -1227,7 +1227,7 @@ empty workspace's Browse Files, an address-bar folder path (including `~`),
   moving it to another group or copying it never merges it with another tab of
   that directory (`editorInputKey`, `TabController.moveToGroup`/`copyToGroup`); a
   copy into another group is always a new tab. Only reveal requests — the
-  Explorer's Open in File Manager, a download's Show in folder, launch arguments
+  Explorer's Open in File Manager, a download's Reveal in folder tab, launch arguments
   and `org.freedesktop.FileManager1` — focus a tab of the focused group that
   already shows the folder instead of opening another.
 - **DOM surface.** `renderer/folder/FolderSurface.svelte` is a shell layer like the
@@ -1458,11 +1458,11 @@ None of it adds a screen; each uses a surface that existed.
   records) or for a fatal error. A site that asks for a client certificate gets
   the one the user picks, or none.
 - **Reload, print, unresponsive.** Reloading the answer to a submitted form asks
-  "Send this form again?" first. Ctrl+P and File ▸ Print Web Page… open the
+  "Send this form again?" first. Ctrl+P and File ▸ Print… open the
   system's print dialog; Ctrl+P and Ctrl+U go to the page first, so an online
   editor keeps them. A page that stops answering asks "Wait / Stop Page".
 - **Page files.** A file's path, File ▸ Open, the Explorer and a launch argument
-  open an `.html` file as its document. Toggle Viewer / Editor (Ctrl+E) shows it
+  open an `.html` file as its document. Toggle Reader / Editor (Ctrl+E) shows it
   as a page in the same tab under `view-page:file:///…`, and returns from there.
   The page loads from a site of its own (`setdown-local://<key>/…`): it shows
   the files beside it (style sheets, scripts, images, fonts, frames, other
@@ -1476,7 +1476,7 @@ None of it adds a screen; each uses a surface that existed.
   application from its desktop entry; an address nothing handles does nothing.
 - **Menus.** A player's menu has Loop, Show Controls, Picture in Picture, Open
   in New Tab, Copy Address and Save As; "Save … As" asks where first. The page's
-  own menu has Save Page As, Print and View Page Source.
+  own menu has Save Page As, Save as PDF, Print and View Page Source.
 - **Search engine.** File ▸ Search Engine chooses the engine for typed words,
   "Search … for", the reader's Search and a new tab; the choice is kept.
 - **Languages.** Requests carry `Accept-Language` as Chrome writes it, from the

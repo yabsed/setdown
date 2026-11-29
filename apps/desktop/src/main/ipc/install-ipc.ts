@@ -10,7 +10,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizePreviewTheme } from '../../core/preview/preview-preferences';
-import { isMarkdownDocument, isOfficeDocument, isOpenableDocument, isReadOnlyDocument } from '../../core/document/document-profile';
+import { isImageDocument, isMarkdownDocument, isOfficeDocument, isOpenableDocument, isReadOnlyDocument, isVideoDocument } from '../../core/document/document-profile';
+import { canSaveWebPdf } from '../../core/browser/browser-state';
 import { isLocalPageURL, localPageURL } from '../../core/browser/browser-url';
 import { officeEditorOf } from '../../core/document/document-capabilities';
 import { retainUnsavedRevision } from '../../core/document/document-save';
@@ -53,12 +54,18 @@ type Options = {
 function assertMarkdown(filePath: string): void {
   if (!isMarkdownDocument(filePath)) throw new Error('This text document has no Markdown preview.');
 }
-function documentMenus(items: ApplicationMenuEntry[], markdown: boolean, review: boolean, office = false): ApplicationMenuEntry[] {
+/**
+ * What the window shows decides which rows can act. `pdf`: the tab can be saved as a PDF. `web`: a web
+ * page is in front (it is what Print… prints). `find`: there is text to find in.
+ */
+type MenuTarget = { markdown: boolean; pdf: boolean; web: boolean; find: boolean };
+function documentMenus(items: ApplicationMenuEntry[], target: MenuTarget): ApplicationMenuEntry[] {
   return items.map((item) => ({ ...item,
-    enabled: item.enabled && (item.id === 'menu-export-pdf' ? (markdown || office) && !review
-      : item.id === 'menu-toggle-surface' ? markdown : true),
-    label: item.id === 'preview-find' && !markdown ? 'Find' : item.label,
-    ...(item.submenu ? { submenu: documentMenus(item.submenu, markdown, review, office) } : {}),
+    enabled: item.enabled && (item.id === 'menu-export-pdf' ? target.pdf
+      : item.id === 'menu-print-web' ? target.web
+      : item.id === 'preview-find' ? target.find
+      : item.id === 'menu-toggle-surface' ? target.markdown : true),
+    ...(item.submenu ? { submenu: documentMenus(item.submenu, target) } : {}),
   }));
 }
 export function installIpc(options: Options): void {
@@ -79,7 +86,7 @@ export function installIpc(options: Options): void {
   previews.setReadingMenu((tabId, contents, params, state, valid) => {
     state.window.webContents.send('preview:message', { tabId, message: { type: 'marktex:focus' } });
     void showReadingMenu(state, { selection: String(params.selectionText ?? ''), link: String(params.linkURL ?? ''), pdf: !tabId.startsWith('git-diff:') }, valid,
-      url => { void options.browsers.openLink(state.webContentsId, url); }, command => {
+      (url, background) => { void options.browsers.openLink(state.webContentsId, url, background); }, command => {
         if (command === 'select-all') contents.selectAll();
         else if (command === 'find') { state.window.webContents.focus(); state.window.webContents.send('preview:open-find', tabId); }
         else if (command === 'export-pdf') state.window.webContents.send('preview:message', { tabId, message: { type: 'marktex:reader-export' } });
@@ -94,9 +101,19 @@ export function installIpc(options: Options): void {
     const webReader = !!webId && options.browsers.readerReady(state.webContentsId, webId) && !options.browsers.views.get(webId)?.view.getVisible();
     // A web page file has a viewer too: the page itself, and from there its source.
     const pageFile = !review && (localPageURL(filePath) !== null || (!!webId && isLocalPageURL(options.browsers.views.get(webId)?.page.url)));
-    return documentMenus(applicationMenuEntries(menuId), isMarkdownDocument(filePath), review, isOfficeDocument(filePath)).map((item) =>
+    // The web tab in front, when it is awake: the page, its article in reader mode, or the PDF it shows.
+    const web = !review && webId ? options.browsers.views.get(webId) : undefined;
+    const webPage = !!web && web.owner === state.webContentsId;
+    return documentMenus(applicationMenuEntries(menuId), {
+      markdown: isMarkdownDocument(filePath),
+      pdf: webPage ? canSaveWebPdf(web.page) : !review && (isMarkdownDocument(filePath) || isOfficeDocument(filePath)),
+      web: webPage && !web.page.startPage,
+      // A picture or a video has no text to find in.
+      find: review || !(isImageDocument(filePath) || isVideoDocument(filePath)),
+    }).map((item) =>
       item.id === 'menu-export-pdf' && webReader ? { ...item, enabled: true }
-        : item.id === 'menu-toggle-surface' && pageFile ? { ...item, enabled: true }
+        // A web page has a reader to switch to, unless it shows a PDF or is not a website.
+        : item.id === 'menu-toggle-surface' && (pageFile || (webPage && !web.page.pdf && web.page.url.startsWith('http'))) ? { ...item, enabled: true }
         : (state.explorerEditTarget && ['menu-undo', 'menu-redo'].includes(item.id)) || (isReadOnlyDocument(filePath) && !/\.(png|jpe?g|webp)$/i.test(filePath) && !(!review && officeEditorOf(state.currentDocument)) && ['save', 'menu-save-as'].includes(item.id)) ? { ...item, enabled: false } : item);
   };
   channels.handle('menu:get', menuEntries);

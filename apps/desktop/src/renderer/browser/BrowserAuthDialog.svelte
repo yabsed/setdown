@@ -41,7 +41,7 @@
       <label>Username <input autocomplete="username" maxlength="4096" bind:value={username} /></label>
       <label>Password <input type="password" autocomplete="current-password" maxlength="4096" bind:value={password} /></label>
     </div>
-    <footer><button type="button" onclick={() => answer(false)}>Cancel</button><button type="submit">Sign in</button></footer>
+    <footer class="dialog-actions"><button class="close-cancel" type="button" onclick={() => answer(false)}>Cancel</button><button class="close-save" type="submit">Sign in</button></footer>
   </form>
 </dialog>
 

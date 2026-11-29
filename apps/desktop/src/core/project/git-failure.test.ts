@@ -174,7 +174,7 @@ on the remote, use
 
   test('a missing identity asks for name and email, however Git worded it', () => {
     for (const last of ['no email was given and auto-detection is disabled', "unable to auto-detect email address (got 'someone@host.(none)')", 'empty ident name (for <someone@host>) not allowed'])
-      expect(failed(commit, IDENTITY(last), 128)).toMatchObject({ kind: 'identity', title: 'Git needs your name and email before it can commit.', steps: [{ label: 'Set Name and Email', show: 'identity' }] });
+      expect(failed(commit, IDENTITY(last), 128)).toMatchObject({ kind: 'identity', title: 'Git needs your name and email before it can commit.', steps: [{ label: 'Set Name and Email…', show: 'identity' }] });
   });
 
   test('a hook failure is recognised by what is missing: any message of Git\'s own', () => {

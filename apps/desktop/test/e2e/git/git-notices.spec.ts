@@ -63,8 +63,8 @@ test('Git answers in the Source Control view: what happened, what to do next, an
     await expect(page.locator('.git-change-open')).toHaveCount(1);
     await message.fill('add b');
     // A message with nothing staged is one click from a commit.
-    await expect(page.locator('.scm-reason')).toHaveText('Nothing is staged yet. Stage All');
-    await page.locator('.scm-reason').getByRole('button', { name: 'Stage All' }).click();
+    await expect(page.locator('.scm-reason')).toHaveText('Nothing is staged yet. Stage All Changes');
+    await page.locator('.scm-reason').getByRole('button', { name: 'Stage All Changes' }).click();
     await expect(page.locator('.scm-reason')).toHaveCount(0);
     await expect(primary).toBeEnabled();
     await message.press('Control+Enter');
@@ -77,7 +77,7 @@ test('Git answers in the Source Control view: what happened, what to do next, an
     await notice.locator('.git-notice-log summary').click();
     await expect(notice.locator('.git-notice-log pre')).toContainText('$ git -c user.useConfigOnly=true commit --file=-');
     await expect(notice.locator('.git-notice-log pre')).toContainText('Please tell me who you are');
-    await step('Set Name and Email').click();
+    await step('Set Name and Email…').click();
     const identity = page.getByRole('form', { name: 'Name and email for commits' });
     await expect(identity.getByLabel('Name')).toBeFocused();
     const save = identity.getByRole('button', { name: 'Save and Commit' });
@@ -150,7 +150,7 @@ test('Git answers in the Source Control view: what happened, what to do next, an
     await step('Show Conflicts').click();
     const merging = page.locator('.scm-group').filter({ has: page.getByText('MERGE CHANGES', { exact: true }) });
     await expect(merging.locator('.git-change-open')).toBeFocused();
-    await merging.getByRole('button', { name: 'Stage All', exact: true }).click();
+    await merging.getByRole('button', { name: 'Stage All Changes', exact: true }).click();
     await expect(notice.locator('.git-notice-title')).toHaveText('a.md still contains conflict markers.');
     await expect(merging.locator('.git-change-open')).toHaveCount(1);
     await expect(step('Stage Anyway')).toBeVisible();

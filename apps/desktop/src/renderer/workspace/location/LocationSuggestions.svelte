@@ -112,5 +112,5 @@
   input { width:100%; height:25px; box-sizing:border-box; margin:0; padding:0 26px 0 9px; border:1px solid transparent; border-radius:5px; background:var(--app-canvas); color:var(--app-text); font:12px/1.4 var(--app-font-family); outline:none; }
   input:focus { border-color:var(--app-muted-text); }
   button[role="menuitem"] { height:32px; font:inherit; }
-  button:disabled { opacity:.4; }
+  button:disabled { opacity: var(--app-disabled-opacity, .4); }
 </style>

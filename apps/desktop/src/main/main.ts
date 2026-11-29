@@ -289,7 +289,8 @@ else {
     channels.handle('memory:reclaim', () => memory.trim());
     memory.start();
     app.on('will-quit', () => { memory.stop(); previews.dispose(); });
-    installReadingIpc(channels, positions, (id) => registry.stateForWebContents(id));
+    installReadingIpc(channels, positions, (id) => registry.stateForWebContents(id),
+      (owner, url, background) => { void browsers.openLink(owner, url, background).catch(console.error); });
     app.on('will-quit', () => positions.flush());
     powerMonitor.on('resume', () => { for (const state of registry.values) state.checkDocumentVersions?.(); });
     installTerminalIpc(channels, terminals);

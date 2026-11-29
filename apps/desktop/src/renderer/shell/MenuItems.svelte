@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ApplicationMenuEntry } from '../../protocol/desktop-api';
+  import { keys } from './shortcut-hint';
 
   let {
     entries,
@@ -17,9 +18,7 @@
     onleafhover: () => void;
   } = $props();
 
-  const accelerator = (value?: string) => value
-    ?.replace(/CmdOrCtrl|CommandOrControl/g, /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl')
-    .replace(/\+Plus$/, '++') ?? '';
+  const accelerator = (value?: string) => value ? keys(value) : '';
 </script>
 
 <ul class={nested ? 'product-submenu' : 'product-menu-root'} role="menu">

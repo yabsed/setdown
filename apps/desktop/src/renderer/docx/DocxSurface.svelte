@@ -221,16 +221,16 @@
     <div class="word-trailing">
     {#if view.pages}<span class="word-pages" aria-label="Page">{view.page} / {view.pages}</span>{/if}
     <div class="word-group word-find" role="search">
-      <input bind:this={findInput} type="search" placeholder="Search document" aria-label="Search document" disabled={!view.ready} bind:value={query}
+      <input bind:this={findInput} type="search" placeholder="Find in document" aria-label="Find in document" disabled={!view.ready} bind:value={query}
         oninput={() => search(0)}
         onkeydown={(event) => {
           if (event.isComposing) return;
           if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? -1 : 1); }
           else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); }
         }} />
-      {#if query.trim()}<span class="word-count" role="status">{found.count ? `${found.index + 1}/${found.count}` : '0/0'}</span>{/if}
-      <button type="button" class="word-icon" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!found.count} onclick={() => search(-1)}>‹</button>
-      <button type="button" class="word-icon" title="Next match (Enter)" aria-label="Next match" disabled={!found.count} onclick={() => search(1)}>›</button>
+      {#if query.trim()}<span class="word-count" role="status">{found.count ? `${found.index + 1} / ${found.count}` : '0 / 0'}</span>{/if}
+      <button type="button" class="word-icon" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!found.count} onclick={() => search(-1)}>↑</button>
+      <button type="button" class="word-icon" title="Next match (Enter)" aria-label="Next match" disabled={!found.count} onclick={() => search(1)}>↓</button>
     </div>
     {#if editing}
       <div class="word-group">
@@ -267,7 +267,7 @@
   .word-pages, .word-count { color: var(--app-muted-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
   button, select, input { color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 3px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
-  button:disabled, select:disabled, input:disabled { opacity: .45; cursor: default; }
+  button:disabled, select:disabled, input:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   select { max-width: 150px; padding-right: 2px; }
   input { width: 150px; background: var(--app-raised-surface); }
   .word-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border-color: transparent; background: transparent; font-size: 15px; line-height: 1; }

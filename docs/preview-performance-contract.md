@@ -362,7 +362,9 @@ Every tab's location bar displays decrease, reset percentage, and increase
 controls, including 100%. Live web pages and web Reader use the same tab factor.
 Reader Ctrl+wheel changes that factor, including for the retained live page.
 Entering or leaving Reader preserves the tab percentage and live form state.
-Bookmark and reader buttons precede zoom, with the Markdown toolbar icon style;
+Bookmark, Save as PDF and reader buttons precede zoom, with the Markdown toolbar icon style;
+every location bar ends *Save as PDF, view switch, zoom*
+([Save as PDF, one command](contracts/reading-surfaces.md#save-as-pdf-one-command--2026-11-30)).
 uBlock stays active and its controls remain available from Browser Extensions.
 One transparent Extensions button before the page actions keeps the same width in live web and Reader
 mode: entering or leaving Reader must not shift the other location controls.

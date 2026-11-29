@@ -59,7 +59,8 @@ test('PDF text selection is visible during and after dragging, and both copy pat
       const build = Menu.buildFromTemplate;
       Menu.buildFromTemplate = function(template) {
         const menu = build.call(this, template);
-        if (template.length === 1 && template[0]?.label === 'Copy') (globalThis as any).__pdfSelectionMenu = menu;
+        // A PDF's menu is the reading menu: Copy and Search for the selection, then Find.
+        if (template[0]?.label === 'Copy' && template.at(-1)?.label === 'Find') (globalThis as any).__pdfSelectionMenu = menu;
         return menu;
       };
     });
@@ -73,6 +74,20 @@ test('PDF text selection is visible during and after dragging, and both copy pat
       menu.closePopup(window);
     });
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(selected);
+    // The rows are named as on a web page, and Find goes to the reader's own find field.
+    const rows = await app.evaluate(() => ((globalThis as any).__pdfSelectionMenu as Electron.Menu).items.map(item => item.type === 'separator' ? '-' : item.label));
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toBe('Copy'); expect(rows[1]).toMatch(/^Search Google for “.+”$/); expect(rows.slice(2)).toEqual(['-', 'Find']);
+    await app.evaluate(() => { (globalThis as any).__pdfSelectionMenu = undefined; });
+    await page.mouse.click(box.x + 24, box.y + box.height / 2, { button: 'right' });
+    await expect.poll(() => app.evaluate(() => Boolean((globalThis as any).__pdfSelectionMenu))).toBe(true);
+    await app.evaluate(({ BrowserWindow }) => {
+      const menu: Electron.Menu = (globalThis as any).__pdfSelectionMenu;
+      const window = BrowserWindow.getAllWindows()[0];
+      menu.items.at(-1)!.click?.(menu.items.at(-1)!, window, {} as Electron.KeyboardEvent);
+      menu.closePopup(window);
+    });
+    await expect(pdf.getByRole('searchbox', { name: 'Find in PDF' })).toBeFocused();
     await page.evaluate(() => window.getSelection()?.removeAllRanges());
     const cleared = await page.screenshot({ clip, path: test.info().outputPath('selection-cleared.png') });
     expect(await changedPixels(before, cleared), 'Clearing selection must remove the visible highlight').toBeLessThan(.01);

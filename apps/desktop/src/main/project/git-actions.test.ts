@@ -279,7 +279,7 @@ describe('Git actions answer with what happened and what to do next', () => {
     await l.service.operate(l.state, { operation: 'stage', paths: [] });
     const refused = await l.service.operate(l.state, { operation: 'commit', message: 'second' });
     expect(refused.outcome).toMatchObject({ kind: 'identity', severity: 'error', title: 'Git needs your name and email before it can commit.' });
-    expect(refused.outcome!.steps).toEqual([{ label: 'Set Name and Email', show: 'identity' }]);
+    expect(refused.outcome!.steps).toEqual([{ label: 'Set Name and Email…', show: 'identity' }]);
     expect(refused.changes.filter(change => change.staged)).toHaveLength(1);
     await expect(l.service.operate(l.state, { operation: 'identity', name: 'A <b>', email: 'a@example.test', everywhere: false })).rejects.toThrow(/angle brackets/);
     const set = await l.service.operate(l.state, { operation: 'identity', name: ' Ada ', email: 'ada@example.test', everywhere: false });

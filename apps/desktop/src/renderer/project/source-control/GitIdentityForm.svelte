@@ -50,6 +50,6 @@
   .git-identity div { display: flex; justify-content: flex-end; gap: 5px; margin-top: 2px; }
   .git-identity button { padding: 3px 10px; color: var(--app-text); border: 1px solid var(--app-strong-border); border-radius: 3px; background: transparent; font: inherit; font-size: 11.5px; cursor: pointer; }
   .git-identity button.primary { color: var(--app-surface); border-color: transparent; background: var(--app-text); }
-  .git-identity button:disabled { opacity: .4; cursor: default; }
+  .git-identity button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .git-identity button:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: 1px; }
 </style>

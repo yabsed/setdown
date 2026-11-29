@@ -26,13 +26,13 @@ test('reading surfaces offer native copy/search menus and local Markdown PDF exp
     await menu();
     await chooseNativeMenu(f.app, ['Copy']);
     expect(await f.app.evaluate(({ clipboard }) => clipboard.readText())).toContain('Keep the reader intact.');
-    await menu(); await chooseNativeMenu(f.app, ['Search Google']);
+    await menu(); await chooseNativeMenu(f.app, ['Search Google for “Keep the reader intact.”']);
     await expect(f.page.getByRole('tab', { name: /Google/ })).toBeVisible();
     expect(await f.page.getByRole('textbox', { name: 'Address or file path' }).inputValue()).toContain('search?q=Keep%20the%20reader');
     await f.page.getByRole('tab', { name: /notes.md/ }).click();
     const target = test.info().outputPath('notes.pdf');
     await f.app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = (async () => ({ canceled: false, filePath: target })) as typeof dialog.showSaveDialog; }, target);
-    await menu(); await chooseNativeMenu(f.app, ['Export to PDF…']);
+    await menu(); await chooseNativeMenu(f.app, ['Save as PDF…']);
     await expect.poll(() => readFile(target).then(data => data.subarray(0, 5).toString()).catch(() => '')).toBe('%PDF-');
     await expect(f.page.getByRole('tab', { name: /notes.md/ })).toHaveAttribute('aria-selected', 'true');
     expect(f.errors).toEqual([]);
@@ -64,7 +64,7 @@ test('web reader searches the visible article and exports its snapshot as Markdo
     await find.press('Enter'); await expect(panel.locator('.find-count')).toHaveText('2 / 40');
     await find.press('Shift+Enter'); await expect(panel.locator('.find-count')).toHaveText('1 / 40');
     await find.press('Shift+Enter'); await expect(panel.locator('.find-count')).toHaveText('40 / 40');
-    await find.fill('Export to Markdown'); await expect(panel.locator('.find-count')).toHaveText('0 / 0');
+    await find.fill('Save as Markdown'); await expect(panel.locator('.find-count')).toHaveText('0 / 0');
     await find.fill('Paragraph 39');
     await expect(panel.locator('.find-count')).toHaveText('1 / 1');
     expect(await f.app.evaluate(() => (globalThis as any).__readerNativeFind)).toBe(0);
@@ -87,17 +87,17 @@ test('web reader searches the visible article and exports its snapshot as Markdo
       await paragraph.click({ button: 'right' });
       await expect.poll(() => f.app.evaluate(() => (globalThis as any).__browserTestMenuGeneration ?? 0)).toBe(generation + 1);
     };
-    await openReaderMenu(); await chooseNativeMenu(f.app, ['Export to Markdown…']);
+    await openReaderMenu(); await chooseNativeMenu(f.app, ['Save as Markdown…']);
     await expect.poll(() => readFile(markdown, 'utf8').catch(() => '')).toContain('Paragraph 39:');
     const text = await readFile(markdown, 'utf8'); expect(text).toContain('# The Long Article Title'); expect(text).toContain(`${f.origin}/article`);
     expect(text).not.toContain('Copyright noise');
-    await openReaderMenu(); await chooseNativeMenu(f.app, ['Export to PDF…']);
+    await openReaderMenu(); await chooseNativeMenu(f.app, ['Save as PDF…']);
     await expect.poll(() => readFile(pdf).then(data => data.subarray(0, 5).toString()).catch(() => '')).toBe('%PDF-');
     await expect(reader).toBeVisible(); await expect(tab).toHaveAttribute('aria-selected', 'true');
     await rm(pdf);
     await openApplicationMenu(f.page, 'File');
-    await expect(f.page.getByRole('menuitem', { name: 'Export as PDF…', exact: true })).toBeEnabled();
-    await f.page.getByRole('menuitem', { name: 'Export as PDF…', exact: true }).click();
+    await expect(f.page.getByRole('menuitem', { name: 'Save as PDF…', exact: true })).toBeEnabled();
+    await f.page.getByRole('menuitem', { name: 'Save as PDF…', exact: true }).click();
     await expect.poll(() => readFile(pdf).then(data => data.subarray(0, 5).toString()).catch(() => '')).toBe('%PDF-');
     await f.page.keyboard.press('Control+f'); await find.fill('Paragraph 39');
     await expect(panel.locator('.find-count')).toHaveText('1 / 1');
@@ -163,7 +163,7 @@ test('web reader draws each formula of a page once, as the page drew it, and exp
       await paragraph.click({ button: 'right' });
       await expect.poll(() => f.app.evaluate(() => (globalThis as any).__browserTestMenuGeneration ?? 0)).toBe(generation + 1);
     };
-    await openReaderMenu(); await chooseNativeMenu(f.app, ['Export to Markdown…']);
+    await openReaderMenu(); await chooseNativeMenu(f.app, ['Save as Markdown…']);
     await expect.poll(() => readFile(markdown, 'utf8').catch(() => '')).toContain('Formula paragraph 11:');
     const text = await readFile(markdown, 'utf8');
     expect(text).toContain('입력 정수의 비트 길이를 $' + MATH_ARTICLE.inline + '$이라고 하면');
@@ -172,7 +172,7 @@ test('web reader draws each formula of a page once, as the page drew it, and exp
     // Each formula's source is written once.
     expect(text.split(MATH_ARTICLE.heuristic)).toHaveLength(2);
 
-    await openReaderMenu(); await chooseNativeMenu(f.app, ['Export to PDF…']);
+    await openReaderMenu(); await chooseNativeMenu(f.app, ['Save as PDF…']);
     await expect.poll(() => readFile(pdf).then(data => data.subarray(-64).toString('latin1').includes('%%EOF')).catch(() => false), { timeout: 30_000 }).toBe(true);
     const bytes = await readFile(pdf);
     // The PDF carries the fonts KaTeX drew with, and none of the text of its pages is a formula's source.

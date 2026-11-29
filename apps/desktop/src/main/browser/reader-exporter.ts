@@ -9,6 +9,7 @@ import { themeProfile } from '../../core/theme/theme-catalog';
 import { APP_FONT_FAMILY } from '../../core/theme/typography';
 import type { PreviewThemeId } from '../../core/preview/preview-preferences';
 import { printThemedPdf, waitForPrintablePreview } from '../preview/pdf-exporter';
+import { SAVE_AS_MARKDOWN, SAVE_AS_PDF } from '../../core/ui/command-names';
 
 let mathStyle: Promise<string> | undefined;
 /** KaTeX's style sheet with its fonts inside it (scripts/build-browser.mjs): the export page may load nothing. */
@@ -28,7 +29,7 @@ async function withFormulas(html: string): Promise<{ html: string; style: string
 export async function exportReader(window: BrowserWindow, article: ReaderArticle, format: 'markdown' | 'pdf', theme: PreviewThemeId,
   current: () => boolean) {
   const extension = format === 'markdown' ? 'md' : 'pdf';
-  const result = await pathDialog.showSaveDialog(window, { title: format === 'markdown' ? 'Export to Markdown' : 'Export to PDF',
+  const result = await pathDialog.showSaveDialog(window, { title: format === 'markdown' ? SAVE_AS_MARKDOWN : SAVE_AS_PDF,
     defaultPath: path.join(app.getPath('documents'), `${readerFileName(article.title)}.${extension}`),
     filters: [{ name: format === 'markdown' ? 'Markdown' : 'PDF', extensions: [extension] }] });
   if (result.canceled || !result.filePath || !current()) return { canceled: true };

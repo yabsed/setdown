@@ -523,7 +523,7 @@ test('scrolling preserves focused editors and measured output height; cell copy 
     await writeFile(test.info().outputPath('search-geometry.json'), JSON.stringify(await page.evaluate(() => { const reader = document.querySelector('[data-cell-id="intro"] .cell-markdown')!; const scroll = document.querySelector('.notebook-scroll')!; return { reader: reader.getBoundingClientRect().toJSON(), scroll: scroll.getBoundingClientRect().toJSON(), top: scroll.scrollTop, window: { x: window.scrollX, y: window.scrollY }, search: document.querySelector('.notebook-search')?.textContent, value: (document.querySelector('.notebook-search input') as HTMLInputElement)?.value }; })));
     await expect(page.locator('[data-cell-id="intro"] .cell-markdown')).toBeInViewport();
     await expect(page.locator('[data-cell-id="intro"] .cell-editor')).toHaveCount(0);
-    await expect(page.locator('.notebook-search')).toContainText('1/1');
+    await expect(page.locator('.notebook-search')).toContainText('1 / 1');
     await page.screenshot({ path: test.info().outputPath('notebook-reform.png') });
     await page.keyboard.press('Escape'); await page.keyboard.press('Control+s');
   } finally { await disposeApplication(application); await rm(root, { recursive: true, force: true }); }
@@ -565,7 +565,7 @@ test('notebook convenience commands preserve data through replace, split, clear 
     await page.getByRole('combobox', { name: 'Notebook search scope' }).selectOption('outputs');
     await page.getByRole('textbox', { name: 'Find in notebook', exact: true }).fill('image-search-target');
     await page.getByRole('button', { name: 'Next notebook match' }).click(); await expect(page.locator('.search-snippet')).toContainText('image-search-target');
-    await page.getByRole('button', { name: 'Close notebook search' }).click();
+    await page.getByRole('button', { name: 'Close find' }).click();
     const editor = page.locator('[data-cell-id="define"]').getByRole('textbox', { name: /Code cell editor/ });
     await editor.press('Control+Home'); await editor.press('ArrowRight');
     await command('Split cell at cursor'); await expect(page.locator('.notebook-cell')).toHaveCount(4);

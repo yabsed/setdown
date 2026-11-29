@@ -120,7 +120,7 @@
     { label: 'Pull (Rebase)', disabled: !repository || busy, run: () => void run({ operation: 'pull', mode: 'rebase' }) },
     { label: 'Push', disabled: !repository || busy, run: () => void run({ operation: 'push' }) },
     { label: 'Publish Branch', disabled: !repository || busy || !!view?.detached, run: () => void run({ operation: 'publish' }) },
-    { label: 'Synchronize Changes', disabled: !repository || busy, run: () => void run({ operation: 'sync' }) },
+    { label: 'Sync Changes', disabled: !repository || busy, run: () => void run({ operation: 'sync' }) },
     { label: 'Set Name and Email…', disabled: !repository || busy, run: () => { identityFor = null; identityOpen = true; } },
   ]} />
 </header>
@@ -198,7 +198,7 @@
     <p>{summary.detail}</p>
     <div>
       {#if sequence.kind !== 'merge' && sequence.kind !== 'bisect'}<button type="button" disabled={busy} title="Leave this commit out and go on with the next"
-        onclick={() => confirming = 'skip'}>Skip Commit</button>{/if}
+        onclick={() => confirming = 'skip'}>Skip This Commit</button>{/if}
       <button type="button" disabled={busy} title={sequence.kind === 'bisect' ? 'End the search and return to the branch it started from' : 'Return to the state before it started'}
         onclick={() => confirming = 'abort'}>{sequence.kind === 'bisect' ? 'End Bisect' : `Abort ${sequenceName}`}</button>
     </div>
@@ -253,7 +253,7 @@
       <strong id="sequence-confirm-title">Skip this commit?</strong>
       <span>Its changes are left out of the branch, and what you resolved for it is discarded. The {sequenceName.toLowerCase()} goes on with the next commit.</span>
       <div><button type="button" class="ghost" onclick={() => confirming = null}>Cancel</button>
-        <button type="button" class="danger" onclick={confirmSequence}>Skip Commit</button></div>
+        <button type="button" class="danger" onclick={confirmSequence}>Skip This Commit</button></div>
     {:else if sequence.kind === 'bisect'}
       <strong id="sequence-confirm-title">End the bisect?</strong>
       <span>HEAD returns to where the search started. What you marked good or bad so far is forgotten.</span>
@@ -271,7 +271,7 @@
 {#if discardPaths}
   <NativeOverlay />
   <div class="project-confirm" role="alertdialog" aria-modal="true" aria-labelledby="discard-title" use:confirmationFocus={() => discardPaths = null}>
-    <strong id="discard-title">Discard changes in {discardPaths.length} file(s)?</strong>
+    <strong id="discard-title">Discard changes in {discardPaths.length === 1 ? '1 file' : `${discardPaths.length} files`}?</strong>
     <span>Tracked files revert to the index. Untracked files move to Trash. Unsaved editor edits are kept.</span>
     <span>{discardPaths.map(path => path.split(/[\\/]/).at(-1)).join(', ')}</span>
     <div><button type="button" class="ghost" onclick={() => discardPaths = null}>Cancel</button>
@@ -310,7 +310,7 @@
     background: transparent; font: inherit; font-size: 10.5px; cursor: pointer;
   }
   .git-sequence button:hover:not(:disabled), .git-task button:hover { background: var(--app-hover); }
-  .git-sequence button:disabled { opacity: .4; cursor: default; }
+  .git-sequence button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .git-sequence button:focus-visible, .git-task button:focus-visible, .scm-reason button:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: 1px; }
   .scm-primary { display: flex; justify-content: center; gap: 6px; }
   .scm-primary span { font-variant-numeric: tabular-nums; opacity: .8; }

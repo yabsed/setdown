@@ -76,7 +76,7 @@ warm returns. Remote positions last for that navigation, not across app restarts
 cookies) into a private temporary snapshot, capped at 256 MiB and two minutes.
 Only the owning window and current navigation token can read bounded ranges.
 Navigation, closing and window destruction cancel downloads and delete snapshots;
-late completion cannot install an obsolete PDF. Save PDF copies the original
+late completion cannot install an obsolete PDF. Save as PDF copies the original
 bytes. Errors offer retry and the original browser PDF viewer. Embedded frames retain their browser behavior. The snapshot is fetched with GET;
 PDFs available only from a one-time/POST response can use the original viewer. No PDF bytes enter the
 Markdown preparation path. `browser/external-pdf.spec.ts` covers redirects,
@@ -94,8 +94,9 @@ performance contract and comparative benchmark.
 ## Image reader
 
 PNG, JPEG (including .jpg), WebP, GIF, AVIF and SVG open from the dialog, Explorer,
-local document links and command line into a read-only image surface. The native
-browser image decoder handles animation and transparency. Fit, 10–800% zoom,
+local document links and command line into an image surface that reads first
+(Edit image opens the editor). The native
+browser image decoder handles animation and transparency. Fit, 10–1000% zoom,
 rotation, keyboard scrolling and pointer panning are available. Zoom, rotation
 and normalized viewport-center coordinates share the durable reading store.
 SVG is loaded through an image element, never inserted as executable document

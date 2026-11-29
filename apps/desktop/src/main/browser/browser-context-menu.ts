@@ -1,6 +1,7 @@
 import { clipboard, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { isLocalPageURL, isWebURL, localPageFileURL } from '../../core/browser/browser-url';
 import { searchSetting } from './search-setting';
+import { SAVE_AS_PDF, searchSelectionLabel } from '../../core/ui/command-names';
 
 export type ContextMenuActions = {
   open(url: string, background: boolean): void;
@@ -10,7 +11,7 @@ export type ContextMenuActions = {
   /** "Save … As": ask where, then download there. `name` is Chromium's suggestion for the file. */
   save(url: string, name: string): void;
   /** Commands on the whole page, as from the keyboard. */
-  page(command: 'save' | 'print' | 'view-source'): void;
+  page(command: 'save' | 'save-pdf' | 'print' | 'view-source'): void;
   /** The address to open for a link: a page file's `view-page:` address instead of the one it loads from. */
   address?(url: string): string;
 };
@@ -99,8 +100,7 @@ export function browserContextMenu(contents: WebContents, params: ContextMenuPar
   } else if (params.selectionText) { separator(); items.push(edit('Copy', () => contents.copy(), params.editFlags.canCopy)); }
   // Do not turn a password selection into a search query.
   const selection = params.formControlType === 'input-password' ? '' : params.selectionText.trim().slice(0, 1000);
-  if (selection) items.push(action(`Search ${searchSetting.label()} for “${selection.slice(0, 40)}${selection.length > 40 ? '…' : ''}”`,
-    () => actions.open(searchSetting.url(selection), false)));
+  if (selection) items.push(action(searchSelectionLabel(searchSetting.label(), selection), () => actions.open(searchSetting.url(selection), false)));
   separator();
   items.push(action('Back', () => actions.navigation(-1), canBack), action('Forward', () => actions.navigation(1), canForward),
     action('Reload', () => actions.reload(false)), action('Reload Without Cache', () => actions.reload(true)));
@@ -108,6 +108,7 @@ export function browserContextMenu(contents: WebContents, params: ContextMenuPar
   if (!params.linkURL && params.mediaType === 'none' && !params.isEditable && !selection) {
     separator();
     items.push({ ...action('Save Page As…', () => actions.page('save')), accelerator: 'CmdOrCtrl+S', registerAccelerator: false },
+      action(`${SAVE_AS_PDF}…`, () => actions.page('save-pdf')),
       { ...action('Print…', () => actions.page('print')), accelerator: 'CmdOrCtrl+P', registerAccelerator: false },
       { ...action('View Page Source', () => actions.page('view-source'), isWebURL(contents.getURL())), accelerator: 'CmdOrCtrl+U', registerAccelerator: false });
   }

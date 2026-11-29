@@ -833,7 +833,7 @@ holds what can be done with the thing under the cursor, and nothing else:
   comment gets no language entry at all. On the definition itself there is no
   "Go to Definition".
 - **Fixed groups, no tool names.** Understand, Find, Change, Run, then Edit
-  (cut, copy, paste and **All Commands…**). A tool adds entries, never a group
+  (cut, copy, paste and **Commands…**). A tool adds entries, never a group
   and never its own name.
 - **Lenses are entries.** What a tool would draw above a line as a lens
   ("run test", "3 references") is an entry of the menu inside that function.
@@ -1337,7 +1337,7 @@ the statuses of a supported and of another tool, import, and a missing program.
 cursor and of the empty command list as plain data; `language-support.spec.ts`
 checks in the real editor that a definition far away in the same file is shown
 where it is, by the key the menu names and from the menu;
-`editor-tools.spec.ts` that F1 and **All Commands…** open the same list in the
+`editor-tools.spec.ts` that F1 and **Commands…** open the same list in the
 editor of a group made later; `project-environment.spec.ts` that a ring turns
 while a tool has not answered its first request and that only the name is left
 once it has. `test/language-servers/tool-commands.spec.ts` runs the same on real

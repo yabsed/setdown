@@ -80,7 +80,7 @@
   .git-notice-steps button.primary { color: var(--app-surface); border-color: transparent; background: var(--app-text); }
   .git-notice-steps button:hover:not(:disabled), .git-notice-log button:hover { background: var(--app-hover); }
   .git-notice-steps button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--app-text) 86%, var(--app-surface)); }
-  .git-notice-steps button:disabled { opacity: .45; cursor: default; }
+  .git-notice-steps button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .git-notice button:focus-visible, .git-notice-log summary:focus-visible, .git-notice-log pre:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: 1px; }
   .git-notice-log { color: var(--app-muted-text); font-size: 11px; }
   .git-notice-log summary { width: fit-content; cursor: pointer; user-select: none; }

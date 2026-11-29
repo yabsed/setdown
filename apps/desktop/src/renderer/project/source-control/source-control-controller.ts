@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import type { GitHistorySelection } from '../../../protocol/git-history';
 import type { PrimeReviewCommand } from '../../../protocol/preview-preparation';
 import { textDiffHunks } from '../../../core/diff/text-diff';
@@ -46,11 +47,7 @@ type ReviewReadingState = {
   sequence: number;
 };
 
-/** IPC rejections arrive as "Error invoking remote method 'x': Error: reason"; only the reason is for reading. */
-function failureMessage(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  return text.replace(/^Error invoking remote method '[^']+': /, '').replace(/^(?:Error: )+/, '');
-}
+const failureMessage = errorReason;
 /** Svelte state is made of proxies; a request crosses to the main process as plain values. */
 function plainRequest(request: GitRequest): GitRequest { return JSON.parse(JSON.stringify(request)) as GitRequest; }
 

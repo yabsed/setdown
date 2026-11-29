@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SAVE_AS_MARKDOWN, SAVE_AS_PDF } from '../../core/ui/command-names';
   import { onMount, tick, untrack } from 'svelte';
   import type * as M from 'monaco-editor';
   import type { NotebookEntry } from './notebook-store';
@@ -224,7 +225,7 @@
     ['move-up', 'Move selected cells up'], ['move-down', 'Move selected cells down'], ['line', 'Toggle cell line numbers'], ['lines', 'Toggle all line numbers'],
     ['wrap-code', 'Toggle code word wrap'], ['wrap-output', 'Toggle output word wrap'], ['sticky', 'Toggle sticky headings'],
     ['rename', 'Rename symbol across cells'], ['fix', 'Apply code action at cursor'], ['format', 'Format notebook with Ruff'], ['fix-code', 'Apply Ruff safe fixes across cells'],
-    ['export-html', 'Export HTML'], ['export-markdown', 'Export Markdown'], ['export-script', 'Export script'], ['export-webpdf', 'Export PDF'],
+    ['export-html', 'Save as HTML…'], ['export-markdown', `${SAVE_AS_MARKDOWN}…`], ['export-script', 'Save as script…'], ['export-webpdf', `${SAVE_AS_PDF}…`],
     ['diff', 'Compare notebook with Git HEAD'], ['jupyterlab', 'Open JupyterLab: widgets, plots and debugger'], ['stop-tools', 'Stop external notebook sessions'], ['remote', 'Connect to remote JupyterLab'], ['install-tools', 'Install notebook tools'],
   ];
   async function command(id: string) {
@@ -466,10 +467,10 @@
       <input aria-label="Find in notebook" placeholder="Find in notebook" bind:this={searchInput} bind:value={search}
         oninput={() => { matchIndex = -1; }} onkeydown={event => { if (event.key === 'Enter') find(event.shiftKey ? -1 : 1); if (event.key === 'Escape') { event.stopPropagation(); searchOpen = false; } }} />
       <select aria-label="Notebook search scope" bind:value={searchScope}><option value="source">Source</option><option value="outputs">Outputs</option><option value="rendered">Rendered Markdown</option></select>
-      <button aria-pressed={matchCase} onclick={() => matchCase = !matchCase}>Aa</button><button aria-pressed={regex} onclick={() => regex = !regex}>.*</button>
-      <span>{matches.length ? Math.min(matchIndex + 1, matches.length) : 0}/{matches.length}</span>
-      <button aria-label="Previous notebook match" onclick={() => find(-1)}>↑</button><button aria-label="Next notebook match" onclick={() => find(1)}>↓</button>
-      <button aria-label="Close notebook search" onclick={() => searchOpen = false}>×</button>
+      <button aria-pressed={matchCase} aria-label="Match case" title="Match case" onclick={() => matchCase = !matchCase}>Aa</button><button aria-pressed={regex} aria-label="Regular expression" title="Regular expression" onclick={() => regex = !regex}>.*</button>
+      <span>{matches.length ? Math.min(matchIndex + 1, matches.length) : 0} / {matches.length}</span>
+      <button aria-label="Previous notebook match" title="Previous match (Shift+Enter)" onclick={() => find(-1)}>↑</button><button aria-label="Next notebook match" title="Next match (Enter)" onclick={() => find(1)}>↓</button>
+      <button aria-label="Close find" title="Close find (Esc)" onclick={() => searchOpen = false}>×</button>
     </div>
     {#if searchResult.error}<p role="alert">{searchResult.error}</p>{/if}
     {#if searchScope === 'source'}<div class="notebook-replace"><input aria-label="Replace in notebook" placeholder="Replace source matches" bind:value={replacement} /><button disabled={!matches.length} onclick={replaceAll}>Replace all</button></div>{/if}
@@ -529,8 +530,10 @@
   .notebook-surface { display: flex; flex-direction: column; position: absolute; inset: 0; background: var(--app-editor-background); color: var(--app-text); min-width: 0; container-type: inline-size; }
   .notebook-toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex-shrink: 0; height: 34px; padding: 2px 8px; border-bottom: 1px solid var(--app-border); font-size: 13px; background: var(--app-surface); }
   button { font: inherit; color: var(--app-text); background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 4px 8px; cursor: pointer; }
-  button:hover:not(:disabled) { background: var(--app-hover); } button:disabled { opacity: .4; cursor: default; }
+  button:hover:not(:disabled) { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   button:focus-visible { outline: 1px solid var(--app-focus-ring); }
+  /* A switch that is on (Outline, Variables, match case) and a button whose list is open look pressed. */
+  button[aria-pressed="true"], button[aria-expanded="true"] { background: var(--app-hover); border-color: var(--app-border); }
   select { font: inherit; background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border); border-radius: 3px; padding: 4px; max-width: 300px; }
   .notebook-toolbar > button { display: inline-flex; align-items: center; gap: 4px; height: 26px; white-space: nowrap; }
   .summary { color: var(--notebook-secondary-text); margin-left: 8px; white-space: nowrap; }

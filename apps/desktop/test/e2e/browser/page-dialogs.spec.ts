@@ -217,12 +217,12 @@ test('Print and View Source reach the page first, then the application; a submit
     await watchPrinting(first);
     await press(first, 'p');
     await expect.poll(printed).toBe(1);
-    // File > Print Web Page… is the same command for a pointer.
+    // File > Print… is the same command for a pointer.
     await openApplicationMenu(f.page, 'File');
     const row = (layer: Page) => layer.locator('[data-menu-item-id="menu-print-web"]');
     const layers = () => [f.page, ...f.app.windows().filter(layer => layer.url().includes('menu-overlay=1'))];
     await expect.poll(async () => (await Promise.all(layers().map(layer => row(layer).isVisible().catch(() => false)))).includes(true)).toBe(true);
-    for (const layer of layers()) if (await row(layer).isVisible().catch(() => false)) { await expect(row(layer)).toContainText('Print Web Page…'); await row(layer).click(); break; }
+    for (const layer of layers()) if (await row(layer).isVisible().catch(() => false)) { await expect(row(layer)).toContainText('Print…'); await row(layer).click(); break; }
     await expect.poll(printed).toBe(2);
 
     // Ctrl+U opens the page's source beside it, under the address Chrome uses.

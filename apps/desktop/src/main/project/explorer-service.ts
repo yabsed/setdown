@@ -26,7 +26,7 @@ export class ExplorerService {
   languageOperation?: (state: WindowState, operation: LanguageFileOperation, phase: 'will' | 'did') => Promise<void>;
   private readonly active = new Map<number, AbortController>();
   private readonly history = new Map<number, Array<{ kind: ExplorerTransfer['kind']; items: Array<{ from: string; to: string; version: string }> }>>();
-  cancel(state: WindowState): void { this.active.get(state.webContentsId)?.abort(new Error('File operation canceled. Completed items were kept.')); }
+  cancel(state: WindowState): void { this.active.get(state.webContentsId)?.abort(new Error('File operation cancelled. Completed items were kept.')); }
   private async remember(state: WindowState, result: ExplorerOperationResult): Promise<ExplorerOperationResult> {
     const items = [];
     for (const item of result.items.filter(item => item.status === 'completed')) {

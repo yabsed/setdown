@@ -81,7 +81,7 @@ export function describeGitFailure(
   // Committing.
   if (/Please tell me who you are|identity unknown|unable to auto-detect email address|empty ident name|no (?:email|name) was given and auto-detection is disabled/i.test(err))
     return failure('identity', 'Git needs your name and email before it can commit.',
-      'They are recorded as the author of every commit you make.', [{ label: 'Set Name and Email', show: 'identity' }]);
+      'They are recorded as the author of every commit you make.', [{ label: 'Set Name and Email…', show: 'identity' }]);
   if (/gpg failed to sign the data|failed to sign the data|Couldn't load public key|No secret key|signing failed|cannot run gpg|unable to start (?:gpg|ssh-keygen)|failed to write commit object[\s\S]*(?:gpg|sign)|(?:gpg|ssh-keygen)[\s\S]*failed to write commit object/i.test(err))
     return failure('signing', `Git could not sign the ${phase === 'continue' ? 'commits' : 'commit'}.`,
       `${lines(err, /gpg: |ssh-keygen|public key|passphrase|secret key|pinentry/i, 4) || firstLine(err)}\nA signing key that asks for a passphrase can only ask in a terminal.`,

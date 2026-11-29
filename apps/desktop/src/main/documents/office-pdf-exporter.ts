@@ -7,6 +7,7 @@ import type { ExportPdfResult } from '../../protocol/desktop-api';
 import { pathDialog } from '../dialogs/path-picker';
 import type { WindowState } from '../windows/window-state';
 import { readOfficeBytes } from './office-file';
+import { SAVE_AS_PDF } from '../../core/ui/command-names';
 
 type Job = { name: string; family: OfficeFamily; bytes: Uint8Array };
 const jobs = new Map<number, { job: Job; finish(error?: string): void }>();
@@ -23,7 +24,7 @@ export async function exportOfficePdf(state: WindowState, file: string, version:
   const family = officeFamily(file);
   if (!family) throw new Error('Unsupported Office format.');
   const name = path.basename(file);
-  const result = await pathDialog.showSaveDialog(state.window, { title: 'Export as PDF',
+  const result = await pathDialog.showSaveDialog(state.window, { title: SAVE_AS_PDF,
     defaultPath: path.join(path.dirname(file), `${name.replace(/\.[^.]+$/, '') || 'document'}.pdf`),
     filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (result.canceled || !result.filePath) return { canceled: true };

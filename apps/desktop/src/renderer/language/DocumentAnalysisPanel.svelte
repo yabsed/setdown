@@ -238,7 +238,7 @@
   h4 { margin: 0; font-size: 12px; } .provider-title { justify-content: space-between; }
   h4.section { margin-top: 16px; color: var(--app-muted-text); font-weight: 600; }
   button { background: transparent; color: inherit; font: inherit; border: 1px solid var(--app-border); border-radius: 4px; padding: 5px 8px; cursor: pointer; }
-  button:hover { background: var(--app-hover); } button:disabled { opacity: .6; cursor: default; }
+  button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   button:focus-visible, select:focus-visible, summary:focus-visible { outline: 1px solid var(--app-focus-ring); }
   header button { border: 0; font-size: 18px; padding: 0 5px; }
   label { display: grid; gap: 6px; margin: 12px 0; }

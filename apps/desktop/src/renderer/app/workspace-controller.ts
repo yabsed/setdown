@@ -298,7 +298,12 @@ export function startWorkspace(desktop: DesktopPort) {
     toggleSurface: () => {
       if (project.gitDiffActive && project.gitDiff) projects.toggleGitDiffMode(); else surfaces.toggle();
     },
-    exportPdf: () => { if (!project.gitDiffActive) void documents.exportPdf(); },
+    saveAsPdf: (tabId) => {
+      // Without a tab named (the menu), the command is for what the window shows: nothing while a Git review covers the tab.
+      const tab = tabId ? workspace.find(tabId) : project.gitDiffActive ? null : workspace.active;
+      if (tab?.kind === 'web') void saveWebPdf(tab.id);
+      else if (tab && !project.gitDiffActive && tab.id === workspace.activeId) void documents.exportPdf();
+    },
     openTable: () => insertions.openTable(), openLink: () => insertions.openLink(),
     submitTable: () => insertions.submitTable(), closeTable: () => insertions.closeTable(),
     submitLink: () => insertions.submitLink(), closeLink: () => insertions.closeLink(),
@@ -573,6 +578,15 @@ export function startWorkspace(desktop: DesktopPort) {
   void desktop.getMarkdownWordWrap().then(setMarkdownWordWrap);
   const unsubscribeMarkdownWordWrap = desktop.onMarkdownWordWrapChanged(setMarkdownWordWrap);
   window.addEventListener('beforeunload', () => { positions.flush(); insertions.dispose(); removeImagePaste(); unsubscribeAutoSave(); unsubscribeMarkdownWordWrap(); editor.disposeWorkspace(); }, { once: true });
+  /** A web tab written as a PDF. The button of that tab is busy until the file is there, as for a document. */
+  async function saveWebPdf(id: string) {
+    if (view.pdfExports[id]) return;
+    view.pdfExports[id] = true;
+    try {
+      if (browser.readers[id]) await desktop.browser.readerExport(id, 'pdf'); else await desktop.browser.command(id, 'save-pdf');
+    } catch (error) { browser.error = String(error); }
+    finally { delete view.pdfExports[id]; }
+  }
   function toggleToc() {
     const tab = workspace.activeDocument;
     if (!tab || !hasMarkdownPreview(tab.document)) return;
@@ -706,6 +720,7 @@ export function startWorkspace(desktop: DesktopPort) {
         return;
       }
       if (command === 'focus-location') { window.dispatchEvent(new Event('setdown:focus-location')); return; }
+      if (command === 'new-terminal') { actions.newTerminal(); return; }
       if ((command === 'navigate-back' || command === 'navigate-forward') && workspace.activeId && !project.gitDiffActive) {
         actions.navigateHistory(workspace.activeId, command === 'navigate-back' ? -1 : 1); return;
       }
@@ -718,13 +733,16 @@ export function startWorkspace(desktop: DesktopPort) {
         }
         if (command === 'escape' && !popupOwnsEscape()) { actions.browserReaderEnter(workspace.active.id); return; }
         if (command === 'open-find') { window.dispatchEvent(new Event('setdown:browser-find')); return; }
-        if (command === 'export-pdf' && browser.readers[workspace.active.id]) { void actions.browserReaderExport(workspace.active.id, 'pdf'); return; }
+        if (command === 'export-pdf') { actions.saveAsPdf(workspace.active.id); return; }
         if (command === 'save' || command === 'save-as') { actions.browserCommand(workspace.active.id, 'save'); return; }
         if (command === 'print-web-page') { actions.browserCommand(workspace.active.id, 'print'); return; }
         if (command === 'toggle-surface') {
           // A page file shown as a page returns to its source in the editor, in the same tab.
-          const file = localPagePath(workspace.active.page.url);
-          if (file) void tabs.navigateLocation(workspace.active.id, fileLocation(file)).catch(error => { browser.error = String(error); });
+          const id = workspace.active.id, page = workspace.active.page, file = localPagePath(page.url);
+          if (file) void tabs.navigateLocation(id, fileLocation(file)).catch(error => { browser.error = String(error); });
+          // Any other page switches to its reader and back, as the button before zoom does: the same key as a document's switch.
+          else if (browser.readers[id]) actions.browserReaderExit(id, browser.readerPositions[id]);
+          else if (!page.pdf && page.url.startsWith('http')) actions.browserReaderEnter(id);
           return;
         }
       }
@@ -740,6 +758,9 @@ export function startWorkspace(desktop: DesktopPort) {
         else if (active()) for (const sessions of officeEditSessions) sessions.history(active()!.id, command === 'office:undo' ? 'undo' : 'redo');
         return;
       }
+      if (command === 'open-find' && workspace.active?.kind === 'folder' && !project.gitDiffActive) {
+        window.dispatchEvent(new Event('setdown:folder-find')); return;
+      }
       if (command === 'open-find' && workspace.active?.kind === 'terminal' && !project.gitDiffActive) {
         window.dispatchEvent(new Event('setdown:terminal-find')); return;
       }
@@ -750,7 +771,7 @@ export function startWorkspace(desktop: DesktopPort) {
       if (command === 'open-folder') void projects.chooseFolder();
       if (command === 'save' && (!project.gitDiffActive || (!project.gitDiff?.staged && !project.gitDiff?.history))) void saveDocument();
       if (command === 'save-as' && (!project.gitDiffActive || (!project.gitDiff?.staged && !project.gitDiff?.history))) void saveDocument(true);
-      if (command === 'export-pdf' && !project.gitDiffActive) void documents.exportPdf();
+      if (command === 'export-pdf') actions.saveAsPdf();
       if (command === 'close-tab') {
         if (project.gitDiffActive && !workspace.groups.isSticky(workspace.activeId ?? '')) projects.closeGitDiff(); else closeActiveTab();
       }

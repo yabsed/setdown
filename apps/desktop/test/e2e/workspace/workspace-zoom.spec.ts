@@ -110,7 +110,7 @@ for (const extension of ['ts', 'pdf', 'svg']) test(`new ${extension} tabs restor
   let app = await electron.launch(options);
   try {
     let page = await app.firstWindow(); await focusApplication(app);
-    const scope = extension === 'pdf' ? 'pdf' : extension === 'svg' ? 'image' : 'text';
+    const scope = extension === 'pdf' ? 'PDF' : extension === 'svg' ? 'image' : 'text';
     const reset = () => page.getByRole('button', { name: `Reset ${scope} zoom`, exact: true });
     const active = () => page.locator('.document-tab[aria-selected="true"]');
     const open = async (file: string) => { await page.evaluate(file => window.marktex.openLink(`marktex-resource://file${file}`), file); };
@@ -306,10 +306,10 @@ test('PDF and image wheel zoom preserve the cursor point, file state and fit mod
     const after = await coordinate();
     expect(Math.abs(after[0] - before[0])).toBeLessThan(.005);
     expect(Math.abs(after[1] - before[1])).toBeLessThan(.005);
-    await expect(page.getByRole('button', { name: 'Reset pdf zoom', exact: true })).toHaveText(`${Math.round(Number(await pdfZoom().inputValue()) * 100)}%`);
-    await page.getByRole('button', { name: 'Reset pdf zoom', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Reset PDF zoom', exact: true })).toHaveText(`${Math.round(Number(await pdfZoom().inputValue()) * 100)}%`);
+    await page.getByRole('button', { name: 'Reset PDF zoom', exact: true }).click();
     await expect(pdfZoom()).toHaveValue('1');
-    await page.getByRole('button', { name: 'Zoom pdf in', exact: true }).click();
+    await page.getByRole('button', { name: 'Zoom PDF in', exact: true }).click();
     await expect.poll(async () => Number(await pdfZoom().inputValue())).toBeCloseTo(1.1, 4);
     const savedPdfZoom = await pdfZoom().inputValue();
     expect((await state(app)).factor).toBe(1);

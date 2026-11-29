@@ -1,5 +1,5 @@
-import { clipboard, ipcMain } from 'electron';
-import { showContextMenu } from '../menu/menu-overlay';
+import { ipcMain } from 'electron';
+import { showReadingMenu } from '../menu/reading-menu';
 import { isPdfDocument, isImageDocument, isVideoDocument, isOfficeDocument } from '../../core/document/document-profile';
 import type { DiskVersion } from '../../core/document/document';
 import type { WindowIpc } from '../ipc/window-ipc';
@@ -13,7 +13,7 @@ import { validReadingRecord } from '../../core/reading/reading-position';
 import type { ReadingPositionStore } from './reading-position-store';
 
 export function installReadingIpc(channels: WindowIpc, positions: ReadingPositionStore,
-  stateFor: (id: number) => WindowState | null): void {
+  stateFor: (id: number) => WindowState | null, openLink: (owner: number, url: string, background: boolean) => void): void {
   const owned = (state: WindowState, file: string) => state.currentDocument?.path === file
     || state.rendererTabs.some((tab) => !tab.isUntitled && tab.path === file);
   channels.on('reading:save', (state, value: unknown) => {
@@ -34,16 +34,11 @@ export function installReadingIpc(channels: WindowIpc, positions: ReadingPositio
     if (typeof file !== 'string' || !isPdfDocument(file) || !owned(state, file)) throw new Error('PDF is not open in this window.');
     return readPdfRange(canonicalPath(file), begin, end, version);
   });
+  // The menu of a PDF file: the reading menu, as a PDF read from the web has. The file is a PDF already, so nothing is saved as one.
   channels.handle('pdf:selection-menu', (state, file: unknown, text: unknown) => {
-    if (typeof file !== 'string' || !isPdfDocument(file) || !owned(state, file) || !state.window.isFocused()
-      || typeof text !== 'string' || !text.trim()) return;
-    const selection = text.slice(0, 5_000_000);
-    return new Promise<void>(resolve => {
-      void showContextMenu(state, [{ label: 'Copy', click: () => {
-        if (!state.window.isDestroyed() && owned(state, file)) clipboard.writeText(selection);
-        resolve();
-      } }], { closed: resolve });
-    });
+    if (typeof file !== 'string' || !isPdfDocument(file) || !owned(state, file) || !state.window.isFocused() || typeof text !== 'string') return null;
+    return showReadingMenu(state, { selection: text, link: '', selectAll: false },
+      () => !state.window.isDestroyed() && owned(state, file), (url, background) => openLink(state.webContentsId, url, background));
   });
   channels.handle('image:read', (state, file: string, version: DiskVersion) => {
     if (typeof file !== 'string' || !isImageDocument(file) || !owned(state, file)) throw new Error('Image is not open in this window.');

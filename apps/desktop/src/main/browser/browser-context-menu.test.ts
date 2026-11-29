@@ -51,6 +51,7 @@ test('a video or audio element offers what Chrome offers on a player', async () 
 });
 test('the page itself offers Save, Print and View Source; reload goes through the owner', () => {
   const f = fixture();
+  f.click('Save as PDF…'); expect(f.page).toHaveBeenCalledWith('save-pdf');
   f.click('Print…'); expect(f.page).toHaveBeenCalledWith('print');
   f.click('View Page Source'); expect(f.page).toHaveBeenCalledWith('view-source');
   f.click('Reload'); expect(f.reload).toHaveBeenCalledWith(false);

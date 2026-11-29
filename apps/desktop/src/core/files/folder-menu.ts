@@ -69,7 +69,7 @@ export function folderMenu(context: FolderMenuContext): FolderMenuItem[] {
       ...(directory ? [item('open-tab', 'Open in New Tab'), item('open-side', 'Open to the Side')]
         : single && context.kind === 'document' ? [item('open-side', 'Open to the Side')] : []),
       ...(context.files ? [item('open-external', 'Open with Default Application'), item('open-with', 'Open With…')] : []),
-      ...(context.search && single ? [item('open-location', 'Open Item Location')] : [])],
+      ...(context.search && single ? [item('open-location', 'Reveal in Folder Tab')] : [])],
     [item('cut', 'Cut', 'CmdOrCtrl+X'), item('copy', 'Copy', 'CmdOrCtrl+C'), item('duplicate', 'Duplicate', 'CmdOrCtrl+D'), item('copy-path', 'Copy Path')],
     [...(single ? [item('rename', 'Rename', 'F2')] : []),
       ...(single && context.kind !== 'directory' && context.archive ? [item('extract', 'Extract Here')] : []),

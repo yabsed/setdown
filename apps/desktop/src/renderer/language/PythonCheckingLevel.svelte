@@ -37,5 +37,5 @@
   small, p { color: var(--app-muted-text); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
   p { margin: 6px 0 0; }
   .decided { margin: 0 0 6px; color: var(--app-text); }
-  .python-checking:disabled label { cursor: default; opacity: .6; }
+  .python-checking:disabled label { cursor: default; opacity: var(--app-disabled-opacity, .4); }
 </style>

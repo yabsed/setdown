@@ -56,7 +56,7 @@
   .path { overflow-wrap: anywhere; font-size: 11px; }
   .issue { color: var(--app-warning-text); }
   button { color: inherit; font: inherit; padding: 5px 8px; border: 1px solid var(--app-border); border-radius: 4px; background: transparent; cursor: pointer; }
-  button:hover { background: var(--app-hover); } button:disabled { opacity: .6; cursor: default; }
+  button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   button:focus-visible, summary:focus-visible { outline: 1px solid var(--app-focus-ring); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
   p { overflow-wrap: anywhere; margin: 8px 0; }

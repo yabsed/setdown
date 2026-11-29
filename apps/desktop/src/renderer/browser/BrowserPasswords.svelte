@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import type { AppActions } from '../ports/ui-actions';
   import type { BrowserPasswordList } from '../../core/browser/passwords';
   import { browser } from './browser-state.svelte';
@@ -10,7 +11,7 @@
   let url = $state(''), username = $state(''), password = $state('');
   // The entry being edited. Its password field starts empty: the saved one is not fetched to change it.
   let editing = $state(''), editUser = $state(''), editPassword = $state('');
-  const message = (reason: unknown) => String(reason).replace(/^Error: Error invoking remote method '[^']+': (?:Error: )?/, '');
+  const message = errorReason;
   $effect(() => {
     void browser.passwordRevision;
     let current = true;
@@ -63,7 +64,7 @@
   {#if adding}
     <form class="add" aria-label="Add a password" onsubmit={event => { event.preventDefault(); void add(); }}>
       <input aria-label="Website" placeholder="example.com" bind:value={url} spellcheck="false" autocomplete="off" required />
-      <input aria-label="User name" placeholder="User name" bind:value={username} spellcheck="false" autocomplete="off" />
+      <input aria-label="Username" placeholder="Username" bind:value={username} spellcheck="false" autocomplete="off" />
       <input aria-label="Password" placeholder="Password" type="password" bind:value={password} autocomplete="new-password" required />
       <button type="submit" disabled={busy}>Save</button>
     </form>
@@ -75,12 +76,12 @@
           <small>{entry.username || '(no user name)'}{#if revealed[entry.id] !== undefined} · <code>{revealed[entry.id]}</code>{/if}</small></div>
         {#if editing === entry.id}
           <form class="edit" aria-label={`Edit login for ${entry.origin}`} onsubmit={event => { event.preventDefault(); void saveEdit(entry.id, entry.username); }}>
-            <input aria-label="User name" placeholder="User name" bind:value={editUser} spellcheck="false" autocomplete="off" />
+            <input aria-label="Username" placeholder="Username" bind:value={editUser} spellcheck="false" autocomplete="off" />
             <input aria-label="New password" placeholder="New password (empty keeps it)" type="password" bind:value={editPassword} autocomplete="new-password" />
-            <div><button type="submit" disabled={busy}>Save</button><button type="button" disabled={busy} onclick={() => { editing = ''; editPassword = ''; }}>Cancel</button></div>
+            <div><button type="button" disabled={busy} onclick={() => { editing = ''; editPassword = ''; }}>Cancel</button><button type="submit" disabled={busy}>Save</button></div>
           </form>
         {:else if removing === entry.id}
-          <button disabled={busy} onclick={() => void remove(entry.id)}>Remove</button><button disabled={busy} onclick={() => { removing = ''; }}>Keep</button>
+          <button disabled={busy} onclick={() => { removing = ''; }}>Keep</button><button disabled={busy} onclick={() => void remove(entry.id)}>Remove</button>
         {:else}
           <button disabled={busy} aria-label={revealed[entry.id] !== undefined ? 'Hide password' : 'Show password'} title={revealed[entry.id] !== undefined ? 'Hide password' : 'Show password'} onclick={() => void reveal(entry.id)}>{revealed[entry.id] !== undefined ? 'Hide' : 'Show'}</button>
           <button disabled={busy} aria-label="Copy password" title="Copy password" onclick={() => void copy(entry.id)}>Copy</button>
@@ -101,7 +102,7 @@
 </div>
 <style>
   .passwords { display: flex; flex-direction: column; min-height: 0; gap: 6px; padding: 0 8px 10px; }
-  button { border: 0; border-radius: 4px; padding: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; } button:hover { background: var(--app-hover); } button:disabled { opacity: .5; cursor: default; }
+  button { border: 0; border-radius: 4px; padding: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; } button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   .transfer { display: flex; flex-wrap: wrap; gap: 3px; }
   .add { display: flex; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid var(--app-border); border-radius: 5px; }
   .add input { min-width: 0; padding: 6px 8px; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-canvas); color: inherit; font: inherit; }

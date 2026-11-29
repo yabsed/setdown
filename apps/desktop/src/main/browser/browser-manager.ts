@@ -40,6 +40,7 @@ import { PASSWORD_LIMITS, typedPasswordOrigin } from '../../core/browser/passwor
 import { browserContextMenu } from './browser-context-menu';
 import { showReadingMenu } from '../menu/reading-menu';
 import { showContextMenu } from '../menu/menu-overlay';
+import { SAVE_AS_PDF } from '../../core/ui/command-names';
 import type { ReaderSnapshot } from '../../protocol/browser';
 import { BrowserAuth } from './browser-auth';
 import { BrowserTabDrag } from './browser-tab-drag';
@@ -1088,7 +1089,8 @@ export class BrowserManager {
         navigation: direction => this.send(entry.owner, { type: 'history', id, direction }),
         reload: ignoreCache => later(() => this.reloadPage(entry, ignoreCache)),
         save: (url, name) => later(() => this.saveAs(entry, url, name)),
-        page: command => later(() => command === 'print' ? this.print(entry) : command === 'view-source' ? this.viewSource(entry) : this.savePage(entry, owner)),
+        page: command => later(() => command === 'print' ? this.print(entry) : command === 'view-source' ? this.viewSource(entry)
+          : command === 'save-pdf' ? this.savePdf(entry, owner) : this.savePage(entry, owner)),
         address: url => this.localPages.display(url),
       }, !!entry.canGoBack || wc.navigationHistory.canGoBack(), !!entry.canGoForward || wc.navigationHistory.canGoForward());
       const extensionItems = this.extensions?.host?.getContextMenuItems(wc, params) ?? [];
@@ -1546,9 +1548,11 @@ export class BrowserManager {
     channels.handle('browser:pdf-menu', async (state, id: string, token: string, selection: string) => {
       const entry = this.owned(state.webContentsId, id);
       if (!entry.pdf || entry.page.pdf?.token !== token || typeof selection !== 'string') return;
-      await showReadingMenu(state, { selection, link: '' },
+      // The surface finds; saving is this tab's own "Save as PDF".
+      return showReadingMenu(state, { selection, link: '', pdf: !!entry.page.pdf.size && !entry.page.pdf.error, selectAll: false },
         () => this.live(entry) && entry.owner === state.webContentsId && entry.page.pdf?.token === token,
-        url => { void this.openLink(entry.owner, url); });
+        (url, background) => { void this.openLink(entry.owner, url, background); },
+        command => { if (command === 'export-pdf') void this.savePdf(entry, state).catch(error => this.error(entry, error)); });
     });
     channels.handle('browser:reader-extract', async (state, id: string) => {
       const entry = this.owned(state.webContentsId, id);
@@ -1563,7 +1567,7 @@ export class BrowserManager {
       if (!this.readerReady(state.webContentsId, id) || !context || typeof context.selection !== 'string' || typeof context.link !== 'string') return null;
       return showReadingMenu(state, { selection: context.selection, link: context.link, markdown: true, pdf: true },
         () => this.live(entry) && entry.owner === state.webContentsId && entry.document === document && !state.window.isDestroyed(),
-        url => { void this.openLink(entry.owner, url); });
+        (url, background) => { void this.openLink(entry.owner, url, background); });
     });
     channels.handle('browser:reader-restore', async (state, id: string, anchor: ReaderAnchor) => {
       const entry = this.owned(state.webContentsId, id), valid = readReaderAnchor(anchor);
@@ -1615,6 +1619,7 @@ export class BrowserManager {
       }
       else if (command === 'external') await this.external(entry, wc.getURL(), true);
       else if (command === 'save') await this.savePage(entry, state);
+      else if (command === 'save-pdf') await this.savePdf(entry, state);
       else if (command === 'protection' && this.extensions?.builtinPopupURL()) {
         this.extensions.bridge?.activate(this.extensions.extensionId!, wc, { x: state.window.getContentBounds().width - 40, y: 80, width: 28, height: 28 });
       }
@@ -1650,8 +1655,8 @@ export class BrowserManager {
         if (!count) throw Error('No supported HTTP or HTTPS bookmarks were found.');
         const answer = await dialog.showMessageBox(state.window, { type: 'question', message: `Import ${count} bookmarks?`,
           detail: `Folders and order will be kept in a new imported folder. ${parsed.skipped} unsupported or repeated items were skipped. Existing bookmarks and browsing history will be kept.`,
-          buttons: ['Import', 'Cancel'], defaultId: 0, cancelId: 1 });
-        if (answer.response !== 0 || state.window.isDestroyed()) return null;
+          buttons: ['Cancel', 'Import'], defaultId: 1, cancelId: 0 });
+        if (answer.response !== 1 || state.window.isDestroyed()) return null;
         const batch = randomUUID(); await this.places.importBookmarks(parsed.nodes, batch); this.broadcast({ type: 'places' });
         return { batch, added: count, skipped: parsed.skipped };
       } finally { importing = false; }
@@ -1717,9 +1722,9 @@ export class BrowserManager {
         if (!parsed.rows.length) throw Error('No passwords for HTTPS sites were found in this file.');
         const preview = await this.passwords.store.preview(parsed.rows);
         const answer = await dialog.showMessageBox(state.window, { type: 'question', message: `Import ${parsed.rows.length} passwords?`,
-          detail: `${preview.added} new, ${preview.updated} will replace a saved password for the same site and user name. ${parsed.skipped} rows without a password or an HTTPS address were skipped.`,
-          buttons: ['Import', 'Cancel'], defaultId: 0, cancelId: 1 });
-        if (answer.response !== 0) return null;
+          detail: `${preview.added} new, ${preview.updated} will replace a saved password for the same site and username. ${parsed.skipped} rows without a password or an HTTPS address were skipped.`,
+          buttons: ['Cancel', 'Import'], defaultId: 1, cancelId: 0 });
+        if (answer.response !== 1) return null;
         const result = await this.passwords.store.merge(parsed.rows); passwordsChanged();
         return { ...result, skipped: result.skipped + parsed.skipped };
       } finally { transferring = false; }
@@ -1883,7 +1888,7 @@ export class BrowserManager {
       const pdf = entry.pdf;
       if (!pdf || !entry.page.pdf.size) return;
       const title = entry.page.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 150) || 'document';
-      const result = await pathDialog.showSaveDialog(state.window, { title: 'Save PDF', defaultPath: title.endsWith('.pdf') ? title : `${title}.pdf`, filters: [{ name: 'PDF document', extensions: ['pdf'] }] });
+      const result = await pathDialog.showSaveDialog(state.window, { title: SAVE_AS_PDF, defaultPath: title.endsWith('.pdf') ? title : `${title}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
       if (!result.canceled && result.filePath && this.live(entry) && entry.owner === owner && entry.pdf === pdf) await pdf.save(result.filePath);
       return;
     }
@@ -1891,6 +1896,20 @@ export class BrowserManager {
     const name = downloadName(entry.page.title.trim(), '').replace(/\.x?html?$/i, '');
     const result = await pathDialog.showSaveDialog(state.window, { title: 'Save web page', defaultPath: `${name === 'download' ? 'page' : name}.html`, filters: [{ name: 'Web page', extensions: ['html'] }] });
     if (!result.canceled && result.filePath && this.live(entry)) await wc.savePage(result.filePath, 'HTMLComplete');
+  }
+  /**
+   * "Save as PDF" for a web tab: the page as it prints, written to the file the user names. A tab that
+   * shows a PDF keeps the file it was served; the reader's article is the renderer's to save.
+   */
+  private async savePdf(entry: Entry, state: WindowState) {
+    if (entry.page.pdf) { await this.savePage(entry, state); return; }
+    const wc = entry.contents, owner = state.webContentsId, generation = entry.document;
+    if (wc.isCrashed()) return;
+    const name = downloadName(entry.page.title.trim(), '').replace(/\.(?:x?html?|pdf)$/i, '');
+    const result = await pathDialog.showSaveDialog(state.window, { title: SAVE_AS_PDF, defaultPath: `${name === 'download' ? 'page' : name}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    // The page may have gone elsewhere while the dialog was open: its PDF would not be what was asked for.
+    if (result.canceled || !result.filePath || !this.live(entry) || entry.owner !== owner || entry.document !== generation) return;
+    await fs.writeFile(result.filePath, await wc.printToPDF({ printBackground: true, preferCSSPageSize: true }));
   }
   dispose() {
     for (const owner of [...this.owners]) this.closeOwner(owner);

@@ -161,7 +161,7 @@
 <div bind:this={tablePopover} class="insertion-popover table-popover"
   role="dialog" aria-label="Insert table" tabindex="-1" hidden={!insertion.tableOpen}>
   <header class="insertion-popover-header">
-    <strong>Table size</strong>
+    <strong>Insert table</strong>
     <span>{tableActive ? `${tableColumns()} × ${tableRows()}` : ''}</span>
     <button type="button" aria-label="Close" onclick={actions.closeTable}>×</button>
   </header>
@@ -189,7 +189,7 @@
 <div bind:this={linkPopover} class="insertion-popover link-popover"
   role="dialog" aria-labelledby="link-popover-title" tabindex="-1" onpointerdown={linkPointer} hidden={!insertion.linkOpen}>
   <header class="insertion-popover-header">
-    <strong id="link-popover-title">URL</strong>
+    <strong id="link-popover-title">Insert link</strong>
     <button type="button" aria-label="Close" onclick={actions.closeLink}>×</button>
   </header>
   <form class="link-popover-form" onsubmit={async (event) => { event.preventDefault(); await returnToLinkTarget(); actions.submitLink(); }}>

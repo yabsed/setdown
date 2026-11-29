@@ -42,7 +42,7 @@
   <span class="find-count" aria-live="polite">{current ? context?.active ?? 0 : 0} / {current ? context?.matches ?? 0 : 0}</span>
   <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => action('previous')}>↑</button>
   <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => action('next')}>↓</button>
-  <button class="find-close" type="button" aria-label={context?.scope === 'markdown' ? 'Close search' : 'Close web search'} title="Close search (Esc)" onclick={() => action('close')}>×</button>
+  <button class="find-close" type="button" aria-label="Close find" title="Close find (Esc)" onclick={() => action('close')}>×</button>
 </div>
 <svelte:window onkeydown={event => {
   if (event.key === 'Escape' && !event.isComposing && !composing) {

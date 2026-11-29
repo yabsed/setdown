@@ -223,7 +223,7 @@
   .color { flex-wrap: wrap; text-transform: capitalize; }
   input[type=range] { width: 100%; }
   button, input, select { font: inherit; color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 4px; padding: 5px 7px; }
-  button:disabled { opacity: .45; }
+  button:disabled { opacity: var(--app-disabled-opacity, .4); }
   button[aria-pressed=true] { outline: 2px solid var(--app-text); }
   p { line-height: 1.5; }
 </style>

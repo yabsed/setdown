@@ -169,7 +169,7 @@ const api: MarkTexApi = {
   saveReadingPosition: (record) => ipcRenderer.send('reading:save', record),
   flushReadingPositions: () => ipcRenderer.sendSync('reading:flush'),
   readPdfRange: (path, begin, end, version) => ipcRenderer.invoke('pdf:range', path, begin, end, version),
-  showPdfSelectionMenu: (path, selection) => ipcRenderer.invoke('pdf:selection-menu', path, selection),
+  showPdfMenu: (path, selection) => ipcRenderer.invoke('pdf:selection-menu', path, selection),
   imageEdit: { backup: id => ipcRenderer.invoke('image-edit:backup', id), open: (path, version) => ipcRenderer.invoke('image-edit:open', path, version),
     render: (id, recipe) => ipcRenderer.invoke('image-edit:render', id, recipe),
     release: id => ipcRenderer.send('image-edit:release', id),
