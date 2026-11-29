@@ -382,7 +382,6 @@ import type { AppActions } from '../../ports/ui-actions';
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h2v2H4v-2Zm4 .25h12v1.5H8v-1.5ZM4 11h2v2H4v-2Zm4 .25h12v1.5H8v-1.5ZM4 16.5h2v2H4v-2Zm4 .25h12v1.5H8v-1.5Z"/></svg>
       </button>
       {#if !project.gitDiffActive && tab && (office || (markdown && view.surface !== 'empty'))}{@render savePdf(tab.id, false)}{/if}
-      <span class="location-action-divider" aria-hidden="true" hidden={project.gitDiffActive || !markdown}></span>
       <button class="mode-toggle" type="button"
         hidden={!canRender || (!project.gitDiffActive && view.surface === 'empty') || project.gitDiffLoading}
         title={hint(modeLabel, 'CmdOrCtrl+E')} aria-label={modeLabel} onclick={actions.toggleSurface}>
@@ -453,9 +452,6 @@ import type { AppActions } from '../../ports/ui-actions';
      focus moves to another group. */
   .location-actions:not(:has(> :not([hidden]))) { display: none; }
   .location-actions button { min-width: 28px; height: 28px; }
-  .location-action-divider { width: 1px; height: 17px; margin: 0 6px; background: var(--app-border); }
-  @media (max-width: 620px) { .location-action-divider { margin: 0 4px; } }
-  .location-action-divider[hidden] { display: none; }
   :global(.shell) .review-editor-action:not([hidden]) { display: grid; }
   :global(.shell) .editor-action[hidden] { display: none; }
 </style>
