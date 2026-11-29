@@ -105,8 +105,11 @@ test('the top-left tab strip starts with Setdown and the menu, and its free end 
     await expect(identity).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('.product-identity')).toHaveCount(1);
     await expect(page.locator('.activity-bar .product-identity')).toHaveCount(0);
-    expect((await box(page, '.activity-bar')).width).toBe(48);
-    expect((await box(page, '.tab-strip')).x).toBeGreaterThanOrEqual(48);
+    // The column of views is as wide as the tab strip is tall, and each view is a square of that size.
+    const stripHeight = (await box(page, '.tab-strip')).height;
+    expect((await box(page, '.activity-bar')).width).toBe(stripHeight);
+    expect(await box(page, '.activity-bar button')).toMatchObject({ width: stripHeight, height: stripHeight });
+    expect((await box(page, '.tab-strip')).x).toBeGreaterThanOrEqual(stripHeight);
     expect((await box(page, '.tab-row > :first-child')).x).toBe((await box(page, '.product-identity')).x);
 
     // The icon column's free space, from below its last view to the window's bottom edge, moves the
@@ -121,7 +124,7 @@ test('the top-left tab strip starts with Setdown and the menu, and its free end 
       const node = document.elementFromPoint(x, y);
       return !!node?.classList.contains('activity-drag-space') && getComputedStyle(node).getPropertyValue('-webkit-app-region') === 'drag';
     }, [x, y]);
-    for (const [x, y] of [[column.x + 24, space.y + 2], [column.x + 2, space.y + space.height / 2], [column.x + column.width - 3, space.y + space.height - 2]])
+    for (const [x, y] of [[column.x + column.width / 2, space.y + 2], [column.x + 2, space.y + space.height / 2], [column.x + column.width - 3, space.y + space.height - 2]])
       expect(await columnMoves(x, y), `window moves from ${x},${y}`).toBe(true);
     for (const view of views) expect(await columnMoves(view.x, view.y), `a view at ${view.x},${view.y} takes the pointer`).toBe(false);
     for (const selector of ['.activity-bar', '.activity-bar button']) expect(await region(page, selector)).not.toBe('drag');

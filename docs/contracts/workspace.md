@@ -166,6 +166,26 @@ zero. Parent-repository mutations require the same explicit repository selection
 The count, metadata and narrow-sidebar checks live in `git-change-groups.test.ts`,
 `git-service.test.ts`, `completeness.test.ts` and `git-activity-badge.spec.ts`.
 
+Every Source Control action (stage, unstage, discard, commit, fetch, pull, push,
+publish, sync, continue/skip/abort of an operation in progress, saving the commit
+identity, trusting a folder) answers with the status after it. What Git refuses is
+a result, not an exception: one notice in the Source Control view says in plain
+words what happened, offers the next steps as buttons, and holds every command with
+all Git printed behind "Git output". It never appears in the sidebar's shared error
+line, which stays for the Explorer and is dismissible. A quiet success removes only
+the notice it answers; a notice also leaves when a later status shows it no longer
+holds. Actions have no time limit, show Git's progress, and can be cancelled; a
+repository another Git process holds is retried as in VS Code (ten times, attempt²
+× 50 ms). Pull stays fast-forward only unless merge or rebase is chosen; aborting
+and skipping ask first; a conflicted file that still holds conflict markers is not
+staged without confirmation; a commit never uses an identity Git guessed
+(`user.useConfigOnly`). The branch row and the button under the message follow the
+repository's state: operation in progress, detached HEAD, no commits, no remote, no
+upstream, upstream gone, ahead/behind. The wording rules and their sources in VS
+Code and Zed are in `src/core/project/git-failure.ts`, `git-success.ts` and
+`git-view.ts`; the checks live in their tests, `git-actions.test.ts` (real
+repositories with a local remote), `git-notice.test.ts` and `git-notices.spec.ts`.
+
 Text saves serialize conflict checks and publication per canonical destination
 across windows. Each write uses an exclusive unique temporary file and restores
 the original permissions independently of umask. Save As follows symbolic links,
@@ -917,7 +937,8 @@ tab strip and the location bar only.
 
 - **Setdown button.** It is the first item of the top-left tab strip and toggles the
   folder tools together with their icon column, as before. It stays there whether
-  they show or not; the icon column keeps its 48px width and holds only its views.
+  they show or not; the icon column is as wide as the tab strip is tall (36px, each
+  view a square of that size, since 2026-11-29; 48px before) and holds only its views.
 - **Menu button.** One button after it in the top-left strip opens File, View, Edit
   and Window as its submenus (`application-menu-root`). Their entries, ids,
   shortcuts and per-document enabling are unchanged; over a live web page the menu

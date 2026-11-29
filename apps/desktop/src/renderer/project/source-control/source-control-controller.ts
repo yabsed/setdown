@@ -10,12 +10,14 @@ import { readReviewBookmark, reviewViewport, reviewPositionCommand, type ReviewV
 import { gitDiffViewport, type GitDiffViewportPort } from './git-diff-viewport';
 import { liveDocumentModels, type LiveDocumentModelPort } from '../../editor/live-document-model';
 import type {
-  DocumentSnapshot, GitDiff, GitRemoteAction, GitReviewState, GitSnapshot,
+  DocumentSnapshot, GitDiff, GitOutcome, GitRemoteAction, GitRequest, GitReviewState, GitSnapshot,
   PreviewBounds, PreviewLayoutGuide, PreviewMessage,
 } from '../../../protocol/desktop-api';
 import type { DesktopPort } from '../../ports/desktop-port';
 import type { WorkingTreeEdit } from '../../../core/document/text-edit';
-import { project, type GitDiffTabState } from '../project-state.svelte';
+import { GIT_TASK_LABELS, gitNoticeHolds, nextGitNotice } from '../../../core/project/git-view';
+import { project, type GitDiffTabState, type GitNotice } from '../project-state.svelte';
+import { repositoryView } from './git-repository-view';
 import { ReviewPresentation } from './review-presentation';
 
 export type SourceControlOptions = {
@@ -43,6 +45,14 @@ type ReviewReadingState = {
   observedId: string | null;
   sequence: number;
 };
+
+/** IPC rejections arrive as "Error invoking remote method 'x': Error: reason"; only the reason is for reading. */
+function failureMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.replace(/^Error invoking remote method '[^']+': /, '').replace(/^(?:Error: )+/, '');
+}
+/** Svelte state is made of proxies; a request crosses to the main process as plain values. */
+function plainRequest(request: GitRequest): GitRequest { return JSON.parse(JSON.stringify(request)) as GitRequest; }
 
 export class SourceControlController {
   private get state() { return this.options.state ?? project; }
@@ -76,6 +86,7 @@ export class SourceControlController {
   private overlayToken = 0;
   private overlayFrozen = false;
   private readonly stopViewport: (() => void) | undefined;
+  private readonly stopProgress: (() => void) | undefined;
   private readonly overlayListener = ((event: CustomEvent<boolean>) => {
     if (event.detail) void this.freezePreview(); else this.unfreezePreview();
   }) as EventListener;
@@ -84,10 +95,13 @@ export class SourceControlController {
     this.presentation = new ReviewPresentation(options.desktop);
     window.addEventListener('setdown:native-overlay-visibility', this.overlayListener); window.addEventListener('setdown:tab-drag-visibility', this.overlayListener);
     this.stopViewport = this.viewport.onChange?.(() => this.schedulePrime());
+    this.stopProgress = options.desktop.onGitProgress?.((progress) => {
+      if (this.state.gitTask && (!this.state.git?.root || progress.root === this.state.git.root)) this.state.gitTask.progress = progress.text;
+    });
   }
 
   dispose = (): void => {
-    this.clear(); this.stopViewport?.();
+    this.clear(); this.stopViewport?.(); this.stopProgress?.();
     window.removeEventListener('setdown:native-overlay-visibility', this.overlayListener); window.removeEventListener('setdown:tab-drag-visibility', this.overlayListener);
   };
 
@@ -129,12 +143,10 @@ export class SourceControlController {
           && root === this.state.folder?.path && !this.state.gitBusy;
         try {
           const snapshot = await this.options.desktop.getGitStatus();
-          if (current()) {
-            if (this.state.error === this.state.gitError) this.state.error = '';
-            this.state.gitError = ''; this.state.git = snapshot;
-          }
+          if (current()) { this.state.gitError = ''; this.accept(snapshot); }
         } catch (error) {
-          if (current()) this.state.error = this.state.gitError = error instanceof Error ? error.message : String(error);
+          // Shown in the Source Control view itself, where it can be retried.
+          if (current()) this.state.gitError = failureMessage(error);
         }
       }
     } finally { this.state.gitLoading = false; }
@@ -355,15 +367,37 @@ export class SourceControlController {
   configure = (update: Parameters<import('../../../protocol/desktop-api').MarkTexApi['configureGit']>[0]): Promise<void> => this.mutate(() => this.options.desktop.configureGit(update));
   selectRepository = (root: string): Promise<void> => this.mutate(() => this.options.desktop.selectGitRepository(root));
   initialize = (): Promise<void> => this.mutate(() => this.options.desktop.initializeGit());
-  stage = (paths: string[]): Promise<void> => this.mutate(() => this.options.desktop.stageGit(paths));
-  unstage = (paths: string[]): Promise<void> => this.mutate(() => this.options.desktop.unstageGit(paths));
+  stage = (paths: string[]): Promise<void> => this.run({ operation: 'stage', paths }).then(() => {});
+  unstage = (paths: string[]): Promise<void> => this.run({ operation: 'unstage', paths }).then(() => {});
   discard = (paths: string[], reloadDocuments: () => Promise<void>): Promise<void> =>
-    this.mutate(() => this.options.desktop.discardGit(paths), reloadDocuments);
-  remote = (action: GitRemoteAction): Promise<void> => this.mutate(() => this.options.desktop.runGitRemote(action));
-  commit = async (message: string): Promise<void> => {
-    await this.mutate(() => this.options.desktop.commitGit(message));
-    if (!this.state.error) this.state.commitMessage = '';
+    this.run({ operation: 'discard', paths }, reloadDocuments).then(() => {});
+  remote = (action: GitRemoteAction): Promise<void> => this.run({ operation: action }).then(() => {});
+  commit = (message: string): Promise<void> => this.run({ operation: 'commit', message }).then(() => {});
+
+  /**
+   * Runs one Source Control action. Resolves to whether it did what was asked; how it ended is
+   * shown as the notice of the Source Control view, never in the sidebar's shared error line.
+   */
+  run = async (request: GitRequest, afterAction?: () => Promise<void>): Promise<boolean> => {
+    if (this.state.gitBusy) return false;
+    let outcome: GitOutcome | undefined, answered = false;
+    await this.mutate(async () => {
+      const snapshot = await this.options.desktop.runGit(plainRequest(request));
+      outcome = snapshot.outcome; answered = true;
+      return snapshot;
+    }, afterAction, request);
+    if (!answered) return false;
+    const done = !outcome || outcome.severity === 'success' || (outcome.severity === 'info' && outcome.kind === 'done');
+    // The message has served its purpose once the commit, or the merge it concludes, exists.
+    if (done && (request.operation === 'commit' || (request.operation === 'continue' && !this.state.git?.sequence))) {
+      this.state.commitMessage = ''; this.prefilled = '';
+    }
+    return done;
   };
+
+  /** Stops the action that is running. Its result arrives as a notice like any other. */
+  cancel = (): void => { if (this.state.gitTask) this.options.desktop.cancelGit(); };
+  dismissNotice = (): void => { this.state.gitNotice = null; };
 
   changeWorkingTree = (text: string, edits?: WorkingTreeEdit[]): void => {
     const tab = this.activeTab();
@@ -391,6 +425,7 @@ export class SourceControlController {
     this.primeFrame = null;
     for (const tab of [...this.state.gitDiffTabs]) this.disposeTab(tab);
     if (!this.options.state) { this.state.git = null; this.state.gitError = ''; }
+    this.state.gitNotice = null; this.state.gitTask = null; this.prefilled = '';
     this.state.gitDiffTabs.splice(0);
     this.state.activeGitDiffId = null;
     this.options.desktop.showPreview(null, null);
@@ -815,24 +850,60 @@ export class SourceControlController {
     this.loadGenerations.delete(tab.id);
   }
 
-  private async mutate(action: () => Promise<GitSnapshot>, afterAction?: () => Promise<void>): Promise<void> {
+  private async mutate(action: () => Promise<GitSnapshot>, afterAction?: () => Promise<void>, request?: GitRequest): Promise<void> {
     if (this.state.gitBusy) return;
     const generation = ++this.statusGeneration, root = this.state.folder?.path;
     const current = () => generation === this.statusGeneration && root === this.state.folder?.path;
-    this.state.gitBusy = true; this.state.error = '';
+    const repository = this.state.git?.root ?? root ?? '';
+    let failed = false;
+    this.state.gitBusy = true;
+    this.state.gitTask = request ? { operation: request.operation, label: GIT_TASK_LABELS[request.operation], progress: '' } : null;
     try {
       const snapshot = await action();
       if (!current()) return;
-      this.state.git = snapshot;
+      const { outcome, ...status } = snapshot;
+      if (request) this.state.gitNotice = this.notice(nextGitNotice(this.state.gitNotice, request, outcome), status.root ?? repository);
+      else if (this.state.gitNotice && this.state.gitNotice.root !== (status.root ?? repository)) this.state.gitNotice = null;
+      this.accept(status);
+      failed = outcome?.severity === 'error' || outcome?.severity === 'warning';
       await afterAction?.();
-    } catch (error) { if (current()) this.state.error = error instanceof Error ? error.message : String(error); }
-    finally {
+    } catch (error) {
+      // Not something Git said: the request was refused, or the main process could not answer.
+      failed = true;
+      if (current()) this.state.gitNotice = this.notice({ request: request ?? { operation: 'fetch' }, kind: 'unknown', severity: 'error',
+        title: failureMessage(error), steps: [], log: '' }, repository);
+    } finally {
       if (current()) {
-        this.state.gitBusy = false;
+        this.state.gitBusy = false; this.state.gitTask = null;
         // Hooks and remote operations can partially succeed before returning an error.
-        if (this.state.error || this.refreshRequested) void this.refresh();
+        if (failed || this.refreshRequested) void this.refresh();
         await this.refreshOpenDiffs();
       }
+    }
+  }
+
+  private noticeSequence = 0;
+  private notice(outcome: GitOutcome | null, root: string): GitNotice | null {
+    if (!outcome) return null;
+    // The same notice object stays in place; a new or repeated answer is a new notice, announced again.
+    if (outcome === this.state.gitNotice) return this.state.gitNotice;
+    return { ...outcome, id: ++this.noticeSequence, root };
+  }
+
+  /** The commit message Git prepared and Setdown put into the box, to know whether the person changed it. */
+  private prefilled = '';
+  /** Takes over a fresh status: what is listed, and what that makes of the notice and the message box. */
+  private accept(snapshot: GitSnapshot): void {
+    this.state.git = snapshot;
+    const notice = this.state.gitNotice;
+    if (notice && (notice.root !== (snapshot.root ?? notice.root) || !gitNoticeHolds(notice, repositoryView(snapshot)))) this.state.gitNotice = null;
+    // VS Code offers the message of a merge or squash in progress (Repository.getInputTemplate):
+    // into an empty box only, and it leaves with the operation unless the person edited it.
+    const prepared = snapshot.sequence?.kind === 'rebase' || snapshot.sequence?.kind === 'am' ? '' : snapshot.preparedMessage ?? '';
+    if (prepared && prepared !== this.prefilled && !this.state.commitMessage.trim()) { this.state.commitMessage = prepared; this.prefilled = prepared; }
+    else if (!prepared && this.prefilled) {
+      if (this.state.commitMessage === this.prefilled) this.state.commitMessage = '';
+      this.prefilled = '';
     }
   }
 

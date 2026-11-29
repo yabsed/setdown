@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import { pathDialog } from '../dialogs/path-picker';
-import type { GitRemoteAction, ProjectEntryKind, ProjectFolder, ProjectSearchRequest } from '../../protocol/desktop-api';
+import type { GitRemoteAction, GitRequest, ProjectEntryKind, ProjectFolder, ProjectSearchRequest } from '../../protocol/desktop-api';
 import { isOpenableDocument } from '../../core/document/document-profile';
 import { canonicalPath, isInside } from '../documents/file-system';
 import type { WindowState } from '../windows/window-state';
@@ -119,6 +119,8 @@ export class ProjectService {
   discardGit = (state: WindowState, paths: string[]) => this.git.discard(state, paths);
   commitGit = (state: WindowState, message: string) => this.git.commit(state, message);
   runGitRemote = (state: WindowState, action: GitRemoteAction) => this.git.remote(state, action);
+  runGit = (state: WindowState, request: GitRequest) => this.git.operate(state, request);
+  cancelGit = (state: WindowState) => this.git.cancel(state);
   assertDocument(state: WindowState, candidate: string): string {
     const filePath = this.assertProjectFile(state, candidate);
     if (!isOpenableDocument(filePath)) throw new Error('This binary format cannot be edited as text.');

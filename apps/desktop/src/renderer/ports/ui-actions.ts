@@ -93,6 +93,12 @@ export type AppActions = BrowserActions & TerminalActions & FolderActions & {
   discardProjectGit(paths: string[]): void;
   commitProjectGit(message: string): void;
   runProjectGitRemote(action: GitRemoteAction): void;
+  /** Any Source Control action. Resolves to whether it did what was asked; the view shows how it ended. */
+  runProjectGit(request: import('../../protocol/desktop-api').GitRequest): Promise<boolean>;
+  /** A follow-up a Git notice offers: another action, a terminal, a web page or a file. */
+  runProjectGitStep(step: import('../../protocol/desktop-api').GitStep): void;
+  cancelProjectGit(): void;
+  dismissProjectGitNotice(): void;
   toggleSurface(): void;
   /** Writes the focused document as a PDF: Markdown through its preview, Office files through a print layout. */
   exportPdf(): void;

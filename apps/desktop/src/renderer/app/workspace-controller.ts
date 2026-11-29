@@ -6,7 +6,7 @@ import { docxSessions } from '../docx/docx-sessions';
 import { pptxSessions } from '../pptx/pptx-sessions';
 import { officeEditSessions } from '../office-edit/office-editors';
 import { DocumentSessions } from '../workspace/document-sessions';
-import { startWith } from '../terminal/terminal-start';
+import { startTyping, startWith } from '../terminal/terminal-start';
 import { notebookContent, notebookViews } from '../notebook/document-content';
 import { createBrowserActions } from '../browser/browser-actions';
 import { createBrowserRuntime } from '../browser/browser-runtime';
@@ -290,6 +290,10 @@ export function startWorkspace(desktop: DesktopPort) {
     discardProjectGit: (paths) => void projects.discardGit(paths),
     commitProjectGit: (message) => void projects.commitGit(message),
     runProjectGitRemote: (action) => void projects.runGitRemote(action),
+    runProjectGit: (request) => request.operation === 'stage' && !request.resolved ? stageProjectChanges(request.paths) : projects.runGit(request),
+    runProjectGitStep: (step) => void runGitStep(step),
+    cancelProjectGit: () => projects.cancelGit(),
+    dismissProjectGitNotice: () => projects.dismissGitNotice(),
     toggleSurface: () => {
       if (project.gitDiffActive && project.gitDiff) projects.toggleGitDiffMode(); else surfaces.toggle();
     },
@@ -580,11 +584,30 @@ export function startWorkspace(desktop: DesktopPort) {
     if (workspace.activeId && hasMarkdownPreview(session.document)) reader.send(workspace.activeId, { command: 'marktex:scroll-to-heading', id });
   }
   let stagingChanges = false;
-  async function stageProjectChanges(paths: string[]) {
-    if (stagingChanges) return;
+  async function stageProjectChanges(paths: string[]): Promise<boolean> {
+    if (stagingChanges) return false;
     stagingChanges = true;
-    try { if (await documents.savePaths(paths)) await projects.stageGit(paths); }
+    try { return await documents.savePaths(paths) && await projects.runGit({ operation: 'stage', paths }); }
     finally { stagingChanges = false; }
+  }
+  /** What a Git notice offers besides another Git action: a terminal in the repository, a web page, a file. */
+  async function runGitStep(step: import('../../protocol/desktop-api').GitStep) {
+    const root = project.git?.root ?? project.folder?.path ?? '';
+    if ('request' in step) { await actions.runProjectGit(step.request); return; }
+    if ('terminal' in step) {
+      const id = crypto.randomUUID();
+      // A command that still needs an argument, such as the address of a remote, is typed and left unfinished.
+      if (step.terminal.endsWith(' ')) startTyping(id, step.terminal); else if (step.terminal) startWith(id, step.terminal);
+      projects.deactivateGitDiff();
+      await tabs.openTerminal(root, undefined, id);
+      return;
+    }
+    if ('url' in step) { actions.newWebTab(step.url); return; }
+    if ('file' in step) {
+      // Git names its configuration files relative to the repository, or by their full path.
+      const path = /^(?:[A-Za-z]:[\\/]|\/)/.test(step.file) ? step.file : `${root}/${step.file}`;
+      if (!await projects.openFile(path, { pinned: true })) project.error = `Could not open ${path}.`;
+    }
   }
   async function closeDocumentTab(id: string) {
     await tabs.close(id);

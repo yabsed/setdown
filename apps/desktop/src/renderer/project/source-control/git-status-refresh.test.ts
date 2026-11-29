@@ -25,7 +25,7 @@ beforeEach(() => {
   Object.assign(project, {
     folder: { path: '/project', name: 'project' }, git: null, gitLoading: false,
     gitBusy: false, gitDiffTabs: [], activeGitDiffId: null, gitDiffTarget: null,
-    gitDiffActive: false, gitDiffMode: 'source', error: '',
+    gitDiffActive: false, gitDiffMode: 'source', error: '', gitError: '', gitNotice: null, gitTask: null, commitMessage: '',
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -39,7 +39,7 @@ function fixture() {
       reads.push(read);
       return read.promise;
     },
-    stageGit: () => mutation.promise,
+    runGit: () => mutation.promise,
     showPreview() {}, destroyPreview() {}, updateGitReviewState() {},
   } as unknown as DesktopPort;
   const controller = new SourceControlController({
@@ -121,7 +121,9 @@ test('failed reads release loading and allow later refreshes', async () => {
   f.reads[0].reject(new Error('status unavailable'));
   await failed;
   assert.equal(project.gitLoading, false);
-  assert.equal(project.error, 'status unavailable');
+  // The Source Control view shows it, with a way to retry; the sidebar's shared error line stays for the Explorer.
+  assert.equal(project.gitError, 'status unavailable');
+  assert.equal(project.error, '');
   const retry = f.controller.refresh();
   f.reads[1].resolve(snapshot('recovered'));
   await retry;

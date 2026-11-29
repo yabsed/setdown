@@ -13,7 +13,7 @@ import { normalizePreviewTheme } from '../../core/preview/preview-preferences';
 import { isMarkdownDocument, isOfficeDocument, isOpenableDocument, isReadOnlyDocument } from '../../core/document/document-profile';
 import { officeEditorOf } from '../../core/document/document-capabilities';
 import { retainUnsavedRevision } from '../../core/document/document-save';
-import type { ApplicationMenuEntry, CloseDecision, ClosePromptRequest, DocumentSnapshot, GitRemoteAction, GitReviewState,
+import type { ApplicationMenuEntry, CloseDecision, ClosePromptRequest, DocumentSnapshot, GitRemoteAction, GitRequest, GitReviewState,
   ProjectEntryKind, ProjectSearchRequest, SaveResult, TabStateSummary, ThemeSnapshot } from '../../protocol/desktop-api';
 import { canonicalPath } from '../documents/file-system';
 import type { DocumentManager } from '../documents/document-manager';
@@ -358,6 +358,8 @@ export function installIpc(options: Options): void {
   channels.handle('project:git-discard', (state, paths: string[]) => projects.discardGit(state, paths));
   channels.handle('project:git-commit', (state, message: string) => projects.commitGit(state, message));
   channels.handle('project:git-remote', (state, action: GitRemoteAction) => projects.runGitRemote(state, action));
+  channels.handle('project:git-run', (state, request: GitRequest) => projects.runGit(state, request));
+  channels.on('project:git-cancel', (state) => projects.cancelGit(state));
   channels.handle('document:reload', (state) => documents.reload(state));
   channels.handle('document:open-link', (state, href: string) => openLink(documents, state, href, options.browsers));
   installFilesIpc(channels, projects.files, documents, options.folderRequests);

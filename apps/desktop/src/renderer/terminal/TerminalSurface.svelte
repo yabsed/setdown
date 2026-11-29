@@ -31,7 +31,7 @@
     clearTimeout(quiet);
     if (first === undefined || !alive || !ready) return;
     const line = first; first = undefined;
-    api.write(id, `${line}\r`);
+    api.write(id, line);
   }
   function settle() { if (first !== undefined) { clearTimeout(quiet); quiet = setTimeout(typeFirst, 150); } }
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;

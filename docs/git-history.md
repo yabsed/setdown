@@ -86,7 +86,8 @@ document's source/reader shortcuts. Checkout/cherry-pick/branch creation are not
 provided by this read-only integration; existing Source Control mutations keep
 their existing UI. The Graph heading also exposes Fetch (`fetch --all --prune`),
 Pull (`pull --ff-only`), Push (`push`) and Refresh through those existing actions.
-Remote operations share Source Control's busy lock and error display; Refresh
+Remote operations share Source Control's busy lock and its notice, the card above
+the list of changes that says how the action ended and what to do next; Refresh
 updates repository status and graph history. No force push or implicit merge is
 introduced.
 

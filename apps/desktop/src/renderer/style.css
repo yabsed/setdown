@@ -381,13 +381,14 @@ input, select, textarea { font-family: inherit; }
   z-index: 18;
 }
 .project-sidebar[hidden] { display: none; }
-.project-sidebar.is-collapsed { width: 48px; }
+/* The column of views is as wide as the tab strip is tall, so the two bars read as one frame. */
+.project-sidebar.is-collapsed { width: var(--tab-strip-height); }
 .side-view[hidden], .project-sidebar .panel-resize-handle[hidden] { display: none; }
 .activity-bar {
   display: flex;
   flex-direction: column;
-  flex: 0 0 48px;
-  width: 48px;
+  flex: 0 0 var(--tab-strip-height);
+  width: var(--tab-strip-height);
   border-right: 1px solid var(--app-border);
   background: color-mix(in srgb, var(--app-chrome) 82%, var(--app-canvas));
 }
@@ -395,9 +396,9 @@ input, select, textarea { font-family: inherit; }
   position: relative;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
-  padding: 12px;
+  width: var(--tab-strip-height);
+  height: var(--tab-strip-height);
+  padding: 0;
   color: var(--app-subtle-text);
   border: 0;
   background: transparent;
@@ -407,7 +408,7 @@ input, select, textarea { font-family: inherit; }
 .activity-bar button::before {
   content: '';
   position: absolute;
-  inset: 9px auto 9px 0;
+  inset: 7px auto 7px 0;
   width: 2px;
   background: transparent;
 }
@@ -416,8 +417,8 @@ input, select, textarea { font-family: inherit; }
 .activity-bar button.is-active::before { background: var(--app-accent); }
 .activity-bar button:focus-visible { box-shadow: inset 0 0 0 1px var(--app-focus-ring); }
 .activity-bar svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -641,12 +642,16 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
 }
 .git-branch { display: flex; align-items: center; gap: 6px; min-height: 31px; padding: 0 11px; color: var(--app-muted-text); border-bottom: 1px solid var(--app-border); font-size: 11px; }
 .git-branch strong { min-width: 0; overflow: hidden; color: var(--app-text); text-overflow: ellipsis; white-space: nowrap; }
-.git-branch > span { margin-left: auto; color: var(--app-subtle-text); font-size: 10px; font-variant-numeric: tabular-nums; }
-.git-branch > small { color: var(--app-subtle-text); font-size: 9px; }
-.scm-commit { display: flex; gap: 4px; padding: 7px 8px; border-bottom: 1px solid var(--app-border); }
+.git-branch > small { color: var(--app-subtle-text); font-size: 10px; white-space: nowrap; }
+/* The message, then the one action the repository is ready for across the full width, as in VS Code and Zed. */
+.scm-commit { display: flex; flex-direction: column; flex-shrink: 0; gap: 5px; padding: 7px 8px; border-bottom: 1px solid var(--app-border); }
 .scm-commit textarea {
-  flex: 1;
+  flex: none;
   min-width: 0;
+  min-height: 2lh;
+  max-height: 9lh;
+  box-sizing: content-box;
+  field-sizing: content;
   resize: none;
   padding: 4px 6px;
   color: var(--app-text);
@@ -655,22 +660,25 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
   outline: 0;
   background: var(--app-surface);
   font: inherit;
-  font-size: 10px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.4;
 }
 .scm-commit textarea:focus { border-color: var(--app-focus-ring); }
 .scm-commit > button, .scm-empty button {
-  padding: 4px 9px;
+  padding: 5px 9px;
   color: var(--app-surface);
   border: 0;
   border-radius: 3px;
   background: var(--app-text);
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
+.scm-commit > button:hover:not(:disabled) { background: color-mix(in srgb, var(--app-text) 86%, var(--app-surface)); }
+.scm-commit > button:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: 1px; }
 .scm-commit > button:disabled { opacity: .38; cursor: default; }
-.scm-groups { flex: 1; min-height: 0; overflow: auto; }
+/* The list keeps a few rows of its own however much stands above it; the pane scrolls once that no longer fits. */
+.scm-groups { flex: 1 0 120px; min-height: 0; overflow: auto; }
 .scm-heading { gap: 2px; }
 .scm-heading-toggle {
   display: flex;
@@ -812,7 +820,40 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
 .project-confirm button.danger { color: var(--app-danger-text); }
 .project-confirm button:hover { background: var(--app-hover); }
 .side-view-message { margin: 11px 14px; color: var(--app-muted-text); font-size: 11px; line-height: 1.5; }
-.project-error { margin: auto 10px 10px; padding: 7px 8px; color: var(--app-danger-text); border: 1px solid color-mix(in srgb, var(--app-danger-text) 32%, transparent); font-size: 10px; line-height: 1.4; }
+/* What an Explorer or folder action could not do. The same card as a Git notice: a sentence that can be read and dismissed. */
+.project-error {
+  --notice-color: var(--vscode-gitDecoration-deletedResourceForeground, var(--app-danger-text));
+  position: relative;
+  flex-shrink: 0;
+  margin: auto 8px 8px;
+  padding: 8px 28px 8px 9px;
+  color: var(--app-text);
+  border: 1px solid color-mix(in srgb, var(--notice-color) 34%, var(--app-border));
+  border-left: 3px solid var(--notice-color);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--notice-color) 7%, var(--app-surface));
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.project-error button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--app-subtle-text);
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+.project-error button:hover { color: var(--app-text); background: var(--app-hover); }
+.project-error button:focus-visible { outline: 1px solid var(--app-focus-ring); }
+.project-error svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
 .shell:not([data-surface="empty"]) .empty-state,
 .shell[data-surface="empty"] .viewer-surface,
 .shell[data-surface="empty"] .editor-surface { display: none; }

@@ -1,6 +1,8 @@
 import type { GitHistorySelection } from '../../protocol/git-history';
+import type { GitOperation } from '../../core/project/git-outcome';
 import type {
   GitDiff,
+  GitOutcome,
   GitSnapshot,
   ProjectEntry,
   ProjectFolder,
@@ -13,6 +15,10 @@ export type VisibleProjectEntry = ProjectEntry & {
   expanded: boolean;
   loading: boolean;
 };
+/** How the last Git action ended, shown in the Source Control view until dismissed, replaced or no longer true. */
+export type GitNotice = GitOutcome & { id: number; root: string };
+/** The Git action that is running, with the latest line of Git's progress meter. */
+export type GitTask = { operation: GitOperation; label: string; progress: string };
 export type GitDiffTabState = {
   history?: GitHistorySelection;
   id: string;
@@ -111,6 +117,8 @@ export const project = $state({
   gitDiffLine: 1,
   gitLoading: false,
   gitBusy: false,
+  gitTask: null as GitTask | null,
+  gitNotice: null as GitNotice | null,
   commitMessage: '',
   error: '',
 });

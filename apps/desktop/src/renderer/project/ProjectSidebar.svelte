@@ -16,8 +16,11 @@
   let { actions, languageApi }: { actions: AppActions; languageApi: LanguageApi } = $props();
   let gitGroups = $derived(gitChangeGroups(project.git?.changes, project.git?.settings));
   let gitCount = $derived(project.git?.pendingChanges ?? gitGroups.badge);
+  // A long push can fail after the person has gone to another view; the icon then says there is something to read.
+  let gitAttention = $derived(!(project.open && project.activeView === 'git')
+    && (project.gitNotice?.severity === 'error' || project.gitNotice?.severity === 'warning'));
   let gitStatus = $derived(!project.git ? 'Repository status not loaded'
-    : `${gitCount}${project.git.countIncomplete ? '+' : ''} pending changes${(project.git.roots?.length ?? 0) > 1 ? ` across ${project.git.roots!.length} repositories` : ''}`);
+    : `${gitCount}${project.git.countIncomplete ? '+' : ''} pending changes${(project.git.roots?.length ?? 0) > 1 ? ` across ${project.git.roots!.length} repositories` : ''}${gitAttention ? '; a Git action needs attention' : ''}`);
   let downloadCount = $derived(downloadBadgeCount());
   let downloadStatus = $derived(downloadBadgeStatus(downloadCount));
   const resize = { property: '--project-sidebar-width' as const, direction: 1 as const,
@@ -46,6 +49,7 @@
       title={`Source Control — ${gitStatus}`} onclick={() => select('git')}>
       <svg viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2.5"/><circle cx="6.5" cy="18.5" r="2.5"/><circle cx="17.5" cy="7.5" r="2.5"/><path d="M6.5 8v8M17.5 10a8.5 8.5 0 0 1-8.5 8.5"/></svg>
       {#if gitCount > 0 || project.git?.countIncomplete}<span class="activity-badge scm-activity-badge" aria-hidden="true">{gitCount}{project.git?.countIncomplete ? "+" : ""}</span>{/if}
+      {#if gitAttention}<span class="activity-attention" aria-hidden="true"></span>{/if}
       <span id="source-control-status" class="activity-status-description">{gitStatus}</span>
     </button>
     <button type="button" class="browser-activity" class:is-active={project.open && project.activeView === 'browser'}
@@ -81,7 +85,8 @@
         {:catch error}<p role="alert">Could not load language support: {String(error)}</p>{/await}
       {/if}
     {:else}<SourceControlView {actions} />{/if}
-    {#if project.error}<p class="project-error">{project.error}</p>{/if}
+    {#if project.error}<p class="project-error" role="alert">{project.error}<button type="button" aria-label="Dismiss" title="Dismiss"
+      onclick={() => project.error = ''}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg></button></p>{/if}
   </section>
   <button class="panel-resize-handle panel-resize-right" type="button"
     aria-label="Resize Folder Tools" hidden={!project.open}
@@ -94,20 +99,31 @@
   .scm-activity, .browser-activity { position: relative; }
   .activity-badge {
     position: absolute;
-    bottom: 3px;
-    right: 3px;
+    bottom: 1px;
+    right: 1px;
     display: grid;
     place-items: center;
-    min-width: 16px;
-    height: 16px;
+    min-width: 14px;
+    height: 14px;
     padding: 0 3px;
     box-sizing: border-box;
-    border-radius: 9px;
+    border-radius: 8px;
     background: var(--app-text);
     color: var(--app-chrome);
     box-shadow: 0 0 0 2px var(--app-chrome);
     font: 600 10px/1 var(--app-font-family);
     font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .activity-attention {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--vscode-gitDecoration-deletedResourceForeground, var(--app-danger-text));
+    box-shadow: 0 0 0 2px var(--app-chrome);
     pointer-events: none;
   }
   .activity-status-description {

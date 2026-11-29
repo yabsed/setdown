@@ -115,7 +115,8 @@ export type GitSnapshot = {
   settings?: import('../core/project/git-settings').GitSettings;
   visibleRoots?: string[];
   parentRepository?: string;
-  errors?: Array<{ root: string; command: string; message: string }>;
+  /** `problem` says in plain words why a repository could not be read, with what to do about it. */
+  errors?: Array<{ root: string; command: string; message: string; problem?: GitProblem }>;
   selectedError?: boolean;
   countIncomplete?: boolean;
   statusLimited?: boolean;
@@ -128,13 +129,31 @@ export type GitSnapshot = {
   branch: string;
   /** HEAD names a branch that has not received its first commit. */
   unborn?: boolean;
+  /** HEAD points at a commit instead of a branch; `head` is that commit's short ID. */
+  detached?: boolean;
+  head?: string;
   upstream: string;
+  /** The upstream is configured but its branch no longer exists on the remote. */
+  upstreamGone?: boolean;
   ahead: number;
   behind: number;
+  /** Names of the configured remotes of the selected repository. */
+  remotes?: string[];
+  /** The merge, rebase, cherry-pick, revert, patch series or bisect Git is in the middle of. */
+  sequence?: GitSequence;
+  /** The message Git prepared for the commit that concludes a merge, squash, cherry-pick or revert. */
+  preparedMessage?: string;
   changes: GitChange[];
+  /** Present on the answer to an action: how it ended, when that is worth saying. */
+  outcome?: GitOutcome;
 };
 
 export type GitRemoteAction = 'fetch' | 'pull' | 'push' | 'sync';
+export type { GitOutcome, GitRequest, GitSequence, GitStep } from '../core/project/git-outcome';
+import type { GitOutcome, GitRequest, GitSequence } from '../core/project/git-outcome';
+export type GitProblem = Pick<GitOutcome, 'kind' | 'title' | 'detail' | 'steps'>;
+/** The latest line of Git's progress meter while an action talks to a remote. */
+export type GitProgress = { root: string; text: string };
 
 export type GitDiffHunk = {
   oldStart: number;
@@ -511,6 +530,11 @@ export type MarkTexApi = {
   discardGit(paths: string[]): Promise<GitSnapshot>;
   commitGit(message: string): Promise<GitSnapshot>;
   runGitRemote(action: GitRemoteAction): Promise<GitSnapshot>;
+  /** Every Source Control action. A failure Git reports arrives as `outcome`, with the fresh status beside it. */
+  runGit(request: GitRequest): Promise<GitSnapshot>;
+  /** Stops the Git action this window is running, if any. */
+  cancelGit(): void;
+  onGitProgress(listener: (progress: GitProgress) => void): () => void;
   openLink(href: string): Promise<void>;
   onDocumentOpened(listener: (document: DocumentSnapshot) => void): () => void;
   onExternalChange(listener: (change: ExternalChange) => void): () => void;

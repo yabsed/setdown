@@ -59,6 +59,11 @@ export class ReviewWorkspaceController {
   discard = async (paths: string[], reload: () => Promise<void>): Promise<void> => { await this.status.discard(paths, reload); await this.reload(); };
   remote = async (action: Parameters<SourceControlController['remote']>[0]): Promise<void> => { await this.status.remote(action); await this.reload(); };
   commit = async (message: string): Promise<void> => { await this.status.commit(message); await this.reload(); };
+  run = async (...args: Parameters<SourceControlController['run']>): Promise<boolean> => {
+    const done = await this.status.run(...args); await this.reload(); return done;
+  };
+  cancel = (): void => this.status.cancel();
+  dismissNotice = (): void => this.status.dismissNotice();
   private async reload(): Promise<void> { await Promise.all([...this.entries.values()].map(entry => entry.controller.refreshOpenDiffs())); }
   documentSaved = async (document: DocumentSnapshot): Promise<void> => {
     await Promise.all([...this.entries.values()].map(entry => entry.controller.documentSaved(document)));

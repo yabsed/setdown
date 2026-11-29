@@ -1,12 +1,13 @@
 import type { GitHistorySelection } from '../../protocol/git-history';
 import type {
-  DocumentSnapshot, GitRemoteAction, PreviewBounds, PreviewMessage, ProjectEntryKind,
+  DocumentSnapshot, GitRemoteAction, GitRequest, PreviewBounds, PreviewMessage, ProjectEntryKind,
   ProjectFolder, ProjectSearchDocument, ProjectSearchResult,
 } from '../../protocol/desktop-api';
 import type { PreviewThemeId } from '../../core/preview/preview-preferences';
 import type { EditorOpenOptions } from '../../core/workspace/editor-groups';
 import type { DesktopPort } from '../ports/desktop-port';
 import type { WorkingTreeEdit } from '../../core/document/text-edit';
+import { GIT_CHANGES_FILES } from '../../core/project/git-view';
 import { ExplorerController } from './explorer/explorer-controller';
 import { project, rememberProjectState, type ProjectView } from './project-state.svelte';
 import { SearchController } from './search/search-controller';
@@ -197,11 +198,19 @@ export class ProjectController {
       await this.explorer.refresh();
     });
   };
-  commitGit = (message: string): Promise<void> => this.sourceControl.commit(message);
-  runGitRemote = async (action: GitRemoteAction): Promise<void> => {
-    await this.sourceControl.remote(action);
-    if (action !== 'fetch') await this.explorer.refresh();
+  commitGit = (message: string): Promise<void> => this.runGit({ operation: 'commit', message }).then(() => {});
+  runGitRemote = (action: GitRemoteAction): Promise<void> => this.runGit({ operation: action }).then(() => {});
+  /** Every Source Control action. Resolves to whether it did what was asked. */
+  runGit = async (request: GitRequest): Promise<boolean> => {
+    if (project.gitBusy) return false;
+    if (request.operation === 'discard') { await this.discardGit(request.paths); return !project.gitNotice || project.gitNotice.request.operation !== 'discard'; }
+    const done = await this.sourceControl.run(request);
+    // A pull, an abort or a continued rebase rewrites files: the tree and any changed open document are read again.
+    if (GIT_CHANGES_FILES.has(request.operation)) await this.explorer.refresh();
+    return done;
   };
+  cancelGit = (): void => this.sourceControl.cancel();
+  dismissGitNotice = (): void => this.sourceControl.dismissNotice();
   private async replaceFolder(folder: ProjectFolder): Promise<void> {
     this.clearFolderRefresh();
     if (!project.visible || !project.open) project.activeView = 'explorer';

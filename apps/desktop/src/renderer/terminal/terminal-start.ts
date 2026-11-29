@@ -4,7 +4,11 @@
 
 const lines = new Map<string, string>();
 
-export function startWith(id: string, commandLine: string): void { lines.set(id, commandLine); }
+/** Types the command line and runs it. */
+export function startWith(id: string, commandLine: string): void { lines.set(id, `${commandLine}\r`); }
+/** Types the beginning of a command and leaves the rest, and the Enter key, to the person. */
+export function startTyping(id: string, text: string): void { lines.set(id, text); }
+/** The keys to send to the new shell. */
 export function takeStart(id: string): string | undefined {
   const line = lines.get(id);
   lines.delete(id);

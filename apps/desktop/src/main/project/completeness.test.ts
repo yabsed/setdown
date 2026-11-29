@@ -16,7 +16,7 @@ import { GitMetadataWatcher } from './engines/git-metadata-watcher';
 const roots: string[] = [], cleanup: Array<() => void> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0)) fn(); vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function folder() { const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-complete-')); roots.push(root); return root; }
-const state = (root: string) => ({ projectRoot: root, rendererTabs: [], currentDocument: null, window: { webContents: { send: vi.fn() } } } as unknown as WindowState);
+const state = (root: string) => ({ projectRoot: root, rendererTabs: [], currentDocument: null, window: { webContents: { send: vi.fn(), isDestroyed: () => false } } } as unknown as WindowState);
 async function repository() {
   const root = await folder(); await GitCli.run(root, ['init']);
   await GitCli.run(root, ['config', 'user.name', 'Tests']); await GitCli.run(root, ['config', 'user.email', 'tests@example.invalid']);
@@ -53,8 +53,13 @@ test('an index lock error never falls back to removing tracked entries', async (
   const { root, git, owner } = await repository(); const file = path.join(root, 'note.txt');
   await writeFile(file, 'base'); await git.stage(owner, [file]); await git.commit(owner, 'base');
   await writeFile(file, 'next'); await git.stage(owner, [file]); await writeFile(path.join(root, '.git/index.lock'), 'lock');
-  await expect(git.unstage(owner, [file])).rejects.toThrow('index.lock');
-  expect((await git.status(owner)).changes[0].indexStatus).toBe('M');
+  git.lockRetries = 1;
+  const refused = await git.unstage(owner, [file]);
+  expect(refused.outcome).toMatchObject({ kind: 'locked', severity: 'error', title: 'Another Git process is using this repository.' });
+  expect(refused.outcome!.detail).toContain('.git/index.lock');
+  expect(refused.outcome!.log).toContain('$ git reset -q HEAD -- note.txt');
+  expect(refused.outcome!.log).not.toContain('git rm');
+  expect(refused.changes[0].indexStatus).toBe('M');
 });
 test('external import copies all sources and preserves destination scope and source bytes', async () => {
   const root = await folder(), external = await folder(), owner = state(root), service = new ExplorerService(new ProjectPaths());

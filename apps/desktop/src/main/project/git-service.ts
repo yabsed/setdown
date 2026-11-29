@@ -11,11 +11,16 @@ import type {
   GitChange,
   GitDiff,
   GitDiffHunk,
+  GitProblem,
   GitRemoteAction,
   GitSnapshot,
 } from '../../protocol/desktop-api';
 import type { WindowState } from '../windows/window-state';
-import { GitCli } from './engines/git-cli';
+import { GitCli, gitRunOf, runGitProcess } from './engines/git-cli';
+import { gitHooks, hasConflictMarkers, readGitState, type GitState } from './engines/git-state';
+import { describeGitFailure, noRemote, noUpstream, SEQUENCE_NAMES, type Phase } from '../../core/project/git-failure';
+import { describeGitSuccess } from '../../core/project/git-success';
+import { gitRunLog, type GitContext, type GitOutcome, type GitRequest, type GitRun } from '../../core/project/git-outcome';
 import { ProjectPaths } from './project-paths';
 import { comparedDocumentKind, fileNotes, gitComparedFile, gitComparedText, readPastStrict, workingComparedFile, workingComparedText } from './git-compare';
 import { isImageDocument } from '../../core/document/document-profile';
@@ -79,15 +84,20 @@ export function parseGitDiffHunks(patch: string): GitDiffHunk[] {
 export function parseGitStatus(output: string): ParsedStatus {
   const parsed: ParsedStatus = { branch: 'HEAD', upstream: '', ahead: 0, behind: 0, changes: [] };
   const records = output.split('\0');
+  let compared = false;
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index];
-    if (record.startsWith('# branch.head ')) parsed.branch = record.slice(14) || 'HEAD';
-    else if (record === '# branch.oid (initial)') parsed.unborn = true;
+    if (record.startsWith('# branch.head ')) {
+      parsed.branch = record.slice(14) || 'HEAD';
+      if (parsed.branch === '(detached)') parsed.detached = true;
+    } else if (record === '# branch.oid (initial)') parsed.unborn = true;
+    else if (record.startsWith('# branch.oid ')) parsed.head = record.slice(13, 20);
     else if (record.startsWith('# branch.upstream ')) parsed.upstream = record.slice(18);
     else if (record.startsWith('# branch.ab ')) {
       const match = /^# branch\.ab \+(\d+) -(\d+)$/.exec(record);
       parsed.ahead = Number(match?.[1] ?? 0);
       parsed.behind = Number(match?.[2] ?? 0);
+      compared = true;
     } else if (record.startsWith('? ')) {
       if (record.endsWith('/')) continue;
       parsed.changes.push(change('??', record.slice(2)));
@@ -101,6 +111,8 @@ export function parseGitStatus(output: string): ParsedStatus {
       if (renamed) index += 1;
     }
   }
+  // Git names the upstream but cannot compare with it: its branch was deleted on the remote.
+  if (parsed.upstream && !compared) parsed.upstreamGone = true;
   return parsed;
 }
 
@@ -127,6 +139,9 @@ export class GitService {
   private readonly discoveries = new Map<string, { time: number; task: ReturnType<typeof discoverRepositories> }>();
   readonly watcher = new GitMetadataWatcher();
   private readonly mutations = new Map<string, Promise<unknown>>();
+  private readonly running = new Map<number, AbortController>();
+  /** How often an action waits for another Git process to let go of the repository before giving up. */
+  lockRetries = 10;
   private readonly preferences: GitPreferences;
   private readonly repositories = new Map<string, Promise<GitCli | null>>();
 
@@ -146,8 +161,9 @@ export class GitService {
     const visibleRoots = discovery.roots.filter(root => !preferences.hidden.includes(root));
     const selected = state.gitRoot && visibleRoots.includes(state.gitRoot) ? state.gitRoot : visibleRoots[0];
     state.gitRoot = selected ?? null;
-    const errors = [...discovery.errors], repositories: GitCli[] = [];
+    const errors: NonNullable<GitSnapshot['errors']> = [...discovery.errors], repositories: GitCli[] = [];
     const results = new Map<string, ParsedStatus>(), submodules = new Map<string, string[]>();
+    let selectedState: GitState | undefined;
     // A failed repository never discards successful snapshots or their counts.
     // Read the list and badge from the same bounded batch, including after edits.
     for (let offset = 0; offset < visibleRoots.length; offset += 4) {
@@ -156,9 +172,13 @@ export class GitService {
           const repository = await this.repository(root);
           if (!repository) throw Error('Repository is no longer available.');
           repositories.push(repository);
-          const [status, modules] = await Promise.all([this.readStatus(repository, settings), this.submodules(root)]);
+          const [status, modules, repositoryState] = await Promise.all([this.readStatus(repository, settings), this.submodules(root),
+            root === selected ? readGitState(repository) : undefined]);
           results.set(root, status); submodules.set(root, modules);
-        } catch (error) { errors.push({ root, command: 'git status --porcelain=v2 -z --branch --ahead-behind', message: String(error) }); }
+          if (repositoryState) selectedState = repositoryState;
+        } catch (error) {
+          errors.push({ root, command: 'git status --porcelain=v2 -z --branch --ahead-behind', message: String(error), problem: gitProblem(gitRunOf(error), root) });
+        }
       }));
     }
     if (state.projectRoot !== explorerRoot) return { ...EMPTY, changes: [] };
@@ -170,9 +190,13 @@ export class GitService {
     const pendingChanges = settings.scmCountBadge === 'off' ? 0 : counted.reduce((sum, root) => sum + gitChangeGroups(results.get(root)?.changes, settings).badge, 0);
     const parsed = selected ? results.get(selected) : undefined;
     return {
-      ...EMPTY, ...parsed, repository: discovery.roots.length > 0, root: selected,
+      ...EMPTY, ...parsed, ...(parsed ? selectedState : undefined), repository: discovery.roots.length > 0, root: selected,
       roots: discovery.roots, visibleRoots, settings, parentRepository: discovery.parent,
-      discoveryLimited: discovery.limited, errors, selectedError: !!selected && !parsed,
+      discoveryLimited: discovery.limited, selectedError: !!selected && !parsed,
+      // Discovery can meet the same unreadable folder twice, as the open folder and as a repository in it.
+      errors: errors.filter((error, index) => errors.findIndex(other => other.root === error.root && other.message === error.message) === index)
+        .map(error => error.problem ? error
+          : { ...error, problem: gitProblem({ args: [], stdout: '', stderr: error.message, exitCode: null, durationMs: 0 }, error.root) }),
       countIncomplete: settings.scmCountBadge !== 'off' && settings.countBadge !== 'off'
         && ((settings.scmCountBadge === 'all' && discovery.errors.length > 0)
           || errors.some(error => counted.includes(error.root)) || counted.some(root => results.get(root)?.statusLimited)),
@@ -339,81 +363,215 @@ export class GitService {
   }
 
   stage(state: WindowState, candidates: string[]): Promise<GitSnapshot> {
-    return this.mutate(state, captured => this.stageOperation(captured, candidates));
-  }
-
-  private async stageOperation(state: WindowState, candidates: string[]): Promise<GitSnapshot> {
-    const repository = await this.requireRepository(state), root = repository.repositoryRoot;
-    const selected = this.relativePaths({ ...state, projectRoot: root }, candidates);
-    await repository.stage(selected);
-    return this.status(state, false);
+    return this.operate(state, { operation: 'stage', paths: candidates });
   }
 
   unstage(state: WindowState, candidates: string[]): Promise<GitSnapshot> {
-    return this.mutate(state, captured => this.unstageOperation(captured, candidates));
-  }
-
-  private async unstageOperation(state: WindowState, candidates: string[]): Promise<GitSnapshot> {
-    const root = (await this.requireRepository(state)).repositoryRoot;
-    const selected = this.relativePaths({ ...state, projectRoot: root }, candidates);
-    const changes = (await this.status(state)).changes;
-    for (const change of changes) {
-      if (change.previousPath && selected.includes(change.path)) selected.push(change.previousPath);
-    }
-    const scope = selected.length ? [...new Set(selected)] : ['.'];
-    const repository = await this.requireRepository(state);
-    if (await repository.objectExists('HEAD'))
-      await repository.run(['reset', '-q', 'HEAD', '--', ...scope]);
-    else await repository.run(['rm', '-r', '--cached', '--ignore-unmatch', '--', ...scope]);
-    return this.status(state, false);
+    return this.operate(state, { operation: 'unstage', paths: candidates });
   }
 
   discard(state: WindowState, candidates: string[]): Promise<GitSnapshot> {
-    return this.mutate(state, captured => this.discardOperation(captured, candidates));
+    return this.operate(state, { operation: 'discard', paths: candidates });
   }
 
-  private async discardOperation(state: WindowState, candidates: string[]): Promise<GitSnapshot> {
-    const root = (await this.requireRepository(state)).repositoryRoot;
-    const selected = this.absolutePaths({ ...state, projectRoot: root }, candidates);
-    const changes = await this.status(state);
-    const byPath = new Map(changes.changes.map((change) => [change.filePath, change]));
-    const tracked: string[] = [];
-    for (const filePath of selected) {
-      const change = byPath.get(filePath);
-      if (!change?.unstaged) continue;
-      if (change.indexStatus === '?' && change.workingTreeStatus === '?') await this.trash(filePath);
-      else tracked.push(path.relative(root, filePath));
-    }
-    if (tracked.length) await this.run(root, ['restore', '--worktree', '--', ...tracked]);
-    return this.status(state, false);
-  }
-
-  commit(state: WindowState, rawMessage: string): Promise<GitSnapshot> {
-    return this.mutate(state, captured => this.commitOperation(captured, rawMessage));
-  }
-
-  private async commitOperation(state: WindowState, rawMessage: string): Promise<GitSnapshot> {
-    const message = String(rawMessage).trim();
-    if (!message) throw new Error('Enter a commit message.');
-    await this.run(state.gitRoot ?? this.paths.root(state), ['commit', '-m', message]);
-    return this.status(state, false);
+  commit(state: WindowState, message: string): Promise<GitSnapshot> {
+    return this.operate(state, { operation: 'commit', message });
   }
 
   remote(state: WindowState, action: GitRemoteAction): Promise<GitSnapshot> {
-    return this.mutate(state, captured => this.remoteOperation(captured, action));
+    if (!['fetch', 'pull', 'push', 'sync'].includes(action)) throw new Error('Unknown Git remote action.');
+    return this.operate(state, { operation: action });
   }
 
-  private async remoteOperation(state: WindowState, action: GitRemoteAction): Promise<GitSnapshot> {
-    const root = state.gitRoot ?? this.paths.root(state);
-    if (action === 'fetch') await this.run(root, ['fetch', '--all', '--prune'], 30_000);
-    else if (action === 'pull') await this.run(root, ['pull', '--ff-only'], 30_000);
-    else if (action === 'push') await this.run(root, ['push'], 30_000);
-    else if (action === 'sync') {
-      await this.run(root, ['pull', '--ff-only'], 30_000);
-      try { await this.run(root, ['push'], 30_000); }
-      catch (error) { throw new Error(`Pull completed, but push failed. Local commits are preserved. ${String(error)}`); }
-    } else throw new Error('Unknown Git remote action.');
-    return this.status(state, false);
+  /**
+   * Runs one Source Control action and answers with the status after it. What Git itself refuses
+   * is not an exception: it comes back as `outcome`, in plain words, next to that status, because
+   * hooks and remote operations can change the repository before they fail.
+   */
+  async operate(state: WindowState, candidate: GitRequest): Promise<GitSnapshot> {
+    const request = gitRequest(candidate);
+    if (request.operation === 'trust') return this.trust(state, request.root);
+    return this.mutate(state, captured => this.act(captured, request));
+  }
+
+  /** Stops the action this window is running. Git ends it as a cancelled command. */
+  cancel(state: WindowState): void { this.running.get(state.webContentsId)?.abort(); }
+
+  private async act(state: WindowState, request: GitRequest): Promise<GitSnapshot> {
+    const repository = await this.requireRepository(state), root = repository.repositoryRoot;
+    // Sentences such as "Pushed 2 commits" need the counts from before the action.
+    const before = LIST_ACTIONS.has(request.operation) ? null : await this.status(state, false);
+    const controller = new AbortController();
+    this.running.set(state.webContentsId, controller);
+    const action = new GitAction(repository, controller.signal, this.progress(state, root), this.lockRetries);
+    let stop: GitStop | null = null;
+    try { await this.perform(action, state, request, gitContext(before, root)); }
+    catch (error) { if (error instanceof GitStop) stop = error; else throw error; }
+    finally { if (this.running.get(state.webContentsId) === controller) this.running.delete(state.webContentsId); }
+
+    let snapshot: GitSnapshot;
+    try { snapshot = await this.status(state, false); }
+    catch (error) {
+      // The repository can no longer be read at all; the reason the action gave is the useful one.
+      if (stop?.run) throw new Error(describeGitFailure(request, stop.run, gitContext(before, root), stop.phase).title);
+      throw error;
+    }
+    const after = gitContext(snapshot, root), was = before ? gitContext(before, root) : after;
+    let described: Omit<GitOutcome, 'request' | 'log'> | undefined;
+    if (!stop) described = describeGitSuccess(request, action.runs, was, after);
+    else if (stop.described) described = stop.described;
+    else {
+      const [hooks, prefersRebase] = await Promise.all([gitHooks(repository), this.prefersRebase(repository)]);
+      // Conflicts and the operation in progress are what the failure left behind, not what was there before.
+      described = describeGitFailure(request, stop.run!, { ...was, conflicts: after.conflicts, sequence: after.sequence ?? was.sequence, hooks, prefersRebase }, stop.phase);
+      if (request.operation === 'sync' && stop.phase === 'push')
+        described = { ...described, detail: ['The pull finished. Your commits are still only on this computer.', described.detail].filter(Boolean).join('\n') };
+    }
+    return described ? { ...snapshot, outcome: { ...described, request, log: gitRunLog(action.runs) } } : snapshot;
+  }
+
+  private async perform(action: GitAction, state: WindowState, request: GitRequest, context: GitContext): Promise<void> {
+    const repository = action.repository, root = repository.repositoryRoot;
+    const inRoot = { ...state, projectRoot: root };
+    switch (request.operation) {
+      case 'stage': {
+        const selected = this.relativePaths(inRoot, request.paths);
+        if (!request.resolved) {
+          const unmerged = (await repository.run(['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean);
+          const chosen = new Set(selected.map(file => file.split(path.sep).join('/')));
+          const marked: string[] = [];
+          for (const file of unmerged) {
+            if ((!selected.length || chosen.has(file)) && await hasConflictMarkers(path.join(root, file))) marked.push(file);
+          }
+          if (marked.length) throw new GitStop(null, 'stage', {
+            kind: 'conflict-markers', severity: 'warning',
+            title: `${marked.length === 1 ? marked[0] : `${marked.length} files`} still ${marked.length === 1 ? 'contains' : 'contain'} conflict markers.`,
+            detail: [marked.length > 1 ? marked.slice(0, 6).join('\n') : '', 'Staging a conflicted file tells Git the conflict is settled. Nothing was staged.'].filter(Boolean).join('\n'),
+            steps: [{ label: 'Stage Anyway', request: { ...request, resolved: true } }],
+          });
+        }
+        // NUL stdin avoids command-line limits and preserves literal filenames.
+        if (selected.length) await action.git(['add', '--pathspec-from-file=-', '--pathspec-file-nul'], 'stage', { input: `${selected.join('\0')}\0` });
+        else await action.git(['add', '-A', '--', '.'], 'stage');
+        return;
+      }
+      case 'unstage': {
+        const selected = this.relativePaths(inRoot, request.paths);
+        for (const change of (await this.status(state, false)).changes) {
+          if (change.previousPath && selected.includes(change.path)) selected.push(change.previousPath);
+        }
+        const scope = selected.length ? [...new Set(selected)] : ['.'];
+        if (await repository.objectExists('HEAD')) await action.git(['reset', '-q', 'HEAD', '--', ...scope], 'unstage');
+        else await action.git(['rm', '-r', '--cached', '--ignore-unmatch', '--', ...scope], 'unstage');
+        return;
+      }
+      case 'discard': {
+        const byPath = new Map((await this.status(state, false)).changes.map((change) => [change.filePath, change]));
+        const tracked: string[] = [];
+        for (const filePath of this.absolutePaths(inRoot, request.paths)) {
+          const change = byPath.get(filePath);
+          if (!change?.unstaged) continue;
+          if (change.indexStatus === '?' && change.workingTreeStatus === '?') await this.trash(filePath);
+          else tracked.push(path.relative(root, filePath));
+        }
+        if (tracked.length) await action.git(['restore', '--worktree', '--', ...tracked], 'discard');
+        return;
+      }
+      case 'commit': {
+        const message = request.message.trim();
+        if (!message) throw new GitStop(null, 'commit', { kind: 'empty-message', severity: 'warning', title: 'Enter a commit message.', steps: [] });
+        // VS Code's git.requireGitUserConfig: never author a commit with an address Git guessed from the host name.
+        await action.git(['-c', 'user.useConfigOnly=true', 'commit', '--file=-'], 'commit', { input: message });
+        return;
+      }
+      case 'fetch':
+        await action.git(['fetch', '--all', '--prune', '--progress'], 'fetch', { remote: true });
+        return;
+      case 'pull':
+        await action.git(pullArguments(request.mode, request.autostash), 'pull', { remote: true });
+        return;
+      case 'push': {
+        if (!request.toUpstream) { await action.git(['push', '--progress'], 'push', { remote: true }); return; }
+        const [remote, ...branch] = context.upstream.split('/');
+        if (!remote || !branch.length) throw new GitStop(null, 'push', noUpstream(context, 'push'));
+        await action.git(['push', '--progress', remote, `HEAD:refs/heads/${branch.join('/')}`], 'push', { remote: true });
+        return;
+      }
+      case 'publish': {
+        if (context.detached) throw new GitStop(null, 'publish', detached('publish'));
+        if (!context.remotes.length) throw new GitStop(null, 'publish', noRemote('push'));
+        if (context.unborn) throw new GitStop(null, 'publish', { kind: 'unborn', severity: 'info',
+          title: 'There is nothing to publish yet: this branch has no commits.', steps: [] });
+        const remote = request.remote && context.remotes.includes(request.remote) ? request.remote
+          : context.remotes.includes('origin') ? 'origin' : context.remotes[0];
+        await action.git(['push', '--progress', '--set-upstream', remote, `refs/heads/${context.branch}:refs/heads/${context.branch}`], 'publish', { remote: true });
+        return;
+      }
+      case 'sync': {
+        if (context.detached) throw new GitStop(null, 'push', detached('sync'));
+        if (!context.upstream) throw new GitStop(null, 'push', noUpstream(context, 'sync'));
+        await action.git(pullArguments('ff', false), 'pull', { remote: true });
+        // As VS Code's sync: push only when there is something to send, or when that cannot be told.
+        const ahead = await repository.run(['rev-list', '--count', '@{upstream}..HEAD']).then(output => Number(output.trim()), () => Number.NaN);
+        if (ahead !== 0) await action.git(['push', '--progress'], 'push', { remote: true });
+        return;
+      }
+      case 'continue':
+      case 'skip':
+      case 'abort': {
+        const kind = context.sequence?.kind;
+        const command = kind && SEQUENCE_COMMANDS[kind][request.operation];
+        if (!kind || !command) throw new GitStop(null, request.operation, { kind: 'in-progress', severity: 'info',
+          title: kind ? `${SEQUENCE_NAMES[kind]} has no step to ${request.operation}.` : 'Nothing is in progress any more.', steps: [] });
+        await action.git(command, request.operation);
+        return;
+      }
+      case 'identity': {
+        const scope = request.everywhere ? ['--global'] : [];
+        await action.git(['config', ...scope, 'user.name', request.name], 'identity');
+        await action.git(['config', ...scope, 'user.email', request.email], 'identity');
+        return;
+      }
+      default: throw new Error('Unknown Git action.');
+    }
+  }
+
+  /**
+   * Marks a repository another user owns as safe to read, as VS Code's "Manage Unsafe
+   * Repositories" and Zed's "Trust Directory" do. Only a folder Git refuses for that reason right
+   * now is accepted, so the call cannot add arbitrary entries to the global configuration.
+   */
+  private async trust(state: WindowState, candidate: string): Promise<GitSnapshot> {
+    const open = this.paths.root(state), root = path.resolve(candidate);
+    if (!isInside(open, root) && !isInside(root, open)) throw new Error('Choose a repository of the open folder.');
+    const refusal = await GitCli.connect(root).then(() => '', error => String(error));
+    if (!/dubious ownership|is owned by someone else/i.test(refusal)) throw new Error('Git already reads this folder.');
+    const run = await runGitProcess(open, ['config', '--global', '--add', 'safe.directory', root]);
+    this.repositories.delete(root); this.discoveries.clear();
+    const snapshot = await this.status(state);
+    if (run.exitCode === 0) return snapshot;
+    const request: GitRequest = { operation: 'trust', root };
+    return { ...snapshot, outcome: { ...describeGitFailure(request, run, gitContext(snapshot, open), 'trust'), request, log: gitRunLog([run]) } };
+  }
+
+  private prefersRebase(repository: GitCli): Promise<boolean> {
+    return repository.run(['config', '--get', 'pull.rebase']).then(value => !['', 'false', 'no', 'off', '0'].includes(value.trim().toLowerCase()), () => false);
+  }
+
+  /** Git's progress meter redraws many times a second; the view needs its latest state a few times a second. */
+  private progress(state: WindowState, root: string): (text: string) => void {
+    let last = 0, pending: ReturnType<typeof setTimeout> | undefined, latest = '';
+    const send = () => {
+      pending = undefined; last = Date.now();
+      const contents = state.window?.webContents;
+      if (contents && !contents.isDestroyed()) contents.send('project:git-progress', { root, text: latest });
+    };
+    return (text) => {
+      latest = text;
+      if (pending) return;
+      const wait = 120 - (Date.now() - last);
+      if (wait <= 0) send(); else pending = setTimeout(send, wait);
+    };
   }
 
   async select(state: WindowState, root: string): Promise<GitSnapshot> {
@@ -496,3 +654,121 @@ export class GitService {
     return repository.run(args, timeout);
   }
 }
+
+/** Said before Git is asked, in the words `describeGitFailure` uses for Git's own refusal. */
+function detached(verb: string): Omit<GitOutcome, 'request' | 'log'> {
+  return { kind: 'detached', severity: 'error', title: `HEAD is detached, so there is no branch to ${verb}.`,
+    detail: 'Commits made here belong to no branch. Create one from this commit with git switch -c <name> to keep and push them.',
+    steps: [{ label: 'Open Terminal', terminal: '' }] };
+}
+
+/** Actions on the list of changes. They need no picture of the branch beforehand. */
+const LIST_ACTIONS = new Set<GitRequest['operation']>(['stage', 'unstage', 'discard', 'identity']);
+
+type SequenceKind = NonNullable<GitContext['sequence']>['kind'];
+/** How each unfinished operation is continued, skipped past or abandoned. Editors are answered by GIT_EDITOR=true. */
+const SEQUENCE_COMMANDS: Record<SequenceKind, Partial<Record<'continue' | 'skip' | 'abort', string[]>>> = {
+  merge: { continue: ['-c', 'user.useConfigOnly=true', 'commit', '--no-edit'], abort: ['merge', '--abort'] },
+  rebase: { continue: ['-c', 'user.useConfigOnly=true', 'rebase', '--continue'], skip: ['rebase', '--skip'], abort: ['rebase', '--abort'] },
+  'cherry-pick': { continue: ['-c', 'user.useConfigOnly=true', 'cherry-pick', '--continue'], skip: ['cherry-pick', '--skip'], abort: ['cherry-pick', '--abort'] },
+  revert: { continue: ['-c', 'user.useConfigOnly=true', 'revert', '--continue'], skip: ['revert', '--skip'], abort: ['revert', '--abort'] },
+  am: { continue: ['am', '--continue'], skip: ['am', '--skip'], abort: ['am', '--abort'] },
+  bisect: { abort: ['bisect', 'reset'] },
+};
+
+/**
+ * Setdown's own pull only fast-forwards, so it never rewrites or merges without being asked.
+ * `--ff` and `--rebase` are explicit so that a `pull.ff=only` in the user's configuration does
+ * not turn the merge or rebase they chose back into the fast-forward that just failed.
+ */
+function pullArguments(mode: 'ff' | 'merge' | 'rebase' = 'ff', autostash = false): string[] {
+  return ['pull', '--progress',
+    ...(mode === 'merge' ? ['--no-rebase', '--ff', '--no-edit'] : mode === 'rebase' ? ['--rebase'] : ['--ff-only']),
+    ...(autostash ? ['--autostash'] : [])];
+}
+
+function gitContext(snapshot: GitSnapshot | null, root: string): GitContext {
+  return {
+    branch: snapshot?.sequence?.branch ?? snapshot?.branch ?? '', upstream: snapshot?.upstream ?? '',
+    remotes: snapshot?.remotes ?? [], detached: !!snapshot?.detached && !snapshot.sequence?.branch, unborn: !!snapshot?.unborn,
+    ahead: snapshot?.ahead ?? 0, behind: snapshot?.behind ?? 0, sequence: snapshot?.sequence,
+    conflicts: snapshot?.changes.filter(change => change.conflict).length ?? 0, hooks: [], prefersRebase: false, root,
+  };
+}
+
+/** Why a repository could not be read, for the list of repositories that failed. */
+function gitProblem(run: GitRun, root: string): GitProblem {
+  const { kind, title, detail, steps } = describeGitFailure({ operation: 'fetch' }, run, gitContext(null, root), 'status');
+  // Reading is retried by refreshing; only steps that change something belong here.
+  return { kind, title, ...(detail ? { detail } : {}), steps: steps.filter(step => !('request' in step) || step.request.operation === 'trust') };
+}
+
+/** Checks the shape of a request that crossed the process boundary. Paths are checked where they are resolved. */
+function gitRequest(value: GitRequest): GitRequest {
+  const text = (candidate: unknown, limit: number) => {
+    if (typeof candidate !== 'string' || candidate.length > limit || candidate.includes('\0')) throw new Error('Invalid Git request.');
+    return candidate;
+  };
+  const paths = (candidate: unknown) => {
+    if (!Array.isArray(candidate) || candidate.length > 100_000) throw new Error('Invalid Git request.');
+    return candidate.map(item => text(item, 32_768));
+  };
+  switch (value?.operation) {
+    case 'stage': return { operation: 'stage', paths: paths(value.paths), ...(value.resolved === true ? { resolved: true } : {}) };
+    case 'unstage': case 'discard': return { operation: value.operation, paths: paths(value.paths) };
+    case 'commit': return { operation: 'commit', message: text(value.message, 1_000_000) };
+    case 'fetch': case 'sync': case 'continue': case 'skip': case 'abort': return { operation: value.operation };
+    case 'pull': return { operation: 'pull', ...(value.mode === 'merge' || value.mode === 'rebase' ? { mode: value.mode } : {}),
+      ...(value.autostash === true ? { autostash: true } : {}) };
+    case 'push': return { operation: 'push', ...(value.toUpstream === true ? { toUpstream: true } : {}) };
+    case 'publish': return { operation: 'publish', ...(value.remote === undefined ? {} : { remote: text(value.remote, 255) }) };
+    case 'identity': {
+      const name = text(value.name, 255).trim(), email = text(value.email, 255).trim();
+      if (!name || !email || /[<>\n\r]/.test(name + email)) throw new Error('Enter a name and an email address without angle brackets.');
+      return { operation: 'identity', name, email, everywhere: value.everywhere !== false };
+    }
+    case 'trust': return { operation: 'trust', root: text(value.root, 32_768) };
+    default: throw new Error('Unknown Git action.');
+  }
+}
+
+/** Git refused, or Setdown stopped before asking it. Carries the whole run instead of one line of it. */
+class GitStop extends Error {
+  constructor(readonly run: GitRun | null, readonly phase: Phase, readonly described?: Omit<GitOutcome, 'request' | 'log'>) { super(described?.title ?? 'Git stopped.'); }
+}
+
+/** The commands of one action, in order, with what each printed. */
+class GitAction {
+  readonly runs: GitRun[] = [];
+  constructor(readonly repository: GitCli, private readonly signal: AbortSignal, private readonly report: (text: string) => void,
+    private readonly lockRetries = 10) {}
+
+  /**
+   * Runs one command of the action; anything but success stops the action. A repository another
+   * Git process holds is retried as VS Code does (Repository.retryRun in extensions/git/src/
+   * repository.ts): up to ten more times, waiting attempt² × 50 ms, about 19 seconds in all.
+   * Fetch and pull also retry a remote-tracking branch that could not be locked.
+   */
+  async git(args: string[], phase: Phase, options: { input?: string; remote?: boolean } = {}): Promise<GitRun> {
+    for (let attempt = 1; ; attempt += 1) {
+      const run = await this.repository.execute(args, { input: options.input, signal: this.signal,
+        ...(options.remote ? { progress: this.report } : {}) });
+      const locked = /Another git process seems to be running in this repository|If no other git process is currently running/.test(run.stderr)
+        || (!!options.remote && /cannot lock ref|unable to update local ref/i.test(run.stderr) && !/exists; cannot create/.test(run.stderr));
+      if (run.exitCode !== 0 && locked && attempt <= this.lockRetries && !this.signal.aborted) {
+        this.report('Waiting for another Git process to finish…');
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(done, attempt * attempt * 50), signal = this.signal;
+          function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); }
+          signal.addEventListener('abort', done, { once: true });
+        });
+        if (this.signal.aborted) { this.runs.push({ ...run, cancelled: true, exitCode: null }); throw new GitStop({ ...run, cancelled: true, exitCode: null }, phase); }
+        continue;
+      }
+      this.runs.push(run);
+      if (run.exitCode !== 0) throw new GitStop(run, phase);
+      return run;
+    }
+  }
+}
+
