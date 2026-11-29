@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { browserUserAgent, firefoxUserAgent, signInHeaderRules } from './user-agent';
+import { acceptLanguages, browserUserAgent, firefoxUserAgent, signInHeaderRules, spellCheckLanguages } from './user-agent';
 
 test('removes the application and Electron tokens and Chromium minor versions', () => {
   expect(browserUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Setdown/2.9.3 Chrome/156.0.8078.100 Electron/45.3.3 Safari/537.36'))
@@ -27,4 +27,23 @@ test('sign-in rules replace the user agent and drop client hints only for the si
   expect(removed.every(item => item.operation === 'remove' && item.header.startsWith('sec-ch-ua'))).toBe(true);
   expect(removed.map(item => item.header)).toEqual(expect.arrayContaining(['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-ch-ua-full-version-list']));
   expect(signInHeaderRules('linux', 0, ['signin.test'])[0].condition.requestDomains).toEqual(['signin.test']);
+});
+
+test('asks sites for the languages the user reads, each with its plain language, and English last', () => {
+  expect(acceptLanguages(['ko-KR', 'en-US'])).toBe('ko-KR,ko,en-US,en');
+  expect(acceptLanguages(['ko-KR'])).toBe('ko-KR,ko,en-US,en');
+  expect(acceptLanguages(['en-US'])).toBe('en-US,en');
+  expect(acceptLanguages(['ja', 'ko-KR', 'KO-kr'])).toBe('ja,ko-KR,ko,en-US,en');
+  expect(acceptLanguages([])).toBe('en-US,en');
+  // Nothing but language tags reaches a request header.
+  expect(acceptLanguages(['ko-KR\r\nX-Injected: 1', 'C', 'zh-Hant-TW'])).not.toMatch(/[\r\n:]/);
+  expect(acceptLanguages(Array.from({ length: 30 }, (_, index) => `x${String.fromCharCode(97 + index % 26)}`)).split(',')).toHaveLength(10);
+});
+test('checks spelling in each language the user reads that has a dictionary, and in English', () => {
+  const available = ['en-US', 'en-GB', 'de', 'fr', 'pt-BR', 'pt-PT', 'ko'];
+  expect(spellCheckLanguages(['ko-KR'], available)).toEqual(['ko', 'en-US']);
+  expect(spellCheckLanguages(['ko-KR'], ['en-US', 'de'])).toEqual(['en-US']);
+  expect(spellCheckLanguages(['de-AT', 'en-GB'], available)).toEqual(['de', 'en-GB', 'en-US']);
+  expect(spellCheckLanguages(['pt'], available)).toEqual(['pt-BR', 'en-US']);
+  expect(spellCheckLanguages(['ko-KR'], [])).toEqual([]);
 });

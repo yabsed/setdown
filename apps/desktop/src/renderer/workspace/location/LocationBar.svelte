@@ -319,6 +319,18 @@ import type { AppActions } from '../../ports/ui-actions';
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9.5a4 4 0 1 1 3.87 5H10.5v2H8.25v2H5.5v-2.75l4.06-4.06A4 4 0 0 1 8 9.5Zm6-1.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z" transform="translate(1 0)"/></svg>
     </button>
   {/if}
+  {#if web?.unverified}
+    <button class="location-icon permission-request" aria-label="Certificate not verified"
+      title="This site’s certificate could not be verified. You chose to continue." onclick={() => actions.browserCommand(tab!.id, 'site-info')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1.5 21h21L12 3Zm0 4 7 12H5l7-12Zm-1 4v4h2v-4h-2Zm0 5.5v2h2v-2h-2Z"/></svg>
+    </button>
+  {/if}
+  {#if web?.securityKey}
+    <button class="location-icon permission-request" aria-label="Waiting for your security key"
+      title="This site is waiting for your passkey or security key" onclick={() => actions.browserCommand(tab!.id, 'security-key')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1H7Zm5 2.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"/></svg>
+    </button>
+  {/if}
   {#if tab && browser.auth[tab.id]}
     <button aria-label="Sign in to website" title={`Sign in to ${browser.auth[tab.id].origin}`}
       onclick={() => { browser.authId = tab.id; }}>Sign in</button>

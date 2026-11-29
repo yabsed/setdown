@@ -162,7 +162,13 @@
       "src/main/files/file-browser-service.test.ts",
       "src/main/dialogs/path-picker.test.ts",
       "src/main/files/file-manager.test.ts",
-      "src/main/files/places.test.ts"
+      "src/main/files/places.test.ts",
+      "src/main/browser/local-pages.test.ts",
+      "src/main/browser/browser-dialogs.test.ts",
+      "src/main/browser/local-hosts.test.ts",
+      "src/core/browser/search-engines.test.ts",
+      "src/main/settings/search-engine-store.test.ts",
+      "src/main/browser/external-application.test.ts"
     ]
   },
   "e2e": {
@@ -503,6 +509,21 @@
       "previewContract": true
     },
     "browser/permissions.spec.ts": {
+      "previewContract": true
+    },
+    "browser/page-dialogs.spec.ts": {
+      "previewContract": true
+    },
+    "browser/addresses.spec.ts": {
+      "previewContract": true
+    },
+    "browser/local-pages.spec.ts": {
+      "previewContract": true
+    },
+    "browser/session-restore.spec.ts": {
+      "previewContract": true
+    },
+    "browser/site-integration.spec.ts": {
       "previewContract": true
     }
   },

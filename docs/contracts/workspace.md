@@ -9,8 +9,13 @@ checks, isolated-display rules and the comparative performance gate.
 
 A fresh app process and each new window start with no selected project folder
 and no tabs. Explicit file launch arguments open only the requested document;
-its directory does not implicitly become the project folder. Legacy
-`browser-tabs.json` records do not reopen pages. Reload reconnects to the same
+its directory does not implicitly become the project folder. The web tabs of
+the previous run do not reopen by themselves after a normal quit: File ▸ Reopen
+Closed Web Tab brings them back when nothing was closed in this run (the last
+one shown, the others asleep until selected). After a run that ended without
+quitting (a crash, a kill, a power cut) they return as sleeping tabs in the
+first window; `browser-tabs.json` says which it was, and only the list written
+at exit says "quit" (`browser/session-restore.spec.ts`). Reload reconnects to the same
 window's current folder and live web pages, preserving page identity and forms.
 The renderer asks for the window's launch document before anything else: a window
 is interactive while its theme loads, and a New Document handled in that interval
@@ -373,7 +378,8 @@ navigation stack: capture it only when leaving a web surface, then restore it
 before initial navigation when returning. Historical visits do not keep native
 views, Monaco models, or media readers alive. Page navigation, toolbar actions,
 and Alt+Left/Right share the same route, including native reader/page focus.
-New web tabs open Google with page focus and a collapsed address selection;
+New web tabs open the front page of the chosen search engine (Google unless
+File ▸ Search Engine says otherwise) with page focus and a collapsed address selection;
 explicit mouse/keyboard address focus selects the complete value. Web title and
 loading-label updates preserve tab widths while available space is unchanged.
 Tabs still shrink to their least width, with creation buttons after the list; past
@@ -501,8 +507,12 @@ application (GNOME starts the entry again; so does Shift+click on a taskbar); on
 that names a document, folder or address uses the focused window. File ▸ Set as Default Browser… registers the
 two web schemes only after the user confirms, never at install or launch; on
 Linux it requires an installed desktop entry that declares them. On Linux,
-location comes from the desktop portal (`LocationProviderManager`), not from a
-network service. `user-agent.test.ts`, `web-launch.test.ts`, `favicon.test.ts`,
+location comes from Chromium's default source, Google's network service, which
+answers only when `GOOGLE_API_KEY` is set; without it an allowed page receives
+"position unavailable". The desktop portal source (`LocationProviderManager`
+`PlatformOnly`) stays off: in Chromium 156 it ends the application when a page
+is allowed its location, so `browser/site-integration.spec.ts` allows a location
+without a position override and expects the application to answer. `user-agent.test.ts`, `web-launch.test.ts`, `favicon.test.ts`,
 `browser-favicons.test.ts`, `default-browser.test.ts`,
 `browser/identity.spec.ts` and `browser/tab-icons.spec.ts` cover these rules.
 
@@ -520,7 +530,12 @@ visits preserves bookmarks, cookies and live page state. Downloads use native
 session DownloadItem events, coalesce progress updates, and immediately publish
 terminal states. Only serializable metadata crosses the desktop bridge. The
 library retains completed records across restart; an unfinished transfer from a
-previous process is shown as interrupted. Removing a download record keeps its
+previous process is shown as interrupted. It offers Resume when the server named
+the version it was sending (`ETag` or `Last-Modified`) and bytes are on disk:
+the rest is asked for with `Range` and `If-Range`, never appended blindly.
+Otherwise, and for a cancelled transfer, "Download again" fetches the file from
+its first address and removes only what this download left behind
+(`browser/session-restore.spec.ts`). Removing a download record keeps its
 file. Completed PDFs stay in Downloads until explicitly opened; they cannot
 replace the user's active surface. The Browser activity icon carries a count
 badge like Source Control's: downloads still running plus those that started or
@@ -1406,3 +1421,76 @@ Checks: `core/browser/password-csv.test.ts`, `main/browser/password-store.test.t
 in-place edit, CSV round trip), `clear-data.spec.ts` (site data gone, bookmarks and a uBlock user
 filter kept, reload), `devtools.spec.ts` (Inspect, keys, menu target, no sleep)
 and `bookmark-import.spec.ts` (export and re-import).
+
+## Browser essentials — 2026-11-30
+
+What a website or its user expects of any browser, and Electron leaves undone.
+None of it adds a screen; each uses a surface that existed.
+
+- **Page dialogs.** `alert()`, `confirm()` and `prompt()` wait in the page's own
+  tab, name the site ("example.com says"), and answer the page's script.
+  `alert`/`confirm` stay Chromium's functions and are answered from Electron's
+  internal `-run-dialog` event; `prompt`, which Electron replaces with a function
+  that throws, is completed in the page's world and survives Electron
+  re-installing its own for every document of a frame. A frame of another site
+  cannot stop the page; a background tab asks when it is shown; "Don't let this
+  page show more dialogs" (from the second dialog) holds until the next
+  document; leaving the page answers as dismissed.
+- **Permission states.** A permission the user never answered reads `prompt`
+  (`Notification.permission`: `default`), and the user's answer reaches a
+  watching page as a `change` event. `navigator.permissions.query` itself is not
+  replaced: sites compare it with the browser's own. Screen wake lock, persistent
+  storage and background sync are granted to a visible page without a question.
+  A file or folder the page holds asks before writing ("Save Changes to …"), for
+  that page only.
+- **Typed addresses.** A dotted name without a scheme is tried over HTTPS and,
+  when that brings no page within three seconds or fails (except a name that
+  does not resolve, or no network), over HTTP. IP addresses, single-label names
+  written as addresses and local-network suffixes go straight to HTTP. An
+  address typed with `https://` is never downgraded. `view-source:` in front of
+  a web address (Ctrl+U) shows its source; `about:newtab` is the search engine's
+  front page.
+- **Certificates.** An unverifiable certificate is refused. "Continue anyway
+  (unsafe)…" asks once, then accepts that certificate for that host until the
+  application quits; the address bar shows "Certificate not verified" while such
+  a page is shown, and its menu takes the exception back. No way past is offered
+  for a site that demands verified connections (HSTS, read from Chromium's own
+  records) or for a fatal error. A site that asks for a client certificate gets
+  the one the user picks, or none.
+- **Reload, print, unresponsive.** Reloading the answer to a submitted form asks
+  "Send this form again?" first. Ctrl+P and File ▸ Print Web Page… open the
+  system's print dialog; Ctrl+P and Ctrl+U go to the page first, so an online
+  editor keeps them. A page that stops answering asks "Wait / Stop Page".
+- **Page files.** A file's path, File ▸ Open, the Explorer and a launch argument
+  open an `.html` file as its document. Toggle Viewer / Editor (Ctrl+E) shows it
+  as a page in the same tab under `view-page:file:///…`, and returns from there.
+  The page loads from a site of its own (`setdown-local://<key>/…`): it shows
+  the files beside it (style sheets, scripts, images, fonts, frames, other
+  pages) and reads none, except style sheets and fonts, which are answered at
+  the page's own address so that `@font-face` works. The scheme is neither
+  `corsEnabled` nor fetch-capable: Chromium makes no permission check for a
+  custom scheme's answers. A website can neither frame, fetch nor navigate to a
+  page file. `.mht`/`.mhtml` load as Chromium loads them, scripts off.
+- **Leaving for another application.** A link to an address an installed
+  application has registered asks "Open <application>?" each time, naming the
+  application from its desktop entry; an address nothing handles does nothing.
+- **Menus.** A player's menu has Loop, Show Controls, Picture in Picture, Open
+  in New Tab, Copy Address and Save As; "Save … As" asks where first. The page's
+  own menu has Save Page As, Print and View Page Source.
+- **Search engine.** File ▸ Search Engine chooses the engine for typed words,
+  "Search … for", the reader's Search and a new tab; the choice is kept.
+- **Languages.** Requests carry `Accept-Language` as Chrome writes it, from the
+  system's languages; spell checking covers each of them that has a dictionary.
+- **Security keys.** While a site waits for a passkey or security key the
+  address bar says so and offers Cancel; a key that holds several accounts for
+  the site lets the user pick one.
+
+`browser/page-dialogs.spec.ts`, `addresses.spec.ts`, `local-pages.spec.ts`,
+`session-restore.spec.ts` and `site-integration.spec.ts` hold these in real
+Electron; `local-pages.test.ts`, `browser-dialogs.test.ts`, `browser-url.test.ts`,
+`search-engines.test.ts`, `external-application.test.ts`,
+`browser-permissions.test.ts`, `browser-downloads.test.ts` and
+`browser-context-menu.test.ts` hold the rules without a window. A page that
+stops answering and the real print dialog cannot be seen through a test driver
+(Chromium ignores a hung page while a debugger is attached); they are checked
+by a launch without one.

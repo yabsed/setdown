@@ -214,11 +214,12 @@ test('Set as Default Browser changes the desktop’s handler only when asked and
   } finally { await f.dispose(); }
 });
 
-test('location comes from the desktop’s own service on Linux', async () => {
+test('the desktop portal’s location source stays off on Linux', async () => {
   test.skip(process.platform !== 'linux', 'Windows and macOS use the system location provider by default.');
   const f = await fixture();
   try {
-    expect(await f.app.evaluate(({ app }) => app.commandLine.getSwitchValue('enable-features')))
-      .toContain('LocationProviderManager:LocationProviderManagerMode/PlatformOnly');
+    // In Chromium 156 that source ends the application when a page is allowed its location
+    // (site-integration.spec.ts allows one for real). Chromium's default source is used instead.
+    expect(await f.app.evaluate(({ app }) => app.commandLine.getSwitchValue('enable-features'))).not.toContain('LocationProviderManager');
   } finally { await f.dispose(); }
 });

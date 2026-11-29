@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizePreviewTheme } from '../../core/preview/preview-preferences';
 import { isMarkdownDocument, isOfficeDocument, isOpenableDocument, isReadOnlyDocument } from '../../core/document/document-profile';
+import { isLocalPageURL, localPageURL } from '../../core/browser/browser-url';
 import { officeEditorOf } from '../../core/document/document-capabilities';
 import { retainUnsavedRevision } from '../../core/document/document-save';
 import type { ApplicationMenuEntry, CloseDecision, ClosePromptRequest, DocumentSnapshot, GitRemoteAction, GitRequest, GitReviewState,
@@ -91,8 +92,11 @@ export function installIpc(options: Options): void {
     const filePath = review ? state.rendererGitReview!.path : state.currentDocument?.path ?? '';
     const webId = previews.zoom.activeTab(state.webContentsId);
     const webReader = !!webId && options.browsers.readerReady(state.webContentsId, webId) && !options.browsers.views.get(webId)?.view.getVisible();
+    // A web page file has a viewer too: the page itself, and from there its source.
+    const pageFile = !review && (localPageURL(filePath) !== null || (!!webId && isLocalPageURL(options.browsers.views.get(webId)?.page.url)));
     return documentMenus(applicationMenuEntries(menuId), isMarkdownDocument(filePath), review, isOfficeDocument(filePath)).map((item) =>
       item.id === 'menu-export-pdf' && webReader ? { ...item, enabled: true }
+        : item.id === 'menu-toggle-surface' && pageFile ? { ...item, enabled: true }
         : (state.explorerEditTarget && ['menu-undo', 'menu-redo'].includes(item.id)) || (isReadOnlyDocument(filePath) && !/\.(png|jpe?g|webp)$/i.test(filePath) && !(!review && officeEditorOf(state.currentDocument)) && ['save', 'menu-save-as'].includes(item.id)) ? { ...item, enabled: false } : item);
   };
   channels.handle('menu:get', menuEntries);

@@ -1,0 +1,33 @@
+{
+  "page": "https://example.com/ secure=true",
+  "fetchLoopbackIP": "local answer",
+  "shellPermissionControls": [],
+  "fetchLocalhostName": "local answer",
+  "localServerHits": 2,
+  "console": [],
+  "permissionNames": {
+    "local-network-access": "denied",
+    "local-network": "denied",
+    "loopback-network": "denied",
+    "background-sync": "denied",
+    "persistent-storage": "denied",
+    "speaker-selection": "n/a",
+    "keyboard-lock": "denied",
+    "pointer-lock": "granted",
+    "fullscreen": "n/a",
+    "background-fetch": "denied",
+    "payment-handler": "denied",
+    "nfc": "n/a",
+    "accelerometer": "denied",
+    "captured-surface-control": "denied"
+  },
+  "audioOutputs": {
+    "kinds": {
+      "audioinput": 1,
+      "videoinput": 1,
+      "audiooutput": 1
+    },
+    "selectAudioOutput": "undefined",
+    "setSinkId": "ok"
+  }
+}

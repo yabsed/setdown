@@ -22,6 +22,9 @@ import { windowIpc } from './ipc/window-ipc';
 import { installApplicationMenu } from './menu/application-menu';
 import { AutoSaveStore } from './settings/auto-save-store';
 import { MarkdownWordWrapStore } from './settings/markdown-word-wrap-store';
+import { SearchEngineStore } from './settings/search-engine-store';
+import { searchSetting } from './browser/search-setting';
+import { LOCAL_PAGE_SCHEME } from './browser/local-pages';
 import { PreviewManager } from './preview/preview-manager';
 import { PreviewRenderer } from './preview/preview-renderer';
 import { ProjectService } from './project/project-service';
@@ -67,18 +70,18 @@ if (backend === 'x11' && app.commandLine.getSwitchValue('ozone-platform') !== 'x
   app.exit(0);
 }
 app.setName('Setdown');
-if (process.platform === 'linux') {
-  // Chromium's default location source on Linux is Google's network service,
-  // which needs an API key Setdown does not ship. Ask the desktop instead
-  // (xdg-desktop-portal, backed by GeoClue); with GOOGLE_API_KEY set, the
-  // network service remains the fallback. Windows and macOS already use the OS.
-  const mode = process.env.GOOGLE_API_KEY ? 'HybridPlatform2' : 'PlatformOnly';
-  app.commandLine.appendSwitch('enable-features', [app.commandLine.getSwitchValue('enable-features'),
-    `LocationProviderManager:LocationProviderManagerMode/${mode}`].filter(Boolean).join(','));
-}
+// Location on Linux stays with Chromium's default source, Google's network service, which answers only with
+// GOOGLE_API_KEY set. The desktop's own source (`LocationProviderManagerMode/PlatformOnly`, xdg-desktop-portal)
+// must not be switched on: in Chromium 156 (Electron 45) that provider takes the shared session bus on the
+// location thread, which Chromium forbids, and the whole application ends the moment a page is allowed its
+// location. test/e2e/browser/site-integration.spec.ts allows a location without a position override to hold this.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'marktex-resource', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   { scheme: 'marktex-preview', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // Web pages kept as files: each file is a site of its own (main/browser/local-pages.ts). Not `corsEnabled` and no
+  // `supportFetchAPI`: Chromium does not check a custom scheme's answers for permission, so either would let a
+  // page read every file through XMLHttpRequest or fetch.
+  { scheme: LOCAL_PAGE_SCHEME, privileges: { standard: true, secure: true, stream: true } },
 ]);
 const registry = new WindowRegistry();
 const crossnoteEntry = require.resolve('crossnote');
@@ -98,6 +101,9 @@ renderer = new PreviewRenderer({ previews,
 const positions = new ReadingPositionStore(path.join(app.getPath('userData'), 'reading-positions.json'));
 const autoSave = new AutoSaveStore(path.join(app.getPath('userData'), 'auto-save.json'));
 const markdownWordWrap = new MarkdownWordWrapStore(path.join(app.getPath('userData'), 'markdown-word-wrap.json'));
+const searchEngine = new SearchEngineStore(path.join(app.getPath('userData'), 'search-engine.json'));
+searchEngine.load();
+searchSetting.engine = () => searchEngine.engine;
 const documents = new DocumentManager(() => renderer.forgetNotebooks(), positions);
 const projectSearchRenderer = new ProjectSearchRenderer(path.join(__dirname, 'render-worker.cjs'), () => themes.id);
 const projects = new ProjectService((documentPath, text, query, limit, root) =>
@@ -317,6 +323,7 @@ else {
         state.window.webContents.send('app:command', 'reader-select-all'); return true;
       },
       chooseDefaultBrowser: state => { void chooseDefaultBrowser(state.window).catch(console.error); },
+      searchEngine: () => searchEngine.engine, setSearchEngine: engine => searchEngine.set(engine),
       sendCommand, setTheme: (theme) => themes.set(theme), theme: () => themes.id,
       webTheme: () => browsers.webThemes.snapshot().mode === 'app',
       toggleWebTheme: () => { void browsers.webThemes.update({ mode: browsers.webThemes.snapshot().mode === 'app' ? 'original' : 'app' })
@@ -360,7 +367,7 @@ else {
       if (state) void documents.open(state, filePath).catch(openError);
     }
   });
-  app.on('will-quit', () => { void browsers.flush(); windows.disposeWatchers(); void projects.dispose(); });
+  app.on('will-quit', () => { windows.disposeWatchers(); void projects.dispose(); });
   app.on('will-quit', () => { browsers.dispose(); try { browsers.flushOnExit(); } catch (error) { console.error('Could not save browser tabs', error); } });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('activate', () => { if (!quitting && BrowserWindow.getAllWindows().length === 0) windows.create(); });

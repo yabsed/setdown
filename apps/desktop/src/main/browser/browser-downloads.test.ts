@@ -12,9 +12,13 @@ import { BrowserDownloads } from './browser-downloads';
 
 class Item extends EventEmitter {
   state: BrowserDownload['state'] = 'progressing';
-  received = 0; paused = false;
+  received = 0; paused = false; etag = '';
   constructor(readonly file: string) { super(); }
   getURL = () => 'https://example.com/report';
+  getURLChain = () => ['https://example.com/start', 'https://example.com/report'];
+  getETag = () => this.etag;
+  getLastModifiedTime = () => '';
+  getMimeType = () => 'text/plain';
   getFilename = () => 'report.txt';
   getSavePath = () => this.file;
   getTotalBytes = () => 100;
@@ -89,7 +93,52 @@ describe('native browser download library', () => {
     const reopened = new BrowserDownloads(() => {});
     expect((await reopened.list())[0]).toMatchObject({ state: 'interrupted', received: 11, paused: false, resumable: false });
     await expect(reopened.command((await reopened.list())[0].id, 'resume')).rejects.toThrow('unavailable');
+    // What Chromium needs to continue never reaches a window.
+    expect(Object.keys((await reopened.list())[0])).not.toContain('chain');
     reopened.flushOnExit();
+  });
+  it('continues a transfer of an earlier run from the bytes on disk when the server can vouch for them', async () => {
+    const file = path.join(root, 'report.txt'); await writeFile(file, 'eleven byte');
+    const item = new Item(file); item.etag = '"v1"';
+    store.track(item as unknown as DownloadItem); item.received = 11;
+    item.emit('updated', {}, 'progressing'); vi.advanceTimersByTime(200);
+    store.flushOnExit();
+    const reopened = new BrowserDownloads(event => events.push(event)), resume = vi.fn(), fetch = vi.fn();
+    reopened.starter = { resume, fetch };
+    const [row] = await reopened.list();
+    expect(row).toMatchObject({ state: 'interrupted', resumable: true });
+    await reopened.command(row.id, 'resume');
+    expect(resume).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: file, offset: 11, length: 100, eTag: '"v1"',
+      urlChain: ['https://example.com/start', 'https://example.com/report'] }));
+    // The item Chromium creates for it keeps the row, and is not mistaken for a download nobody asked for.
+    const continuing = new Item(file); continuing.state = 'interrupted';
+    expect(reopened.continued(continuing as unknown as DownloadItem)).toBe(row.id);
+    expect(reopened.continued(continuing as unknown as DownloadItem)).toBeUndefined();
+    expect(reopened.track(continuing as unknown as DownloadItem, undefined, row.id)).toBe(row.id);
+    continuing.state = 'completed'; continuing.received = 100; continuing.emit('done', {}, 'completed');
+    expect(await reopened.list()).toEqual([expect.objectContaining({ id: row.id, state: 'completed', received: 100 })]);
+    reopened.flushOnExit();
+  });
+  it('downloads a failed or cancelled transfer again from its first address and removes only its own remainder', async () => {
+    const file = path.join(root, 'report.txt'); await writeFile(file, 'part');
+    const item = new Item(file); store.track(item as unknown as DownloadItem); item.received = 4;
+    const resume = vi.fn(), fetch = vi.fn(); store.starter = { resume, fetch };
+    item.state = 'interrupted'; item.emit('done', {}, 'interrupted');
+    const [row] = await store.list();
+    // Without a validator from the server there is nothing to continue from: "Resume" is not offered.
+    expect(row).toMatchObject({ state: 'interrupted', resumable: false });
+    await store.command(row.id, 'retry');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://example.com/start'); expect(resume).not.toHaveBeenCalled();
+    expect(await store.list()).toEqual([]);
+    await expect(readFile(file, 'utf8')).rejects.toThrow();
+    const again = new Item(path.join(root, 'report (1).txt'));
+    expect(store.repeated(again as unknown as DownloadItem)).toBe(true); expect(store.repeated(again as unknown as DownloadItem)).toBe(false);
+    // A complete file that has taken the place of the remainder is never deleted.
+    const whole = path.join(root, 'whole.txt'); await writeFile(whole, 'x'.repeat(100));
+    const second = new Item(whole); store.track(second as unknown as DownloadItem); second.received = 40;
+    second.state = 'cancelled'; second.emit('done', {}, 'cancelled');
+    await store.command((await store.list())[0].id, 'retry');
+    expect(await readFile(whole, 'utf8')).toHaveLength(100);
   });
   it('opens only known completed paths and removes metadata without deleting the file', async () => {
     const file = path.join(root, 'report.txt'); await writeFile(file, 'keep me');

@@ -1,4 +1,4 @@
-import type { BrowserAuthRequest, BrowserDownload, BrowserPermissionRequest, ReaderAnchor, ReaderSnapshot } from '../../protocol/browser';
+import type { BrowserAuthRequest, BrowserDialogRequest, BrowserDownload, BrowserPermissionRequest, ReaderAnchor, ReaderSnapshot } from '../../protocol/browser';
 import type { BrowserPasswordState } from '../../core/browser/passwords';
 /**
  * Where a reader is scrolled. A `ReaderAnchor` keeps a block at a height inside the viewport,
@@ -14,6 +14,8 @@ export const browser = $state({ revision: 0, error: '', findId: null as string |
   downloadsRequested: false,
   permissions: {} as Record<string, BrowserPermissionRequest[]>,
   auth: {} as Record<string, BrowserAuthRequest>, authId: null as string | null,
+  /** Per web tab: the page's alert(), confirm() or prompt() that waits for the user (BrowserPageDialog.svelte). */
+  dialogs: {} as Record<string, BrowserDialogRequest>,
   /** Per web tab: a login offered for saving and how many saved logins fit the page. */
   passwords: {} as Record<string, BrowserPasswordState>,
   /** Bumped when saved passwords change, so an open list reloads. */

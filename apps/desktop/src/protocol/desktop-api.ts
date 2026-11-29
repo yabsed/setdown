@@ -322,6 +322,7 @@ export type AppCommand = 'reload-document' | 'image:undo' | 'image:redo' | 'offi
   | 'save'
   | 'save-as'
   | 'export-pdf'
+  | 'print-web-page'
   | 'close-tab'
   | 'next-tab'
   | 'previous-tab'

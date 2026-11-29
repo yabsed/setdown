@@ -17,5 +17,9 @@ export type BrowserPage = {
   error: string | null;
   pdf?: { token: string; size?: number; error?: string };
   failure?: import('./browser-failure').BrowserFailure;
+  /** A passkey or security-key request of this page is waiting for the user's key. */
+  securityKey?: boolean;
+  /** The site's certificate could not be verified and the user chose to continue. */
+  unverified?: boolean;
   protection: 'starting' | 'ready' | 'error';
 };

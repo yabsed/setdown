@@ -1,16 +1,16 @@
 import { nativeDialogsRequested, pathDialog } from '../dialogs/path-picker';
 import { releaseDownloadReservation, reserveDownloadPath } from './download-path';
-import { app, desktopCapturer, dialog, ipcMain, Menu, session, shell, webContents, webFrameMain, WebContentsView, type Session, type WebContents, type Rectangle, type BrowserWindow } from 'electron';
+import { app, desktopCapturer, dialog, ipcMain, Menu, net, session, shell, webContents, webFrameMain, WebContentsView, type Session, type WebContents, type Rectangle, type BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { promises as fs, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { browserURL, isWebURL } from '../../core/browser/browser-url';
-import { browserUserAgent } from '../../core/browser/user-agent';
+import { browserNavigation, browserURL, isLocalPageURL, isWebURL, LOCAL_PAGE_PREFIX, localPagePath, viewSourceTarget, type BrowserAddressOptions } from '../../core/browser/browser-url';
+import { acceptLanguages, browserUserAgent, spellCheckLanguages } from '../../core/browser/user-agent';
 import { SiteCompatibility } from './site-compat';
 import { browserFailure, browserFailureMessage } from '../../core/browser/browser-failure';
 import { permissionSummaryLines } from './extension-package';
 import { appZoomStep } from '../../core/zoom';
-import { BROWSER_DATA_CATEGORIES, type BrowserCommand, type BrowserDataCategory, type BrowserDataClearResult, type BrowserEvent, type BrowserExtensionInfo, type BrowserPage, type BrowserPlaceScope, type DownloadCommand, type ExtensionInstallKind, type ExtensionPage } from '../../protocol/browser';
+import { BROWSER_DATA_CATEGORIES, type BrowserCommand, type BrowserDialogAnswer, type BrowserDataCategory, type BrowserDataClearResult, type BrowserEvent, type BrowserExtensionInfo, type BrowserPage, type BrowserPlaceScope, type DownloadCommand, type ExtensionInstallKind, type ExtensionPage } from '../../protocol/browser';
 import type { WebHistory } from '../../core/workspace/tab-navigation';
 import { readPreviewBounds, type PreviewBounds } from '../../protocol/preview-preparation';
 import type { WindowState } from '../windows/window-state';
@@ -26,7 +26,12 @@ import { BrowserDownloads } from './browser-downloads';
 import { BrowserPdf } from './browser-pdf';
 import { extractReaderArticle, restoreReaderAnchor } from './browser-reader';
 import { readReaderAnchor, type ReaderAnchor } from '../../core/browser/reader-article';
-import { asksEachTime, BrowserPermissions } from './browser-permissions';
+import { asksEachTime, BrowserPermissions, pageOnly } from './browser-permissions';
+import { BrowserDialogs } from './browser-dialogs';
+import { LocalHosts } from './local-hosts';
+import { LOCAL_PAGE_SCHEME, LocalPages } from './local-pages';
+import { searchSetting } from './search-setting';
+import { applicationLabel } from './external-application';
 import { SitePermissions } from './site-permissions';
 import { BrowserPasswords } from './browser-passwords';
 import { PasswordStore } from './password-store';
@@ -52,7 +57,29 @@ type Entry = { lastUsed: number; edited?: boolean; popup?: boolean; sleeping?: S
   /** The origin whose document supplied `page.favicon`. */
   faviconOrigin?: string;
   /** Counts this tab's icon lookups, so that only the newest labels it; and the `document` whose page was last asked for its icons. */
-  faviconLookup: number; faviconAsked?: number };
+  faviconLookup: number; faviconAsked?: number;
+  /** The same address over HTTP, tried once when the HTTPS attempt of this navigation brings no page. */
+  fallback?: { url: string; navigation: number; timer: ReturnType<typeof setTimeout> };
+  /** The certificate that could not be verified for the page being loaded; the user may choose to continue with it. */
+  certificate?: { host: string; fingerprint: string; error: string };
+  /** The page's script has stopped answering; `hung` closes the question that is open about it. */
+  unresponsive?: boolean; hung?: AbortController;
+  /** The user is being asked whether a submitted form may be sent again. */
+  reposting?: boolean;
+  /** Frames whose passkey or security-key request is waiting for the user's key. */
+  credentials: Map<string, Electron.WebFrameMain> };
+/** Addresses that belong to Chromium or to Setdown itself, and the ones Chrome never hands to another application. */
+const INTERNAL_SCHEMES = new Set(['file', 'javascript', 'data', 'blob', 'about', 'chrome', 'chrome-extension', 'chrome-untrusted', 'chrome-search', 'devtools',
+  'view-source', 'filesystem', 'ws', 'wss', 'ftp', 'marktex-resource', 'marktex-preview', LOCAL_PAGE_SCHEME,
+  'afp', 'disk', 'disks', 'hcp', 'ie.http', 'mk', 'ms-help', 'ms-msdt', 'nntp', 'res', 'search', 'search-ms', 'shell', 'vbscript', 'vnd.ms.radio']);
+/** A certificate error the user is never offered to continue past, as in Chrome. */
+const FATAL_CERTIFICATE_ERRORS = new Set(['net::ERR_CERT_REVOKED', 'net::ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN', 'net::ERR_CERTIFICATE_TRANSPARENCY_REQUIRED']);
+type PreviousTab = { url: string; title: string };
+const downloadName = (suggested: string, url: string): string => {
+  let name = suggested;
+  if (!name) { try { name = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? ''); } catch { /* Named below. */ } }
+  return name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 150) || 'download';
+};
 type Options = { stateFor(id: number): WindowState | null; states(): Iterable<WindowState>; zoom: WorkspaceZoom;
   globalTabDragPointer?: boolean;
   memoryProtected?(id: string): boolean;
@@ -98,11 +125,38 @@ export class BrowserManager {
   private readonly closedTabs = new Map<number, Array<{ url: string; title: string }>>();
   private readonly compatibility = new SiteCompatibility(path.join(app.getPath('userData'), 'browser-site-compat'));
   private readonly auth = new BrowserAuth((owner, id, request) => this.send(owner, { type: 'auth', id, request }));
+  private readonly dialogs = new BrowserDialogs((owner, id, request) => this.send(owner, { type: 'dialog', id, request }));
+  private readonly localHosts = new LocalHosts();
+  private readonly localPages = new LocalPages(path.join(app.getPath('userData'), 'browser-local-pages.key'));
+  /** Sites whose unverified certificate the user chose to continue with, until the application quits: host → certificate fingerprint. */
+  private readonly certificates = new Map<string, string>();
+  /** "Save … As": where the user chose to put the download of an address. */
+  private readonly savePaths = new Map<string, string[]>();
+  private readonly tabsFile = path.join(app.getPath('userData'), 'browser-tabs.json');
+  /** What the previous run left behind: its web tabs, and whether it ended on its own. Read before this run writes the file. */
+  private readonly previous: Promise<{ clean: boolean; tabs: PreviousTab[] }> = fs.readFile(this.tabsFile, 'utf8').then(text => {
+    const stored = JSON.parse(text) as unknown, rows = Array.isArray(stored) ? stored : (stored as { tabs?: unknown })?.tabs;
+    const tabs = (Array.isArray(rows) ? rows : []).filter(row => row && typeof row.title === 'string' && (isWebURL(row.url) || isLocalPageURL(row.url)))
+      .slice(0, 200).map(row => ({ url: String(row.url), title: String(row.title).slice(0, 500) }));
+    // Files written before this flag existed are a list, and count as a normal end.
+    return { clean: Array.isArray(stored) || (stored as { clean?: unknown })?.clean !== false, tabs };
+  }).catch(() => ({ clean: true, tabs: [] }));
+  /** The previous run's tabs, until "Reopen Closed Web Tab" or crash recovery has brought them back. */
+  private previousTabs: PreviousTab[] = [];
+  private recovered = false;
+  /** The application is quitting: only `flushOnExit` writes the tab list from here on. */
+  private exiting = false;
   private readonly sitePermissions = new SitePermissions(path.join(app.getPath('userData'), 'browser-site-permissions.json'));
   private readonly permissions = new BrowserPermissions(contents => {
     const entry = this.forContents(contents);
     return entry ? { id: entry.page.id, owner: entry.owner, contents: entry.contents, visible: entry.view.getVisible() } : undefined;
-  }, (owner, id, requests) => this.send(owner, { type: 'permissions', id, requests }), this.sitePermissions);
+  }, (owner, id, requests) => {
+    this.send(owner, { type: 'permissions', id, requests });
+    // A page that asked for a permission's state reads the new answer (page-world.ts).
+    const entry = this.views.get(id);
+    try { if (entry && this.live(entry)) for (const frame of entry.contents.mainFrame.framesInSubtree) if (!frame.isDestroyed()) frame.send('browser:permission-change'); }
+    catch { /* The page is going away. */ }
+  }, this.sitePermissions, (contents, url) => { const entry = this.forContents(contents); if (entry) void this.external(entry, url); });
   private readonly passwords = new BrowserPasswords(new PasswordStore(path.join(app.getPath('userData'), 'browser-passwords.bin')),
     (owner, id, state) => this.send(owner, { type: 'passwords', id, state }), () => this.broadcast({ type: 'password-store' }));
   readonly webThemes = new BrowserThemes(() => this.views.values(), () => this.options.theme?.() ?? DEFAULT_PREVIEW_THEME, settings => {
@@ -114,7 +168,14 @@ export class BrowserManager {
   constructor(private readonly options: Options) {
     this.tabDrag = new BrowserTabDrag(id => options.stateFor(id)?.window, () => options.theme?.() ?? DEFAULT_PREVIEW_THEME,
       options.globalTabDragPointer);
+    void this.localHosts.load();
+    void this.previous.then(previous => { this.previousTabs = previous.tabs; });
+    this.downloads.starter = { resume: options => this.session.createInterruptedDownload(options), fetch: url => this.session.downloadURL(url) };
   }
+  /** How a typed address is read: the user's search engine, and the names this computer resolves by itself. */
+  private addressOptions(): BrowserAddressOptions { return { engine: searchSetting.engine(), localName: this.localHosts.has }; }
+  /** The address the tab shows for the page in its view. */
+  private address(entry: Entry): string { return this.localPages.display(entry.contents.getURL()); }
   get memoryStats() { return { webPages: this.views.size, sleepingWebPages: this.sleeping.size }; }
   async reclaim(pressure: MemoryPressure, contexts: Map<number, MemoryContext>): Promise<void> {
     // Downloads are globally protected until their owning page can be attributed.
@@ -126,7 +187,8 @@ export class BrowserManager {
         && this.live(entry) && !entry.view.getVisible() && !entry.closing && !entry.sleepTask
         && !this.options.memoryProtected?.(id) && !entry.page.keepAwake && !entry.edited && !entry.popup && !entry.popups.length && !entry.pdf && !entry.reader
         && !entry.externalPending && !entry.page.loading && !entry.contents.isLoading() && !entry.contents.isCurrentlyAudible()
-        && !this.permissions.protects(id) && !this.auth.protects(id) && isWebURL(entry.page.url)
+        && !this.permissions.protects(id) && !this.auth.protects(id) && !this.dialogs.protects(id) && !entry.credentials.size && !entry.unresponsive
+        && isWebURL(entry.page.url)
         // Sleeping destroys the page that an open DevTools window is inspecting.
         && !entry.contents.isDevToolsOpened()
         && Date.now() - entry.lastUsed >= idle;
@@ -163,8 +225,20 @@ export class BrowserManager {
   private get session() {
     if (!this.profile) {
       this.profile = session.fromPartition('persist:setdown-browser');
-      // Websites see Chromium, as from Chrome: no application or Electron token.
-      this.profile.setUserAgent(browserUserAgent(app.userAgentFallback));
+      // Websites see Chromium, as from Chrome: no application or Electron token. They are told every
+      // language the user reads, and English last; Electron alone names only the interface language.
+      const languages = app.getPreferredSystemLanguages();
+      this.profile.setUserAgent(browserUserAgent(app.userAgentFallback), acceptLanguages(languages));
+      // macOS checks spelling with the system's own languages.
+      if (process.platform !== 'darwin') {
+        try {
+          const spelling = spellCheckLanguages(languages, this.profile.availableSpellCheckerLanguages);
+          if (spelling.length) this.profile.setSpellCheckerLanguages(spelling);
+        } catch (error) { console.warn('Spell checking keeps its default language:', error); }
+      }
+      this.profile.protocol.handle(LOCAL_PAGE_SCHEME, request => this.localPages.handle(request));
+      // Without a listener Electron cancels a sign-in for which a security key offers more than one passkey.
+      this.profile.on('select-webauthn-account', (_event, details, callback) => { void this.chooseAccount(details, callback); });
       // Session frame preloads follow committed subframe documents, including
       // frames created/navigated after the owning WebContents was initialized.
       this.profile.registerPreloadScript({ id: 'setdown-page-preload', type: 'frame',
@@ -173,8 +247,14 @@ export class BrowserManager {
       this.profile.setDisplayMediaRequestHandler((request, callback) => { void this.shareScreen(request, callback); });
       this.profile.on('will-download', (_event, item, contents) => {
         if (this.extensions?.downloads?.claim(item, contents)) return;
+        // A transfer the Downloads list continues keeps its file and its row; it starts when it is resumed.
+        const continued = this.downloads.continued(item);
+        if (continued) { this.downloads.track(item, undefined, continued); item.resume(); return; }
         const entry = this.forContents(contents);
-        if (!entry && !(contents && this.isExtensionURL(contents.getURL()))) { item.cancel(); return; }
+        if (!entry && !this.downloads.repeated(item) && !(contents && this.isExtensionURL(contents.getURL()))) { item.cancel(); return; }
+        // "Save … As": the user has already chosen the place.
+        const chosen = this.chosenSavePath(item);
+        if (chosen) { item.setSavePath(chosen); this.downloads.track(item, entry?.owner); return; }
         // GNOME routes Chromium's save prompt to GNOME Files. Like Chrome's default,
         // save into Downloads under a reserved unique name; the native prompt
         // remains for SETDOWN_NATIVE_DIALOGS=1.
@@ -289,11 +369,205 @@ export class BrowserManager {
   reloadFocused(owner: number, ignoreCache = false): boolean {
     const id = this.options.zoom.activeTab(owner), entry = id ? this.views.get(id) : undefined;
     if (!entry || entry.owner !== owner || entry.contents.isDestroyed()) return false;
-    entry.page.error = null; entry.page.failure = undefined;
-    const wc = entry.contents;
-    if (wc.isCrashed() || wc.getURL() !== entry.page.url) void this.load(entry, entry.page.url);
-    else if (ignoreCache) wc.reloadIgnoringCache(); else wc.reload();
+    void this.reloadPage(entry, ignoreCache);
     return true;
+  }
+  /**
+   * Every reload goes through here. Chromium holds back the reload of a page that a submitted
+   * form produced until the user agrees to send the form again, and Electron has no hook for
+   * that question: the reload simply does not start. Ask, then reload through the DevTools
+   * protocol, which skips Chromium's check.
+   */
+  private async reloadPage(entry: Entry, ignoreCache = false): Promise<void> {
+    const wc = entry.contents, state = this.options.stateFor(entry.owner);
+    if (!this.live(entry)) return;
+    entry.page.error = null; entry.page.failure = undefined;
+    this.dialogs.clear(entry.page.id);
+    if (entry.page.protection !== 'ready' || wc.isCrashed() || this.address(entry) !== entry.page.url) { await this.load(entry, entry.page.url); return; }
+    if (ignoreCache) wc.reloadIgnoringCache(); else wc.reload();
+    if (wc.isLoading() || !state || !isWebURL(wc.getURL()) || entry.reposting) return;
+    const owner = entry.owner, generation = entry.document;
+    entry.reposting = true;
+    try {
+      const choice = await dialog.showMessageBox(state.window, { type: 'question', message: 'Send this form again?',
+        detail: 'This page shows the result of a form you submitted. Reloading it sends the form once more, which may repeat a purchase or a post.',
+        buttons: ['Cancel', 'Send Again'], defaultId: 0, cancelId: 0 });
+      if (choice.response !== 1 || !this.live(entry) || entry.owner !== owner || entry.document !== generation) return;
+      const attached = wc.debugger.isAttached();
+      if (!attached) wc.debugger.attach('1.3');
+      try { await wc.debugger.sendCommand('Page.reload', { ignoreCache }); }
+      finally { if (!attached) { try { wc.debugger.detach(); } catch { /* Already detached. */ } } }
+    } catch (error) { console.warn('Could not send the form again:', error); }
+    finally { entry.reposting = false; }
+  }
+  /** The system's print dialog, as the page's own `window.print()` opens it. "Save as PDF" is one of its printers. */
+  private print(entry: Entry) {
+    if (!this.live(entry) || entry.contents.isCrashed()) return;
+    entry.contents.print({}, (success, reason) => { if (!success && reason && !/cancel/i.test(reason)) console.warn('Printing failed:', reason); });
+  }
+  private viewSource(entry: Entry) {
+    const url = this.live(entry) ? entry.contents.getURL() : '';
+    if (isWebURL(url)) void this.openLink(entry.owner, `view-source:${url}`).catch(error => this.error(entry, error));
+  }
+  /** "Save … As": ask for the place first, then download there. An ordinary download goes to Downloads without asking. */
+  private async saveAs(entry: Entry, url: string, suggested: string) {
+    const state = this.options.stateFor(entry.owner), owner = entry.owner, generation = entry.document;
+    let key: string;
+    try { key = new URL(url).href; } catch { return; }
+    if (!state) return;
+    const result = await pathDialog.showSaveDialog(state.window, { title: 'Save as', defaultPath: path.join(app.getPath('downloads'), downloadName(suggested, url)) });
+    if (result.canceled || !result.filePath || !this.live(entry) || entry.owner !== owner || entry.document !== generation) return;
+    const file = result.filePath, queue = this.savePaths.get(key) ?? [];
+    queue.push(file); this.savePaths.set(key, queue);
+    // A download that never starts must not leave its place behind for a later one of the same address.
+    setTimeout(() => {
+      const waiting = this.savePaths.get(key), index = waiting?.indexOf(file) ?? -1;
+      if (index >= 0) { waiting!.splice(index, 1); if (!waiting!.length) this.savePaths.delete(key); }
+    }, 60_000).unref();
+    entry.contents.downloadURL(url);
+  }
+  private chosenSavePath(item: Electron.DownloadItem): string | undefined {
+    let key: string;
+    try { key = new URL(item.getURLChain()[0] ?? item.getURL()).href; } catch { return undefined; }
+    const queue = this.savePaths.get(key), file = queue?.shift();
+    if (queue && !queue.length) this.savePaths.delete(key);
+    return file;
+  }
+  /** Whether the site demands verified connections (HSTS). Chromium answers from its own records; the site is not contacted. */
+  private strictTransport(host: string): Promise<boolean> {
+    return new Promise(resolve => {
+      let settled = false;
+      const request = net.request({ url: `http://${host.replace(/:\d+$/, '')}/`, session: this.session, redirect: 'manual', cache: 'only-if-cached' });
+      const done = (strict: boolean) => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); resolve(strict);
+        try { request.abort(); } catch { /* Already finished. */ }
+      };
+      // Without an answer, assume the stricter case: no way past the error is offered.
+      const timer = setTimeout(() => done(true), 3000);
+      request.on('redirect', (status, _method, url, headers) => done(status === 307 && /^https:/i.test(url)
+        && [headers['non-authoritative-reason']].flat().some(reason => /^hsts$/i.test(String(reason)))));
+      request.on('response', () => done(false)); request.on('error', () => done(false));
+      request.end();
+    });
+  }
+  private async trustCertificate(entry: Entry) {
+    const state = this.options.stateFor(entry.owner), certificate = entry.certificate;
+    if (!state || !certificate || !entry.page.failure?.certificate) return;
+    const owner = entry.owner, navigation = entry.navigation;
+    const choice = await dialog.showMessageBox(state.window, { type: 'warning', message: `Continue to ${certificate.host}?`,
+      detail: `Setdown could not verify that this site is really ${certificate.host} (${certificate.error.replace(/^net::/, '')}). Someone on the network may read or change what you send and receive.\n\nIf you continue, this site’s certificate is accepted until Setdown quits.`,
+      buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0 });
+    if (choice.response !== 1 || !this.live(entry) || entry.owner !== owner || entry.navigation !== navigation || entry.certificate !== certificate) return;
+    this.certificates.set(certificate.host, certificate.fingerprint);
+    await this.load(entry, entry.page.url);
+  }
+  /** A site asks the user to identify themselves with a certificate: the user picks one, or sends none. */
+  private async chooseClientCertificate(entry: Entry, url: string, list: Electron.Certificate[], respond: (certificate: Electron.Certificate) => void) {
+    let settled = false;
+    const finish = (certificate?: Electron.Certificate) => {
+      if (settled) return;
+      settled = true;
+      // Electron continues without a certificate when it is given null.
+      try { (respond as (certificate: Electron.Certificate | null) => void)(certificate ?? null); }
+      catch (error) { console.error('Could not answer the certificate request:', error); }
+    };
+    try {
+      const state = this.options.stateFor(entry.owner), owner = entry.owner;
+      if (!state || !this.live(entry) || !entry.view.getVisible() || !list.length) { finish(); return; }
+      let host = url; try { host = new URL(url).host; } catch { /* Shown as given. */ }
+      let chosen: Electron.Certificate | undefined;
+      await showContextMenu(state, [
+        { label: `Identify yourself to ${host}`, enabled: false },
+        ...list.slice(0, 30).map(certificate => ({
+          label: `${certificate.subjectName || 'Certificate'} · issued by ${certificate.issuerName || 'an unknown issuer'}`.replace(/\s+/g, ' ').slice(0, 120),
+          click: () => { if (this.live(entry) && entry.owner === owner) chosen = certificate; } })),
+        { type: 'separator' }, { label: 'Don’t Send a Certificate' },
+      ], { source: entry.contents, closed: () => finish(chosen) });
+    } catch (error) { console.error('Could not ask for a client certificate:', error); finish(); }
+  }
+  /** A page whose script has stopped answering: the user waits for it or stops it. */
+  private async askUnresponsive(entry: Entry) {
+    const state = this.options.stateFor(entry.owner);
+    // A page that waits for the user's answer to its own dialog is not stuck; a hidden page is asked about when it is shown.
+    if (!state || entry.hung || !this.live(entry) || !entry.unresponsive || !entry.view.getVisible() || this.dialogs.protects(entry.page.id)) return;
+    const controller = entry.hung = new AbortController();
+    const choice = await dialog.showMessageBox(state.window, { type: 'warning', message: 'This page isn’t responding',
+      detail: `${(entry.page.title || entry.page.url).slice(0, 200)}\n\nYou can wait for it to answer, or stop it.`,
+      buttons: ['Wait', 'Stop Page'], defaultId: 0, cancelId: 0, signal: controller.signal }).catch(() => ({ response: 0 }));
+    if (entry.hung !== controller) return;
+    entry.hung = undefined;
+    // "Wait": Chromium reports the page again if it still does not answer the next input.
+    if (choice.response === 1 && this.live(entry) && entry.unresponsive) entry.contents.forcefullyCrashRenderer();
+  }
+  private settleUnresponsive(entry: Entry) { entry.unresponsive = false; entry.hung?.abort(); entry.hung = undefined; }
+  private credential(entry: Entry, frame: Electron.WebFrameMain, waiting: boolean) {
+    const key = `${frame.processId}:${frame.routingId}`;
+    if (waiting) entry.credentials.set(key, frame); else entry.credentials.delete(key);
+    this.publishCredentials(entry);
+  }
+  private publishCredentials(entry: Entry) {
+    for (const [key, frame] of entry.credentials) if (frame.isDestroyed()) entry.credentials.delete(key);
+    if (!!entry.page.securityKey === entry.credentials.size > 0) return;
+    if (entry.credentials.size) entry.page.securityKey = true; else delete entry.page.securityKey;
+    this.publish(entry);
+  }
+  /** Electron shows nothing while a site waits for a passkey or security key. The address bar says so, and this menu cancels it. */
+  private securityKeyMenu(entry: Entry) {
+    const state = this.options.stateFor(entry.owner);
+    this.publishCredentials(entry);
+    if (!state || !entry.credentials.size) return;
+    void showContextMenu(state, [
+      { label: 'This site is waiting for your passkey or security key', enabled: false },
+      { label: 'Insert your security key and touch it.', enabled: false },
+      ...(process.platform === 'linux' ? [{ label: 'A key that asks for a PIN and a passkey on a phone are not supported.', enabled: false }] : []),
+      { type: 'separator' },
+      { label: 'Cancel', click: () => { for (const frame of entry.credentials.values()) if (!frame.isDestroyed()) frame.send('browser:credential-cancel'); } },
+    ], { source: entry.contents });
+  }
+  /**
+   * A page's alert(), confirm() or prompt(): its script waits until the user answers in the tab.
+   * `answer` receives what the page's call returns: nothing for alert, a boolean for confirm, text or null for prompt.
+   */
+  private pageDialog(entry: Entry, frame: Electron.WebFrameMain | null | undefined, kind: unknown, message: unknown, value: unknown,
+    answer: (result: boolean | string | null) => void) {
+    const refuse = () => answer(kind === 'confirm' ? false : null);
+    try {
+      if (!frame || frame.isDestroyed() || !this.live(entry) || (kind !== 'alert' && kind !== 'confirm' && kind !== 'prompt')
+        || typeof message !== 'string' || typeof value !== 'string') { refuse(); return; }
+      const top = entry.contents.mainFrame, embedded = frame !== top;
+      // A frame of another site cannot stop the page to ask.
+      if (embedded && frame.origin !== top.origin) { refuse(); return; }
+      let origin = '';
+      try { const url = new URL(frame.url); if (/^https?:$/.test(url.protocol)) origin = url.host; } catch { /* Named "This page". */ }
+      void this.dialogs.ask({ owner: entry.owner, id: entry.page.id, document: entry.document }, kind, origin, embedded, message.slice(0, 10_000), value.slice(0, 10_000))
+        .then(answer, refuse);
+    } catch (error) { console.error('Could not ask a page’s question:', error); refuse(); }
+  }
+  /** A security key holds several passkeys for the site: the user says which account signs in. */
+  private async chooseAccount(details: Electron.SelectWebauthnAccountDetails, respond: (credentialId?: string | null) => void) {
+    let settled = false;
+    const finish = (id?: string) => {
+      if (settled) return;
+      settled = true;
+      // Without an account the request is cancelled and the page is told so.
+      try { respond(id ?? null); } catch (error) { console.error('Could not answer the passkey request:', error); }
+    };
+    try {
+      const frame = details.frame, contents = frame && !frame.isDestroyed() ? webContents.fromFrame(frame) : undefined;
+      const entry = contents ? this.forContents(contents) : undefined, state = entry && this.options.stateFor(entry.owner);
+      const accounts = Array.isArray(details.accounts) ? details.accounts.slice(0, 30) : [];
+      if (!entry || !state || !this.live(entry) || !entry.view.getVisible() || !accounts.length) { finish(); return; }
+      const owner = entry.owner;
+      let chosen: string | undefined;
+      await showContextMenu(state, [
+        { label: `Sign in to ${String(details.relyingPartyId).slice(0, 80)} as`, enabled: false },
+        ...accounts.map(account => ({
+          label: ([account.displayName, account.name].filter(Boolean).join(' · ') || 'Unnamed account').replace(/\s+/g, ' ').slice(0, 120),
+          click: () => { if (this.live(entry) && entry.owner === owner) chosen = account.credentialId; } })),
+        { type: 'separator' }, { label: 'Cancel' },
+      ], { source: entry.contents, closed: () => finish(chosen) });
+    } catch (error) { console.error('Could not ask for a passkey account:', error); finish(); }
   }
   /** Web pages get their own DevTools in a separate window: a WebContentsView
    * has no window frame to dock into, and a detached window stays clear of the
@@ -385,25 +659,34 @@ export class BrowserManager {
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flush(), 400);
   }
-  private serializedTabs() {
-    return JSON.stringify([...this.saved.values()].filter(p => isWebURL(p.url)).map(p => ({ id: p.id, url: p.url, title: p.title })));
+  /** `clean`: written only when the application quits on its own. A file without it was left by a crash or a kill. */
+  private serializedTabs(clean = false) {
+    return JSON.stringify({ clean, tabs: [...this.saved.values()].filter(p => isWebURL(p.url) || isLocalPageURL(p.url)).map(p => ({ id: p.id, url: p.url, title: p.title })) });
   }
   flush() {
     clearTimeout(this.saveTimer);
-    if (!this.restored && !this.saved.size) return Promise.resolve();
+    if (this.exiting || (!this.restored && !this.saved.size)) return Promise.resolve();
     const data = this.serializedTabs();
-    const file = path.join(app.getPath('userData'), 'browser-tabs.json');
-    this.saving = this.saving.catch(() => {}).then(async () => { await fs.writeFile(`${file}.tmp`, data); await fs.rename(`${file}.tmp`, file); });
+    const file = this.tabsFile;
+    // The previous run's tabs are read before this run replaces them.
+    this.saving = this.saving.catch(() => {}).then(() => this.previous).then(async () => {
+      if (this.exiting) return;
+      await fs.writeFile(`${file}.tmp`, data);
+      // Checked and renamed in one step: a write still on its way when the application quits must not
+      // replace the list written at exit, which alone says that the run ended on its own.
+      if (!this.exiting) renameSync(`${file}.tmp`, file);
+    });
     void this.saving.catch(console.error);
     return this.saving;
   }
   flushOnExit() {
+    this.exiting = true; clearTimeout(this.saveTimer);
     this.downloads.flushOnExit();
     // will-quit cannot await promises. Commit the small tab manifest using a
     // different temporary file from any in-flight debounced write.
     if (!this.restored && !this.saved.size) return;
-    const file = path.join(app.getPath('userData'), 'browser-tabs.json');
-    writeFileSync(`${file}.shutdown`, this.serializedTabs());
+    const file = this.tabsFile;
+    writeFileSync(`${file}.shutdown`, this.serializedTabs(true));
     renameSync(`${file}.shutdown`, file);
   }
   private trackOwner(owner: number) {
@@ -459,6 +742,8 @@ export class BrowserManager {
       this.clearPdf(entry);
       this.permissions.clear(owner, entry.page.id);
       this.auth.clear(entry.page.id);
+      this.dialogs.clear(entry.page.id, true);
+      this.endFallback(entry); this.settleUnresponsive(entry);
       this.passwords.clear(entry.page.id);
       const resolve = entry.closing; entry.closing = undefined; resolve?.(true);
       if (!entry.contents.isDestroyed()) entry.contents.close();
@@ -482,7 +767,7 @@ export class BrowserManager {
     // Hidden initial navigation stays detached, preserving document IME focus.
     const wc = view.webContents;
     const entry: Entry = { lastUsed: Date.now(), popup: !!existing, owner, view, contents: wc, page: blankPage(id, url), navigation: 0, document: 0, menuGeneration: 0, popups: [], externalRequests: [],
-      historyUrls: [], historyIndex: -1, faviconLookup: 0 };
+      historyUrls: [], historyIndex: -1, faviconLookup: 0, credentials: new Map() };
     this.views.set(id, entry);
     this.options.zoom.track(wc, () => this.publish(entry), () => this.pageZoom(entry));
     wc.on('ipc-message', (event, channel, steps) => {
@@ -505,6 +790,43 @@ export class BrowserManager {
         frame.send('browser:frame-policy');
         this.webThemes.apply(entry, frame);
       }
+      if (channel === 'browser:credential' && frame && !frame.isDestroyed() && this.live(entry)) this.credential(entry, frame, steps === true);
+      // Print and View Source, which the page did not take for itself.
+      if (channel === 'browser:page-key' && frame && this.live(entry) && view.getVisible()) {
+        if (steps === 'p') this.print(entry); else if (steps === 'u') this.viewSource(entry);
+      }
+    });
+    // Electron answers a page's alert() and confirm() with a message box that names no site, and refuses
+    // prompt(). Its own listener on this internal event is replaced: the question is asked in the tab
+    // (BrowserPageDialog.svelte). Should a later Electron no longer emit the event, its behaviour remains.
+    const internal = wc as unknown as NodeJS.EventEmitter;
+    if (internal.listenerCount('-run-dialog')) {
+      internal.removeAllListeners('-run-dialog'); internal.removeAllListeners('-cancel-dialogs');
+      internal.on('-run-dialog', (info: { frame?: Electron.WebFrameMain | null; dialogType?: unknown; messageText?: unknown; defaultPromptText?: unknown },
+        callback: (success: boolean, input: string) => void) => {
+        let settled = false;
+        this.pageDialog(entry, info?.frame, info?.dialogType, info?.messageText, info?.defaultPromptText ?? '', result => {
+          if (settled) return;
+          settled = true;
+          try { callback(result !== false && (info.dialogType !== 'prompt' || typeof result === 'string'), typeof result === 'string' ? result : ''); }
+          catch { /* Chromium has closed the dialog itself. */ }
+        });
+      });
+      // Chromium closes the page's dialogs, for instance when the page is replaced.
+      internal.on('-cancel-dialogs', () => this.dialogs.clear(id));
+    }
+    // The page's script waits for these answers (page-world.ts).
+    wc.on('ipc-message-sync', (event, channel, ...args) => {
+      if (channel === 'browser:page-prompt') {
+        this.pageDialog(entry, event.senderFrame, 'prompt', args[0], args[1],
+          result => { try { event.returnValue = typeof result === 'string' ? result : null; } catch { /* The page is gone. */ } });
+      } else if (channel === 'browser:permission-undecided') {
+        const frame = event.senderFrame;
+        let undecided = false;
+        try { undecided = !!frame && !frame.isDestroyed() && this.live(entry) && this.permissions.undecided(wc, frame.origin, frame === wc.mainFrame, args[0]); }
+        catch { /* The frame is going away. */ }
+        event.returnValue = undecided;
+      }
     });
     wc.on('did-frame-finish-load', (_event, _main, processId, routingId) => {
       const frame = webFrameMain.fromId(processId, routingId);
@@ -525,7 +847,12 @@ export class BrowserManager {
     wc.on('did-start-navigation', (_event, _url, inPlace, main, processId, routingId) => {
       if (!inPlace) this.webThemes.invalidateFrame(webFrameMain.fromId(processId, routingId));
       entry.menuGeneration++;
+      if (!main && !inPlace && entry.credentials.size) this.publishCredentials(entry);
       if (!main || inPlace) return;
+      entry.certificate = undefined;
+      this.dialogs.clear(id);
+      this.settleUnresponsive(entry);
+      entry.credentials.clear(); delete entry.page.securityKey;
       this.leaveFullscreen(entry, false);
       this.webThemes.cancel(entry);
       this.clearPdf(entry);
@@ -551,7 +878,12 @@ export class BrowserManager {
       if (index > entry.historyIndex && entry.historyUrls[index] !== next) this.send(entry.owner, { type: 'navigation', id });
       entry.historyIndex = index;
       entry.historyUrls = Array.from({ length: history.length() }, (_, i) => history.getEntryAtIndex(i).url);
+      this.endFallback(entry);
+      // A page's source keeps its `view-source:` address, and a page file its `view-page:` address.
+      next = viewSourceTarget(wc.getURL()) ? wc.getURL() : this.localPages.display(next);
       entry.page.url = next; entry.page.error = null;
+      // The user chose to continue although this site's certificate could not be verified.
+      if (/^https:/i.test(next) && this.certificates.has(new URL(next).host)) entry.page.unverified = true; else delete entry.page.unverified;
       // Another site's icon never labels this page; the same site's stays until the page declares its own.
       const origin = isWebURL(next) ? new URL(next).origin : undefined;
       if (entry.faviconOrigin !== origin) { entry.faviconOrigin = origin; delete entry.page.favicon; }
@@ -590,12 +922,40 @@ export class BrowserManager {
     });
     wc.on('did-fail-load', (_event, code, _description, url, main) => {
       if (!main || code === -3) return;
-      entry.page.failure = browserFailure(url, code);
+      const failure = browserFailure(url, code), fallback = entry.fallback;
+      this.endFallback(entry);
+      // The address was typed without a scheme and HTTPS brought no page: the site may answer over HTTP only.
+      // A name that does not resolve, or no network at all, fails the same way over HTTP.
+      if (fallback && fallback.navigation === entry.navigation && failure.kind !== 'dns' && failure.kind !== 'offline') { void this.load(entry, fallback.url); return; }
+      entry.page.failure = failure;
+      // What is shown now is the failure, not a page reached through an accepted certificate.
+      delete entry.page.unverified;
       if (isWebURL(url)) entry.page.url = url;
-      this.error(entry, browserFailureMessage(entry.page.failure));
+      this.error(entry, browserFailureMessage(failure));
+      const certificate = entry.certificate;
+      let host = ''; try { host = new URL(url).host; } catch { /* No offer. */ }
+      if (failure.kind !== 'certificate' || !certificate || certificate.host !== host || FATAL_CERTIFICATE_ERRORS.has(certificate.error)) return;
+      // As in Chrome, a site that demands verified connections (HSTS) offers no way past the error.
+      void this.strictTransport(host).then(strict => {
+        if (strict || !this.live(entry) || entry.page.failure !== failure || entry.certificate !== certificate) return;
+        entry.page.failure = { ...failure, certificate: certificate.error }; this.publish(entry);
+      });
     });
+    wc.on('certificate-error', (event, url, error, certificate, callback, mainFrame) => {
+      let host = ''; try { host = new URL(url).host; } catch { /* Refused. */ }
+      if (host && this.certificates.get(host) === certificate.fingerprint) { event.preventDefault(); callback(true); return; }
+      // Only the page's own address is offered to the user; a resource of another site stays refused, as in Chrome.
+      if (mainFrame && host) entry.certificate = { host, fingerprint: certificate.fingerprint, error };
+    });
+    wc.on('select-client-certificate', (event, url, list, callback) => {
+      event.preventDefault(); void this.chooseClientCertificate(entry, url, list, callback);
+    });
+    wc.on('unresponsive', () => { entry.unresponsive = true; void this.askUnresponsive(entry); });
+    wc.on('responsive', () => this.settleUnresponsive(entry));
     wc.on('render-process-gone', () => {
       this.leaveFullscreen(entry, false);
+      this.dialogs.clear(id); this.settleUnresponsive(entry); this.endFallback(entry);
+      entry.credentials.clear(); delete entry.page.securityKey;
       this.permissions.clear(entry.owner, id); this.auth.clear(id); entry.find = undefined; entry.document++; this.clearPdf(entry);
       entry.page.failure = { kind: 'crash', url: entry.page.url, code: 0 };
       this.error(entry, browserFailureMessage(entry.page.failure));
@@ -622,9 +982,11 @@ export class BrowserManager {
       this.clearPdf(entry);
       this.webThemes.cancel(entry);
       const resolve = entry.closing; entry.closing = undefined; resolve?.(true);
+      this.endFallback(entry); this.settleUnresponsive(entry);
       if (this.views.get(id) !== entry) return;
       this.permissions.clear(entry.owner, id);
       this.auth.clear(id);
+      this.dialogs.clear(id, true);
       this.passwords.clear(id);
       this.views.delete(id);
       if (entry.sleeping && this.options.stateFor(entry.owner)) {
@@ -636,15 +998,34 @@ export class BrowserManager {
       if (this.options.stateFor(entry.owner)) { this.saved.delete(id); this.persist(); }
       this.send(entry.owner, { type: 'close', id });
     });
+    // A page file may lead to the files beside it. A website may not open a file at all.
+    const fromPageFile = () => this.localPages.owns(wc.getURL());
+    // Where a page file leads: a neighbouring file at its own address, or a link written as `file:`.
+    const pageFileTarget = (url: string): string | null => {
+      if (!fromPageFile()) return null;
+      const page = this.localPages.owns(url) ? this.localPages.display(url) : /^file:/i.test(url) ? `${LOCAL_PAGE_PREFIX}${url}` : '';
+      return isLocalPageURL(page) ? page : null;
+    };
     wc.on('will-navigate', (event, next) => {
-      if (!isWebURL(next) && next !== 'about:blank' && !this.isExtensionURL(next)) {
-        event.preventDefault(); void this.external(entry, next);
-      }
+      if (isWebURL(next) || next === 'about:blank' || this.isExtensionURL(next) || (fromPageFile() && this.localPages.owns(next))) return;
+      event.preventDefault();
+      const page = pageFileTarget(next);
+      if (page) void this.load(entry, page); else void this.external(entry, next);
     });
-    wc.on('will-redirect', (event, next) => { if (!isWebURL(next)) event.preventDefault(); });
+    // A website may not put a page file into one of its frames, as it may not show a `file:` address.
+    wc.on('will-frame-navigate', details => {
+      if (!details.isMainFrame && this.localPages.loads(details.url) && !fromPageFile()) details.preventDefault();
+    });
+    wc.on('will-redirect', (event, next, _inPlace, main) => {
+      // The page-file scheme answers a request for a neighbouring file by redirecting to that file's own address.
+      if (isWebURL(next) || (fromPageFile() && this.localPages.owns(next))) return;
+      event.preventDefault();
+      // A site that answers with an application's address (a meeting link, a store link) hands the user over to it.
+      if (main) void this.external(entry, next);
+    });
     wc.setWindowOpenHandler(details => {
-      if (!isWebURL(details.url) && details.url !== 'about:blank'
-        && !this.isExtensionURL(details.url)) {
+      const local = pageFileTarget(details.url);
+      if (!isWebURL(details.url) && details.url !== 'about:blank' && !this.isExtensionURL(details.url) && !local) {
         void this.external(entry, details.url); return { action: 'deny' };
       }
       // Keep genuine popup contents/opener/POST bodies. Bound unsolicited bursts
@@ -652,6 +1033,11 @@ export class BrowserManager {
       const now = Date.now(); entry.popups = entry.popups.filter(time => now - time < 10_000);
       if (entry.popups.length >= 5) return { action: 'deny' };
       entry.popups.push(now);
+      // Another page file opens as a tab of its own: it loads from its own address, and no page keeps a handle on it.
+      if (local) {
+        void this.openLink(entry.owner, local, !entry.view.getVisible() || details.disposition === 'background-tab').catch(error => this.error(entry, error));
+        return { action: 'deny' };
+      }
       // Min's createWindow adoption preserves opener relationships, POST bodies,
       // and about:blank scripts instead of recreating a popup from its URL.
       // Adopted pages are independent tabs. Electron otherwise destroys them
@@ -682,7 +1068,7 @@ export class BrowserManager {
       if (command) { event.preventDefault(); this.leaveFullscreen(entry); owner.window.webContents.focus(); owner.window.webContents.send('app:command', command); }
       else if (key === 'f12' || (modifier && input.shift && !input.alt && key === 'i')) { event.preventDefault(); this.toggleInspector(entry); }
       else if (modifier && !input.shift && !input.alt && key === '\\') { event.preventDefault(); this.fillPassword(entry); }
-      else if ((modifier && key === 'r') || key === 'f5') { event.preventDefault(); if (input.shift || (key === 'f5' && modifier)) wc.reloadIgnoringCache(); else wc.reload(); }
+      else if ((modifier && key === 'r') || key === 'f5') { event.preventDefault(); void this.reloadPage(entry, input.shift || (key === 'f5' && modifier)); }
       else if (input.alt && (key === 'arrowleft' || key === 'arrowright')) {
         event.preventDefault(); this.send(entry.owner, { type: 'history', id, direction: key === 'arrowleft' ? -1 : 1 });
       }
@@ -694,13 +1080,17 @@ export class BrowserManager {
       const valid = () => !wc.isDestroyed() && entry.menuGeneration === generation && entry.owner === sourceOwner;
       // Plain copies: the event's native storage is gone once this handler returns.
       const point = { x: params.x, y: params.y }, field = params.isEditable ? params.frame : null;
-      const items: Array<Electron.MenuItem | Electron.MenuItemConstructorOptions> = browserContextMenu(wc, params, valid, (url, background) => {
-        // Finish the native menu dispatch before constructing another native
-        // view. Recheck ownership/document after leaving the menu's event loop.
-        setImmediate(() => { if (valid()) void this.openLink(sourceOwner, url, background).catch(error => this.error(entry, error)); });
-      },
-        direction => this.send(entry.owner, { type: 'history', id, direction }),
-        !!entry.canGoBack || wc.navigationHistory.canGoBack(), !!entry.canGoForward || wc.navigationHistory.canGoForward());
+      // Finish the native menu dispatch before constructing another native view or a dialog.
+      // Recheck ownership/document after leaving the menu's event loop.
+      const later = (run: () => unknown) => setImmediate(() => { if (valid()) void Promise.resolve().then(run).catch(error => this.error(entry, error)); });
+      const items: Array<Electron.MenuItem | Electron.MenuItemConstructorOptions> = browserContextMenu(wc, params, valid, {
+        open: (url, background) => later(() => this.openLink(sourceOwner, url, background)),
+        navigation: direction => this.send(entry.owner, { type: 'history', id, direction }),
+        reload: ignoreCache => later(() => this.reloadPage(entry, ignoreCache)),
+        save: (url, name) => later(() => this.saveAs(entry, url, name)),
+        page: command => later(() => command === 'print' ? this.print(entry) : command === 'view-source' ? this.viewSource(entry) : this.savePage(entry, owner)),
+        address: url => this.localPages.display(url),
+      }, !!entry.canGoBack || wc.navigationHistory.canGoBack(), !!entry.canGoForward || wc.navigationHistory.canGoForward());
       const extensionItems = this.extensions?.host?.getContextMenuItems(wc, params) ?? [];
       if (extensionItems.length) items.push({ type: 'separator' }, ...extensionItems, { type: 'separator' });
       items.push({ label: 'Open in Default Browser', enabled: isWebURL(wc.getURL()), click: () => { if (valid()) void this.external(entry, wc.getURL(), true); } },
@@ -729,10 +1119,13 @@ export class BrowserManager {
     if (this.dormant.has(id) && this.dormant.get(id) !== owner) throw Error('This web tab does not belong to this window.');
     const sleeping = this.sleeping.get(id);
     if (sleeping) { input = sleeping.page.url; history = sleeping.history; }
-    const url = browserURL(input);
+    const target = browserNavigation(input, this.addressOptions()), url = target.url;
+    // A history may hold web pages and page files at the addresses they load from; never a `file:` address a page could reach.
+    const restorable = (address: unknown) => isWebURL(address) || address === 'about:blank'
+      || (typeof address === 'string' && this.localPages.loads(address));
     if (history && (!Array.isArray(history.entries) || !history.entries.length || history.entries.length > 1000
       || !Number.isInteger(history.index) || history.index < 0 || history.index >= history.entries.length
-      || history.entries.some(e => !e || (!isWebURL(e.url) && e.url !== 'about:blank') || typeof e.title !== 'string'
+      || history.entries.some(e => !e || !restorable(e.url) || typeof e.title !== 'string'
         || (e.pageState !== undefined && typeof e.pageState !== 'string')))) throw Error('Invalid web history.');
     // Install session frame preloads before creating the RenderFrameHost.
     // Creating about:blank first can capture an incomplete preload registry;
@@ -751,31 +1144,49 @@ export class BrowserManager {
     }
     if (history) { entry.historyUrls = history.entries.map(e => e.url); entry.historyIndex = history.index; }
     this.saved.set(id, entry.page); this.persist();
-    void this.load(entry, entry.page.url, history).then(() => {
+    void this.load(entry, entry.page.url, history, history ? undefined : target.fallback).then(() => {
       if (!sleeping || !this.live(entry) || entry.navigation !== 1) return;
       void entry.contents.executeJavaScriptInIsolatedWorld(991, [{ code: `scrollTo(${sleeping.scroll.x}, ${sleeping.scroll.y})` }]).catch(() => {});
     });
     return entry.page;
   }
-  private async load(entry: Entry, url: string, history?: WebHistory) {
+  /** `fallback`: the same address over HTTP, for an address that was typed without a scheme. */
+  private async load(entry: Entry, url: string, history?: WebHistory, fallback?: string) {
     const navigation = ++entry.navigation;
+    this.endFallback(entry);
+    this.dialogs.clear(entry.page.id);
     this.clearPdf(entry);
     entry.page.url = url; entry.page.error = null; entry.page.startPage = url === 'about:blank';
     this.publish(entry);
     try {
       await this.ensureReady();
       if (navigation !== entry.navigation || !this.live(entry)) return;
-      if (isWebURL(url)) this.extensions?.network?.assertReady();
+      if (isWebURL(url) || viewSourceTarget(url)) this.extensions?.network?.assertReady();
       entry.page.error = null;
       entry.page.protection = 'ready';
       this.extensions?.host?.addTab(entry.contents, this.options.stateFor(entry.owner)!.window);
-      if (history) await entry.contents.navigationHistory.restore(history);
-      else await entry.contents.loadURL(url);
+      if (history) { await entry.contents.navigationHistory.restore(history); return; }
+      // A page file loads from its own site (local-pages.ts), never from `file:` itself.
+      const local = isLocalPageURL(url);
+      if (local && !await fs.stat(localPagePath(url)!).then(stat => stat.isFile(), () => false)) throw Error('This file could not be found.');
+      if (navigation !== entry.navigation || !this.live(entry)) return;
+      if (fallback) this.armFallback(entry, navigation, fallback);
+      await entry.contents.loadURL(local ? this.localPages.internal(url) : url);
     } catch (error) {
       if (navigation === entry.navigation && !entry.contents.isDestroyed()
         && (error as { code?: string }).code !== 'ERR_ABORTED' && !entry.page.failure) this.error(entry, error);
     }
   }
+  /** Chrome gives the HTTPS attempt of a typed address three seconds to answer before it tries HTTP. */
+  private armFallback(entry: Entry, navigation: number, url: string) {
+    const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+      const fallback = entry.fallback;
+      if (fallback?.timer !== timer || fallback.navigation !== entry.navigation || !this.live(entry)) return;
+      entry.fallback = undefined; void this.load(entry, fallback.url);
+    }, 3000);
+    entry.fallback = { url, navigation, timer };
+  }
+  private endFallback(entry: Entry) { clearTimeout(entry.fallback?.timer); entry.fallback = undefined; }
   /**
    * Addresses handed over from outside: `setdown <url>`, or any application's
    * link once Setdown is the default browser. A starting window opens them
@@ -807,7 +1218,7 @@ export class BrowserManager {
     const page = this.saved.get(id) ?? this.views.get(id)?.page;
     const metadata = page && { url: page.url, title: page.title };
     const rememberClosed = () => {
-      if (!remember || !metadata || !isWebURL(metadata.url)) return;
+      if (!remember || !metadata || !(isWebURL(metadata.url) || isLocalPageURL(metadata.url))) return;
       const stack = this.closedTabs.get(owner) ?? [];
       stack.push(metadata); if (stack.length > 10) stack.shift(); this.closedTabs.set(owner, stack);
     };
@@ -817,9 +1228,12 @@ export class BrowserManager {
     const entry = this.owned(owner, id);
     if (entry.closing) return false;
     this.leaveFullscreen(entry);
+    // A script that waits for the user's answer continues, so that the page can be asked whether it may close.
+    this.dialogs.clear(id);
     const closed = await new Promise<boolean>(resolve => {
       entry.closing = resolve;
-      entry.contents.close({ waitForBeforeUnload: true });
+      // A page whose script does not answer cannot be asked.
+      entry.contents.close({ waitForBeforeUnload: !entry.unresponsive });
     });
     if (closed) { this.saved.delete(id); this.persist(); rememberClosed(); }
     return closed;
@@ -833,11 +1247,13 @@ export class BrowserManager {
     this.leaveFullscreen(entry);
     this.permissions.clear(source, id);
     this.auth.clear(id);
+    entry.hung?.abort(); entry.hung = undefined;
     this.webThemes.cancel(entry);
     entry.find = undefined; entry.document++;
     entry.view.setVisible(false);
     this.options.stateFor(source)?.window.contentView.removeChildView(entry.view);
     entry.owner = destination; entry.bounds = undefined; this.trackOwner(destination);
+    this.dialogs.moved(id, destination);
     // The host's removeTab hook normally closes the real page. Reparenting only
     // updates extension ownership; the live page and its opener must survive.
     this.transferring.add(entry.contents.id);
@@ -899,14 +1315,22 @@ export class BrowserManager {
   }
   private async external(entry: Entry, url: string, explicit = false) {
     const state = this.options.stateFor(entry.owner);
-    if (!state || !/^(https?:|mailto:|tel:)/i.test(url)) return;
+    const scheme = url.length <= 16384 ? /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[1].toLowerCase() : undefined;
+    if (!state || !scheme || INTERNAL_SCHEMES.has(scheme)) return;
     const owner = entry.owner, generation = entry.document;
     if (!explicit) {
       const now = Date.now(); entry.externalRequests = entry.externalRequests.filter(time => now - time < 20_000);
       if (entry.externalPending || entry.externalRequests.length >= 2 || !entry.view.getVisible()) return;
+      // Any address an installed application has registered for (a meeting, a mail, a store, a torrent link):
+      // the user is asked each time, and told which application opens it. Without one there is nothing to offer.
+      const web = scheme === 'http' || scheme === 'https';
+      let application = '';
+      try { application = web ? '' : applicationLabel(app.getApplicationNameForProtocol(url)); } catch { /* Unknown. */ }
+      if (!web && !application && scheme !== 'mailto' && scheme !== 'tel') return;
       entry.externalRequests.push(now); entry.externalPending = true;
       try {
-      const choice = await dialog.showMessageBox(state.window, { message: 'Open an external application?', detail: url,
+      const choice = await dialog.showMessageBox(state.window, { message: application ? `Open ${application}?` : 'Open an external application?',
+        detail: `${this.address(entry).slice(0, 200)} wants to open:\n${url.slice(0, 500)}`,
         buttons: ['Cancel', 'Open'], defaultId: 0, cancelId: 0 });
       if (choice.response !== 1) return;
       } finally { entry.externalPending = false; }
@@ -924,12 +1348,14 @@ export class BrowserManager {
     void showContextMenu(state, this.permissions.requests(entry.page.id).map(request => ({
       label: `${request.label} · ${request.origin}${request.embedder ? ` in ${request.embedder}` : ''}`, submenu: [
         // Screen sharing is allowed one request at a time; the list of screens and windows follows.
-        ...(asksEachTime(request.permissions) ? [{ label: 'Allow Once', click: allow(request.token, false) }] : [
+        ...(asksEachTime(request.permissions) ? [{ label: 'Allow Once', click: allow(request.token, false) }]
+          // One chosen file or folder: the answer ends with the page, and there is nothing to keep for the site.
+          : pageOnly(request.permissions) ? [{ label: 'Allow for This Page', click: allow(request.token, false) }] : [
           { label: 'Allow for This Page', click: allow(request.token, false) },
           { label: 'Always Allow on This Site', click: allow(request.token, true) }]),
         { type: 'separator' as const },
         { label: 'Deny', click: () => this.permissions.respond(owner, entry.page.id, request.token, false) },
-        { label: 'Always Block on This Site', click: () => this.permissions.respond(owner, entry.page.id, request.token, false, true) },
+        ...(pageOnly(request.permissions) ? [] : [{ label: 'Always Block on This Site', click: () => this.permissions.respond(owner, entry.page.id, request.token, false, true) }]),
       ] })), { source: entry.contents });
   }
   /**
@@ -973,10 +1399,17 @@ export class BrowserManager {
   private siteMenu(entry: Entry) {
     const wc = entry.contents, owner = entry.owner, generation = entry.document, state = this.options.stateFor(owner);
     if (!state || !isWebURL(wc.getURL())) return;
-    const origin = new URL(wc.getURL()).origin;
+    const origin = new URL(wc.getURL()).origin, host = new URL(wc.getURL()).host;
     const valid = () => !wc.isDestroyed() && entry.owner === owner && entry.document === generation;
     void showContextMenu(state, [
       { label: origin, enabled: false },
+      ...(entry.page.unverified ? [
+        { label: 'Certificate Not Verified', enabled: false },
+        { label: 'Stop Trusting This Site’s Certificate', click: () => { if (!valid()) return;
+          this.certificates.delete(host);
+          // The open connection was made with the accepted certificate.
+          void wc.session.closeAllConnections().then(() => { if (valid()) void this.reloadPage(entry); }); } },
+        { type: 'separator' as const }] : []),
       { label: 'Keep This Tab Awake', type: 'checkbox', checked: !!entry.page.keepAwake,
         click: item => { if (valid()) { entry.page.keepAwake = item.checked; this.publish(entry); } } },
       { label: 'Keep Original Colors for This Site', type: 'checkbox', checked: this.webThemes.snapshot().originalSites.includes(origin),
@@ -986,7 +1419,7 @@ export class BrowserManager {
       { label: 'Developer Tools', type: 'checkbox', checked: wc.isDevToolsOpened(), accelerator: 'F12', registerAccelerator: false,
         click: () => { if (valid()) this.toggleInspector(entry); } },
       // Forgets this document's answers and what was remembered for the site and the sites it embeds.
-      { label: 'Reset Site Permissions', click: () => { if (valid()) { this.sitePermissions.clearSite(origin); this.permissions.clear(owner, entry.page.id); wc.reload(); } } },
+      { label: 'Reset Site Permissions', click: () => { if (valid()) { this.sitePermissions.clearSite(origin); this.permissions.clear(owner, entry.page.id); void this.reloadPage(entry); } } },
       { label: 'Clear This Site’s Data…', click: () => { void (async () => {
         if (!valid()) return;
         const choice = await dialog.showMessageBox(state.window, { message: 'Clear this site’s data?',
@@ -994,7 +1427,7 @@ export class BrowserManager {
         if (choice.response !== 1 || !valid()) return;
         await wc.session.clearData({ origins: [origin], originMatchingMode: 'origin-in-all-contexts',
           dataTypes: ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'cache'] });
-        if (valid()) { this.permissions.clear(owner, entry.page.id); wc.reload(); }
+        if (valid()) { this.permissions.clear(owner, entry.page.id); void this.reloadPage(entry); }
       })().catch(error => this.error(entry, error)); } },
     ], { source: wc });
   }
@@ -1020,7 +1453,7 @@ export class BrowserManager {
     // session.clearData removes by web origin, so extensions keep their own
     // storage (uBlock's filters and settings). clearStorageData does not.
     const tasks: Record<BrowserDataCategory, () => Promise<unknown>> = {
-      history: async () => { await this.places.deleteHistory(); this.closedTabs.clear(); this.broadcast({ type: 'places' }); },
+      history: async () => { await this.places.deleteHistory(); this.closedTabs.clear(); this.previousTabs = []; this.broadcast({ type: 'places' }); },
       cookies: async () => {
         await profile.clearData({ dataTypes: ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'webSQL', 'backgroundFetch'] });
         await profile.clearAuthCache();
@@ -1032,7 +1465,7 @@ export class BrowserManager {
       downloads: () => this.downloads.clearFinished(),
       'site-settings': async () => {
         await this.webThemes.clearSites();
-        this.sitePermissions.clear();
+        this.sitePermissions.clear(); this.certificates.clear();
         for (const entry of this.views.values()) this.permissions.clear(entry.owner, entry.page.id);
       },
       passwords: async () => { await this.passwords.store.clear(); this.passwords.reset(); this.broadcast({ type: 'password-store' }); },
@@ -1072,17 +1505,30 @@ export class BrowserManager {
     });
     channels.handle('browser:navigate', async (state, id: string, input: string) => {
       if (this.dormant.get(id) === state.webContentsId) await this.create(state.webContentsId, id, this.saved.get(id)!.url);
-      const entry = this.owned(state.webContentsId, id); await this.load(entry, browserURL(input));
+      const entry = this.owned(state.webContentsId, id), target = browserNavigation(input, this.addressOptions());
+      await this.load(entry, target.url, undefined, target.fallback);
     });
     channels.handle('browser:close', (state, id: string, remember?: boolean) => this.close(state.webContentsId, id, remember === true));
     channels.handle('browser:authenticate', (state, id: string, token: string, credentials: { username: string; password: string } | null) => {
       this.owned(state.webContentsId, id); this.auth.respond(state.webContentsId, id, token, credentials);
     });
+    channels.handle('browser:dialog-answer', (state, id: string, token: string, answer: BrowserDialogAnswer) => {
+      this.owned(state.webContentsId, id); this.dialogs.respond(state.webContentsId, id, String(token), answer);
+    });
     channels.handle('browser:reopen', async state => {
       const stack = this.closedTabs.get(state.webContentsId), previous = stack?.pop();
-      if (!previous) return;
-      try { await this.openLink(state.webContentsId, previous.url); }
-      catch (error) { stack!.push(previous); throw error; }
+      if (previous) {
+        try { await this.openLink(state.webContentsId, previous.url); }
+        catch (error) { stack!.push(previous); throw error; }
+        return;
+      }
+      // Nothing was closed in this run: bring back the tabs the last run ended with, as Chrome does.
+      // The last of them is shown; the others wait as sleeping tabs until they are selected.
+      await this.previous;
+      const tabs = this.previousTabs; this.previousTabs = [];
+      if (!tabs.length) return;
+      this.recover(state, tabs.slice(0, -1));
+      await this.openLink(state.webContentsId, tabs[tabs.length - 1].url);
     });
     channels.on('browser:layout', (state, entries: Array<{ id: string; bounds: PreviewBounds }>, covered: unknown) => this.layout(state.webContentsId, entries, covered === true));
     channels.handle('browser:capture', async (state, id: string) => {
@@ -1139,19 +1585,17 @@ export class BrowserManager {
         wc.navigationHistory.goToOffset(offset); return true;
       }
       else if (command === 'pdf-original') { this.clearPdf(entry); this.publish(entry); }
-      else if (command === 'reload') {
-        if (entry.page.protection === 'ready' && wc.getURL() === entry.page.url && !wc.isCrashed()) { entry.page.error = null; wc.reload(); }
-        else await this.load(entry, entry.page.url);
-      }
-      else if (command === 'reload-no-cache') {
-        entry.page.error = null; entry.page.failure = undefined;
-        if (wc.getURL() === entry.page.url && !wc.isCrashed()) wc.reloadIgnoringCache(); else await this.load(entry, entry.page.url);
-      }
+      else if (command === 'reload') await this.reloadPage(entry);
+      else if (command === 'reload-no-cache') await this.reloadPage(entry, true);
+      else if (command === 'print') this.print(entry);
+      else if (command === 'view-source') this.viewSource(entry);
+      else if (command === 'trust-certificate') await this.trustCertificate(entry);
+      else if (command === 'security-key') this.securityKeyMenu(entry);
       else if (command === 'permissions') this.permissionMenu(entry);
       else if (command === 'passwords') this.passwordMenu(entry);
       else if (command === 'site-info') this.siteMenu(entry);
       else if (command === 'stop') {
-        entry.navigation++; wc.stop();
+        entry.navigation++; this.endFallback(entry); this.dialogs.clear(id); wc.stop();
         if (entry.pdf && entry.page.pdf && !entry.page.pdf.size) {
           void entry.pdf.dispose().catch(console.error);
           entry.page.pdf.error = 'PDF loading was stopped.'; this.publish(entry);
@@ -1170,18 +1614,8 @@ export class BrowserManager {
         this.zoomPage(entry, command === 'zoom-reset' ? 0 : command === 'zoom-in' ? 1 : -1, false);
       }
       else if (command === 'external') await this.external(entry, wc.getURL(), true);
-      else if (command === 'save') {
-        if (entry.page.pdf) {
-          const pdf = entry.pdf;
-          if (!pdf || !entry.page.pdf.size) return;
-          const title = entry.page.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 150) || 'document';
-          const result = await pathDialog.showSaveDialog(state.window, { title: 'Save PDF', defaultPath: title.endsWith('.pdf') ? title : `${title}.pdf`, filters: [{ name: 'PDF document', extensions: ['pdf'] }] });
-          if (!result.canceled && result.filePath && this.live(entry) && entry.owner === state.webContentsId && entry.pdf === pdf) await pdf.save(result.filePath);
-          return;
-        }
-        const result = await pathDialog.showSaveDialog(state.window, { title: 'Save web page', defaultPath: 'page.html', filters: [{ name: 'Web page', extensions: ['html'] }] });
-        if (!result.canceled && result.filePath) await wc.savePage(result.filePath, 'HTMLComplete');
-      } else if (command === 'protection' && this.extensions?.builtinPopupURL()) {
+      else if (command === 'save') await this.savePage(entry, state);
+      else if (command === 'protection' && this.extensions?.builtinPopupURL()) {
         this.extensions.bridge?.activate(this.extensions.extensionId!, wc, { x: state.window.getContentBounds().width - 40, y: 80, width: 28, height: 28 });
       }
     });
@@ -1314,6 +1748,13 @@ export class BrowserManager {
       if (!this.readyShells.has(owner)) { this.readyShells.add(owner); state.window.once('closed', () => this.readyShells.delete(owner)); }
       const urls = this.requested.get(owner);
       if (urls) { this.requested.delete(owner); this.openRequested(state, urls); }
+      // A run that a crash or a kill ended left its web tabs behind: they come back as sleeping tabs,
+      // which load only when they are selected, in the first window that is ready for them.
+      void this.previous.then(previous => {
+        if (previous.clean || this.recovered || state.window.isDestroyed()) return;
+        this.recovered = true; this.previousTabs = [];
+        this.recover(state, previous.tabs);
+      });
     });
     channels.handle('browser:extensions', async (): Promise<BrowserExtensionInfo[]> => {
       await this.ensureReady();
@@ -1414,11 +1855,42 @@ export class BrowserManager {
       // document-only launches never pay uBlock startup (or gain its
       // background page). The shell window already exists at this point.
       // Reload reconnects to this window's live pages. Fresh windows and app
-      // launches start empty; old browser-tabs.json files never reopen pages.
+      // launches start empty. The previous run's tabs come back only on request
+      // ("Reopen Closed Web Tab"), or as sleeping tabs after a run that crashed.
       this.restored = true;
       if (own.length) this.warmup();
       return own;
     });
+  }
+  /** Brings back tabs of an earlier run as sleeping tabs: each loads when the user selects it. */
+  private recover(state: WindowState, tabs: PreviousTab[]) {
+    const owner = state.webContentsId;
+    if (!tabs.length || state.window.isDestroyed()) return;
+    this.trackOwner(owner);
+    for (const tab of tabs.slice(0, 100)) {
+      const id = randomUUID();
+      const page: BrowserPage = { ...blankPage(id, tab.url), title: tab.title || tab.url, startPage: false, sleeping: true, protection: 'ready' };
+      const address = isLocalPageURL(tab.url) ? this.localPages.internal(tab.url) : tab.url;
+      this.sleeping.set(id, { history: { entries: [{ url: address, title: page.title }], index: 0 }, scroll: { x: 0, y: 0 }, page });
+      this.dormant.set(id, owner); this.saved.set(id, page);
+      this.send(owner, { type: 'open', page, background: true });
+    }
+    this.persist();
+  }
+  private async savePage(entry: Entry, state: WindowState) {
+    const wc = entry.contents, owner = state.webContentsId;
+    if (entry.page.pdf) {
+      const pdf = entry.pdf;
+      if (!pdf || !entry.page.pdf.size) return;
+      const title = entry.page.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 150) || 'document';
+      const result = await pathDialog.showSaveDialog(state.window, { title: 'Save PDF', defaultPath: title.endsWith('.pdf') ? title : `${title}.pdf`, filters: [{ name: 'PDF document', extensions: ['pdf'] }] });
+      if (!result.canceled && result.filePath && this.live(entry) && entry.owner === owner && entry.pdf === pdf) await pdf.save(result.filePath);
+      return;
+    }
+    // Named after the page, as Chrome names it.
+    const name = downloadName(entry.page.title.trim(), '').replace(/\.x?html?$/i, '');
+    const result = await pathDialog.showSaveDialog(state.window, { title: 'Save web page', defaultPath: `${name === 'download' ? 'page' : name}.html`, filters: [{ name: 'Web page', extensions: ['html'] }] });
+    if (!result.canceled && result.filePath && this.live(entry)) await wc.savePage(result.filePath, 'HTMLComplete');
   }
   dispose() {
     for (const owner of [...this.owners]) this.closeOwner(owner);

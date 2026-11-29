@@ -120,6 +120,7 @@ const api: MarkTexApi = {
     close: (id, remember) => ipcRenderer.invoke('browser:close', id, remember),
     reopen: () => ipcRenderer.invoke('browser:reopen'),
     authenticate: (id, token, credentials) => ipcRenderer.invoke('browser:authenticate', id, token, credentials),
+    answerDialog: (id, token, answer) => ipcRenderer.invoke('browser:dialog-answer', id, token, answer),
     layout: (entries, covered) => ipcRenderer.send('browser:layout', entries, covered),
     capture: (id) => ipcRenderer.invoke('browser:capture', id),
     pdfRange: (id, token, begin, end) => ipcRenderer.invoke('browser:pdf-range', id, token, begin, end),

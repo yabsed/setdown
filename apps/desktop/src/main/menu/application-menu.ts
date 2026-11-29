@@ -2,6 +2,7 @@ import { app, Menu, webContents } from 'electron';
 import type { BrowserWindow, MenuItem } from 'electron';
 import type { ApplicationMenuEntry, AppCommand } from '../../protocol/desktop-api';
 import { PREVIEW_THEMES, type PreviewThemeId } from '../../core/preview/preview-preferences';
+import { SEARCH_ENGINES, type SearchEngineId } from '../../core/browser/search-engines';
 import { officeEditorOf } from '../../core/document/document-capabilities';
 import type { WindowState } from '../windows/window-state';
 
@@ -25,6 +26,9 @@ type MenuContext = {
   toggleMarkdownWordWrap: () => boolean;
   zoom: (steps: number, scope?: 'app' | 'text' | 'terminal') => void;
   chooseDefaultBrowser: (state: WindowState) => void;
+  /** The engine a typed search, "Search for …" on a page and a reader's "Search" use. */
+  searchEngine: () => SearchEngineId;
+  setSearchEngine: (engine: SearchEngineId) => void;
 };
 
 const TOP_LEVEL_IDS = new Set([
@@ -119,6 +123,10 @@ export function installApplicationMenu(context: MenuContext) {
         { id: 'menu-reopen-web', label: 'Reopen Closed Web Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => command('reopen-web-tab') },
         { id: 'menu-clear-browsing-data', label: 'Clear Browsing Data…', accelerator: 'CmdOrCtrl+Shift+Delete', click: () => command('clear-browsing-data') },
         { id: 'menu-default-browser', label: 'Set as Default Browser…', click: () => { const current = state(); if (current) context.chooseDefaultBrowser(current); } },
+        { id: 'menu-search-engine', label: 'Search Engine', submenu: SEARCH_ENGINES.map(engine => ({
+          id: `search-engine-${engine.id}`, label: engine.label, type: 'radio' as const,
+          checked: engine.id === context.searchEngine(), click: () => context.setSearchEngine(engine.id),
+        })) },
         { id: 'menu-location', label: 'Open Location…', click: () => command('focus-location') },
         { id: 'menu-new-document', label: 'New', accelerator: 'CmdOrCtrl+N', click: () => command('new-document') },
         { id: 'menu-open-document', label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => {
@@ -130,6 +138,8 @@ export function installApplicationMenu(context: MenuContext) {
         { id: 'save', label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => command('save') },
         { id: 'menu-save-as', label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => command('save-as') },
         { id: 'menu-export-pdf', label: 'Export as PDF…', click: () => command('export-pdf') },
+        // The key belongs to the page first (an online editor prints its own document); the page preload sends it on.
+        { id: 'menu-print-web', label: 'Print Web Page…', accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: () => command('print-web-page') },
         { type: 'separator' },
         { id: 'menu-close-tab', label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: () => command('close-tab') },
         { type: 'separator' },

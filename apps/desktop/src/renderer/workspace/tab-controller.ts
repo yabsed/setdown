@@ -11,6 +11,7 @@ import { hasMarkdownPreview } from '../../core/document/document-capabilities';
 import { documentSurface, isMarkdownDocument } from '../../core/document/document-profile';
 import { retainUnsavedRevision } from '../../core/document/document-save';
 import { fileLocation } from '../../core/document/file-location';
+import { NEW_TAB_ADDRESS } from '../../core/browser/browser-url';
 import { recordVisit } from '../../core/workspace/tab-navigation';
 import { GOLDEN_TOP_RATIO, type ViewportAnchor } from '../../core/preview/viewport-anchor';
 import { createWorkspaceTab, DEFAULT_FOLDER_VIEW, isDocumentTab, tabTitle, tabLocation, type DocumentTab, type FolderTab, type TabSession, type WorkspaceState, type WorkspaceTab } from '../../core/workspace/workspace-state';
@@ -279,7 +280,7 @@ export class TabController {
     }
     this.updateChrome();
   };
-  openWeb = async (input = 'https://www.google.com/', background = false): Promise<void> => {
+  openWeb = async (input: string = NEW_TAB_ADDRESS, background = false): Promise<void> => {
     const page = await this.options.desktop.browser.create(crypto.randomUUID(), input);
     await this.addWeb(page, background);
   };

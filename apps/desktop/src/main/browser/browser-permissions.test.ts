@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Session, WebContents } from 'electron';
-import { asksEachTime, BrowserPermissions, type PermissionMemory } from './browser-permissions';
+import { asksEachTime, BrowserPermissions, pageOnly, type PermissionMemory } from './browser-permissions';
 import type { PermissionChoice } from './site-permissions';
 
 function fixture(remembered = new Map<string, PermissionChoice>()) {
@@ -46,7 +46,7 @@ test('separates microphone and camera grants in both request and check handlers'
 });
 test('rejects unsupported, opaque, mismatched main-frame and null-worker requests', () => {
   const f = fixture();
-  for (const permission of ['serial', 'usb', 'hid', 'midi', 'idle-detection', 'unknown']) expect(f.ask(permission)).toHaveBeenCalledWith(false);
+  for (const permission of ['serial', 'usb', 'hid', 'unknown']) expect(f.ask(permission)).toHaveBeenCalledWith(false);
   for (const requestingUrl of ['https://other.example.com/', 'http://example.com/', 'https://example.com:8443/', 'data:text/html,hello']) {
     expect(f.ask('notifications', { requestingUrl })).toHaveBeenCalledWith(false);
     expect(f.ask('media', { requestingUrl, mediaTypes: ['audio'] })).toHaveBeenCalledWith(false);
@@ -219,4 +219,66 @@ test('bounds callbacks and expires quiet requests; navigation invalidates old to
   f.permissions.respond(1, 'tab', token, true); expect(next).not.toHaveBeenCalled();
   f.permissions.clear(1, 'tab'); expect(next).toHaveBeenCalledExactlyOnceWith(false);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('grants what Chrome grants without asking to a visible page only, and asks for the device-like capabilities', () => {
+  const f = fixture();
+  for (const permission of ['screen-wake-lock', 'keyboardLock', 'persistent-storage', 'background-sync']) {
+    expect(f.ask(permission)).toHaveBeenCalledExactlyOnceWith(true); expect(f.check(permission)).toBe(true);
+  }
+  f.page.visible = false;
+  expect(f.ask('screen-wake-lock')).toHaveBeenCalledExactlyOnceWith(false); expect(f.check('screen-wake-lock')).toBe(false);
+  f.page.visible = true;
+  const midi = f.ask('midiSysex'); expect(midi).not.toHaveBeenCalled();
+  expect(f.permissions.requests('tab')[0]).toMatchObject({ permissions: ['midi'], label: 'MIDI Devices' });
+  f.permissions.respond(1, 'tab', f.permissions.requests('tab')[0].token, true);
+  expect(midi).toHaveBeenCalledExactlyOnceWith(true); expect(f.check('midi')).toBe(true);
+  expect(f.ask('local-fonts')).not.toHaveBeenCalled();
+  expect(f.permissions.requests('tab')[0].label).toBe('Installed Fonts');
+  // An embedded site may not ask for these.
+  expect(f.ask('idle-detection', { requestingUrl: 'https://frame.test/', isMainFrame: false })).toHaveBeenCalledExactlyOnceWith(false);
+});
+test('asks for one file or folder at a time and never keeps the answer for the site', () => {
+  const f = fixture();
+  const write = f.ask('fileSystem', { fileAccessType: 'writable', filePath: '/home/me/notes/todo.txt', isDirectory: false });
+  expect(write).not.toHaveBeenCalled();
+  const [request] = f.permissions.requests('tab');
+  expect(request).toMatchObject({ permissions: ['file-write:/home/me/notes/todo.txt'], label: 'Save Changes to “todo.txt”' });
+  expect(pageOnly(request.permissions)).toBe(true);
+  f.permissions.respond(1, 'tab', request.token, true, true);
+  expect(write).toHaveBeenCalledExactlyOnceWith(true); expect(f.remembered.size).toBe(0);
+  // The same file is not asked about twice in one document; another file is.
+  expect(f.ask('fileSystem', { fileAccessType: 'writable', filePath: '/home/me/notes/todo.txt' })).toHaveBeenCalledExactlyOnceWith(true);
+  expect(f.ask('fileSystem', { fileAccessType: 'readable', filePath: '/home/me/notes', isDirectory: true })).not.toHaveBeenCalled();
+  expect(f.permissions.requests('tab')[0].label).toBe('View Files in “notes”');
+  expect(f.ask('fileSystem', {})).toHaveBeenCalledExactlyOnceWith(false);
+  f.permissions.clear(1, 'tab');
+  expect(f.ask('fileSystem', { fileAccessType: 'writable', filePath: '/home/me/notes/todo.txt' })).not.toHaveBeenCalled();
+});
+test('hands an address for another application to the owner and never grants it itself', () => {
+  vi.useFakeTimers();
+  const contents = { getURL: () => 'https://example.com/page', isDestroyed: () => false } as WebContents, external = vi.fn();
+  let request: Parameters<Session['setPermissionRequestHandler']>[0];
+  const permissions = new BrowserPermissions(wc => wc === contents ? { id: 'tab', owner: 1, contents, visible: true } : undefined, vi.fn(), undefined, external);
+  permissions.install({ setPermissionRequestHandler: (fn: typeof request) => { request = fn; }, setPermissionCheckHandler: () => {} } as unknown as Session);
+  const callback = vi.fn();
+  request!(contents, 'openExternal', callback, { requestingUrl: 'https://example.com/page', isMainFrame: false, externalURL: 'zoommtg://join?id=1' } as never);
+  expect(callback).toHaveBeenCalledExactlyOnceWith(false); expect(external).toHaveBeenCalledExactlyOnceWith(contents, 'zoommtg://join?id=1');
+});
+test('tells a page that it has not been answered yet, so that it reads "prompt" instead of "denied"', () => {
+  const f = fixture(), origin = 'https://example.com';
+  for (const name of ['geolocation', 'notifications', 'camera', 'microphone', 'clipboard-read', 'midi']) expect(f.permissions.undecided(f.contents, origin, true, name)).toBe(true);
+  // Only these names are answered; a mismatched origin and an unknown page are not.
+  expect(f.permissions.undecided(f.contents, origin, true, 'usb')).toBe(false);
+  expect(f.permissions.undecided(f.contents, 'https://other.test', true, 'camera')).toBe(false);
+  expect(f.permissions.undecided({} as WebContents, origin, true, 'camera')).toBe(false);
+  f.ask('media', { mediaTypes: ['video'] });
+  f.permissions.respond(1, 'tab', f.permissions.requests('tab')[0].token, false);
+  expect(f.permissions.undecided(f.contents, origin, true, 'camera')).toBe(false);
+  expect(f.permissions.undecided(f.contents, origin, true, 'microphone')).toBe(true);
+  f.ask('geolocation'); f.permissions.respond(1, 'tab', f.permissions.requests('tab')[0].token, true);
+  expect(f.permissions.undecided(f.contents, origin, true, 'geolocation')).toBe(false);
+  // A remembered block is an answer too.
+  const blocked = fixture(new Map([['https://example.com|notifications', 'deny' as const]]));
+  expect(blocked.permissions.undecided(blocked.contents, origin, true, 'notifications')).toBe(false);
 });

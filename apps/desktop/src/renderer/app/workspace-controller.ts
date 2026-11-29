@@ -18,6 +18,7 @@ import { GOLDEN_TOP_RATIO, type ViewportAnchor } from '../../core/preview/viewpo
 import { normalizePreviewTheme } from '../../core/preview/preview-preferences';
 import { hasMarkdownPreview } from '../../core/document/document-capabilities';
 import { isFileLocation } from '../../core/document/file-location';
+import { localPagePath, localPageURL } from '../../core/browser/browser-url';
 import { isMarkdownDocument, isNotebookDocument } from '../../core/document/document-profile';
 import { createTabSession, isDocumentTab, WorkspaceState } from '../../core/workspace/workspace-state';
 import type { ThemeSnapshot } from '../../protocol/desktop-api';
@@ -719,6 +720,13 @@ export function startWorkspace(desktop: DesktopPort) {
         if (command === 'open-find') { window.dispatchEvent(new Event('setdown:browser-find')); return; }
         if (command === 'export-pdf' && browser.readers[workspace.active.id]) { void actions.browserReaderExport(workspace.active.id, 'pdf'); return; }
         if (command === 'save' || command === 'save-as') { actions.browserCommand(workspace.active.id, 'save'); return; }
+        if (command === 'print-web-page') { actions.browserCommand(workspace.active.id, 'print'); return; }
+        if (command === 'toggle-surface') {
+          // A page file shown as a page returns to its source in the editor, in the same tab.
+          const file = localPagePath(workspace.active.page.url);
+          if (file) void tabs.navigateLocation(workspace.active.id, fileLocation(file)).catch(error => { browser.error = String(error); });
+          return;
+        }
       }
       if (command === 'image:undo' || command === 'image:redo') {
         if (document.activeElement?.matches('input, textarea, [contenteditable="true"]')) document.execCommand(command.slice(6));
@@ -761,7 +769,12 @@ export function startWorkspace(desktop: DesktopPort) {
       }
       if (command === 'toggle-folder-tools') projects.toggle();
       if (command === 'toggle-surface') {
-        if (project.gitDiffActive && project.gitDiff) projects.toggleGitDiffMode(); else surfaces.toggle();
+        // The viewer of an HTML file is the page itself, in a web tab that takes the document's place
+        // (`view-page:file:///…`); the same command there returns to the source.
+        const tab = workspace.active, page = tab && isDocumentTab(tab) && !project.gitDiffActive ? localPageURL(tab.document.path) : null;
+        if (project.gitDiffActive && project.gitDiff) projects.toggleGitDiffMode();
+        else if (tab && page) void tabs.navigateLocation(tab.id, page).catch(error => { browser.error = String(error); });
+        else surfaces.toggle();
       }
     },
     saveBeforeClose: () => void fileMutation.then(() => documents.saveAll()),
@@ -783,6 +796,11 @@ export function startWorkspace(desktop: DesktopPort) {
         event.preventDefault();
         if (event.shiftKey) void desktop.browser.reopen().catch(error => { browser.error = String(error); }); else actions.newWebTab();
         return;
+      }
+      // The page hears these keys itself while it has the keyboard; here the shell has it (a reader, a PDF, the address bar).
+      if (workspace.active?.kind === 'web' && !project.gitDiffActive && !event.isComposing && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
+        && ['p', 'u'].includes(event.key.toLowerCase())) {
+        event.preventDefault(); actions.browserCommand(workspace.active.id, event.key.toLowerCase() === 'p' ? 'print' : 'view-source'); return;
       }
       if (workspace.active?.kind === 'web' && !project.gitDiffActive && (event.ctrlKey || event.metaKey) && ['f', 's'].includes(event.key.toLowerCase())) {
         event.preventDefault();

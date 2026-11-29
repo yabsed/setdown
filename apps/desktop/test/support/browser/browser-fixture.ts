@@ -33,6 +33,12 @@ type FixtureOptions = {
    * skips its interception while an extension (the built-in uBlock) observes requests.
    */
   secureHosts?: string[];
+  /** Pages of a spec's own, answered before the fixture's; returns true when it answered. */
+  respond?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  /** Chromium switches for this launch, such as host resolver rules for a spec's own servers. */
+  switches?: (origin: string) => string[];
+  /** Leave HTTPS to Chromium: no session handler stands in for Google. The spec's hosts must resolve to its own servers. */
+  realSecure?: boolean;
 };
 export async function fixture(document = true, markdown = '# Notes\n\nKeep the reader intact.\n', options: FixtureOptions = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-browser-'));
@@ -41,6 +47,7 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
   const slowDownloads = new Set<ServerResponse>();
   const respond = (req: IncomingMessage, res: ServerResponse) => {
     requests.push(req.url!); headers.set(req.url!, req.headers);
+    if (options.respond?.(req, res)) return;
     if (req.url === '/favicon.ico') { res.writeHead(404); res.end(); return; }
     if (req.url === '/signin') {
       res.setHeader('content-type', 'text/html');
@@ -277,6 +284,7 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
     : process.env.SETDOWN_TEST_DISPLAY === 'wayland' ? ['--ozone-platform=wayland']
     : process.env.SETDOWN_TEST_DISPLAY === 'xwayland' ? ['--ozone-platform=x11'] : [];
   await options.prepare?.(root);
+  secureSwitches.push(...(options.switches?.(origin) ?? []));
   const launchOptions = { args: [...headless, ...secureSwitches, '.', ...(document ? [file] : []), ...(options.args?.(origin) ?? [])], env: { ...env, XDG_CONFIG_HOME: path.join(root, 'config'),
     ...(process.env.SETDOWN_WAYLAND_TRACE ? { WAYLAND_DEBUG: 'client' } : {}), ...options.env?.(root) } };
   let app = await electron.launch(launchOptions);
@@ -287,7 +295,7 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
   // Keep Google navigation assertions off the real network. Use the session
   // protocol: global CDP routing can strand a paused script request when Back
   // replaces a WebContents and the user navigates again during history restore.
-  await app.evaluate(({ session, net }) => {
+  const standIn = (application: TestApplication) => options.realSecure ? Promise.resolve() : application.evaluate(({ session, net }) => {
     session.fromPartition('persist:setdown-browser').protocol.handle('https', request => {
       const host = new URL(request.url).hostname;
       return host === 'www.google.com'
@@ -295,6 +303,7 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
         : net.fetch(request, { bypassCustomProtocolHandlers: true });
     });
   });
+  await standIn(app);
   // A fresh profile compiles uBlock's filter lists for several seconds and
   // first navigation waits for it; that cold start is part of fixture setup
   // (it must still complete), not of each test's 5s UI assertions.
@@ -309,6 +318,17 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
         error => error ? reject(error) : resolve()));
     },
     finishDownloads() { for (const res of slowDownloads) res.end(Buffer.alloc(131072, 'b')); },
+    /** End the application the way a crash or a power cut does, without its exit handlers, and start it again. */
+    async crash() {
+      const exited = new Promise<void>(resolve => app.process().once('exit', () => resolve()));
+      app.process().kill('SIGKILL'); await exited;
+      await app.close().catch(() => undefined);
+      app = await electron.launch(launchOptions);
+      page = await app.firstWindow();
+      await focusApplication(app);
+      await page.evaluate(() => window.marktex.browser.extensions());
+      page.on('pageerror', error => errors.push(error.stack ?? String(error)));
+    },
     async restart() {
       await app.close();
       app = await electron.launch(launchOptions);

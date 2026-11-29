@@ -1,6 +1,10 @@
 import { ipcRenderer, webFrame } from 'electron';
 import './page-theme';
 import { installWheelZoom } from '../preload/wheel-zoom';
+import { installPageWorld } from './page-world';
+
+// Before any script of the page runs: its dialogs, permission states and security-key requests.
+installPageWorld();
 
 // Websites can share CSS with their Electron apps (e.g. ChatGPT's desktop
 // navigation). In Setdown's frameless window, app-region: drag swallows native
@@ -59,7 +63,17 @@ window.addEventListener('keydown', event => {
   setTimeout(() => { if (!event.defaultPrevented) ipcRenderer.send('browser:escape'); }, 0);
 }, true);
 
-// Runs in each page's isolated, sandboxed frame. No API is exposed to page JS.
+// Print and View Source belong to the page first, as in Chrome: an online editor prints its own
+// document. What the page leaves alone goes on to the application.
+window.addEventListener('keydown', event => {
+  if (!event.isTrusted || event.isComposing || event.repeat || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  const key = event.key.toLowerCase();
+  if (key !== 'p' && key !== 'u') return;
+  setTimeout(() => { if (!event.defaultPrevented) ipcRenderer.send('browser:page-key', key); }, 0);
+}, true);
+
+// Runs in each page's isolated, sandboxed frame. No API is exposed to page JS
+// (page-world.ts completes standard web functions and adds no name).
 // uBO's user-origin styles must target the sender's frame and be removable.
 // Electron 38's RemoveInsertedCSS omits Blink's user-origin argument, so it
 // cannot remove a user stylesheet. Scope each sheet to a removable root token.

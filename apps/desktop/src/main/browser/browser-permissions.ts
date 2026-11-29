@@ -13,7 +13,20 @@ export type PermissionMemory = {
   set(scope: string, permissions: string[], choice: PermissionChoice): void;
 };
 const names: Record<string, string> = { notifications: 'Notifications', audio: 'Microphone', video: 'Camera', geolocation: 'Location',
-  'clipboard-read': 'Clipboard', 'display-capture': 'Screen Sharing' };
+  'clipboard-read': 'Clipboard', 'display-capture': 'Screen Sharing', midi: 'MIDI Devices', 'idle-detection': 'Idle Detection',
+  'local-fonts': 'Installed Fonts', 'window-management': 'Window Placement' };
+/** A file or folder the page already holds, picked by the user in a file chooser: `file-read:<path>` or `file-write:<path>`. */
+const fileKey = /^file-(read|write):(.+)$/s;
+const basename = (file: string) => file.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || file;
+const label = (key: string) => {
+  const file = fileKey.exec(key);
+  if (!file) return names[key] ?? key;
+  const name = `“${basename(file[2]).slice(0, 60)}”`;
+  return file[1] === 'write' ? `Save Changes to ${name}` : `View Files in ${name}`;
+};
+/** What the page may read when it asks for the state of a permission before requesting it. */
+const QUERIED: Record<string, [permission: string, mediaTypes?: string[]]> = { geolocation: ['geolocation'], notifications: ['notifications'],
+  camera: ['media', ['video']], microphone: ['media', ['audio']], 'clipboard-read': ['clipboard-read'], midi: ['midi'] };
 /**
  * Screen capture is asked for every time and an allowance is never kept. Electron
  * reports getDisplayMedia, whose picker follows, under the same name as the old
@@ -21,6 +34,8 @@ const names: Record<string, string> = { notifications: 'Notifications', audio: '
  * The two cannot be told apart here, so neither may ride on an earlier answer.
  */
 export const asksEachTime = (permissions: readonly string[]) => permissions.includes('display-capture');
+/** Access to one chosen file or folder ends with the page's document; there is no site-wide answer to keep. */
+export const pageOnly = (permissions: readonly string[]) => permissions.some(permission => fileKey.test(permission));
 const originOf = (url: string) => { try { const urlObject = new URL(url); return /^https?:$/.test(urlObject.protocol) ? urlObject.origin : null; } catch { return null; } };
 const decision = (scope: string, permission: string) => `${scope}\n${permission}`;
 
@@ -36,7 +51,9 @@ export class BrowserPermissions {
   private readonly pages = new Map<string, Decisions>();
   constructor(private readonly lookup: (contents: WebContents | null) => Page | undefined,
     private readonly changed: (owner: number, id: string, requests: BrowserPermissionRequest[]) => void,
-    private readonly memory?: PermissionMemory) {}
+    private readonly memory?: PermissionMemory,
+    /** A page asked Chromium to hand an address to another application. */
+    private readonly external?: (contents: WebContents, url: string) => void) {}
 
   protects(id: string): boolean { const page = this.pages.get(id); return !!page && !!(page.pending.size || page.allowed.size); }
   install(profile: Session) {
@@ -52,12 +69,19 @@ export class BrowserPermissions {
     profile.setPermissionRequestHandler((contents, permission, callback, details) => {
       const page = this.lookup(contents);
       if (!page) return callback(false);
+      // Chromium hands over every address it cannot load itself; the owner asks the user and opens it.
+      if (permission === 'openExternal') {
+        const url = (details as Electron.OpenExternalPermissionRequest).externalURL;
+        if (typeof url === 'string') this.external?.(contents, url);
+        return callback(false);
+      }
       const origin = originOf(details.requestingUrl || contents.getURL());
       if (permission === 'fullscreen') return callback(this.fullscreen(page, origin));
       const scope = this.scope(page, origin, details.isMainFrame);
       if (!scope) return callback(false);
       if (this.automatic(permission)) return callback(page.visible);
-      const keys = this.keys(permission, 'mediaTypes' in details ? details.mediaTypes : undefined, scope);
+      const keys = permission === 'fileSystem' ? this.fileKeys(details as Electron.FilesystemPermissionRequest)
+        : this.keys(permission, 'mediaTypes' in details ? details.mediaTypes : undefined, scope);
       if (!keys?.length) return callback(false);
       let state = this.pages.get(page.id);
       if (!state) { state = { pending: new Map(), allowed: new Set(), denied: new Set() }; this.pages.set(page.id, state); }
@@ -74,7 +98,7 @@ export class BrowserPermissions {
       if (state.pending.size >= 4) return callback(false);
       const token = randomUUID();
       const pending: Pending = { token, origin: scope.origin, ...(scope.embedder ? { embedder: scope.embedder } : {}),
-        permissions: keys, label: keys.map(key => names[key]).join(' and '), scope: scope.key,
+        permissions: keys, label: keys.map(label).join(' and '), scope: scope.key,
         owner: page.owner, callbacks: [callback], timer: setTimeout(() => this.respond(page.owner, page.id, token, false), 90_000) };
       pending.timer.unref(); state.pending.set(key, pending); this.publish(page.owner, page.id);
     });
@@ -85,8 +109,22 @@ export class BrowserPermissions {
     return !!page && page.visible && !page.contents.isDestroyed()
       && !!originOf(page.contents.getURL()) && !!origin && !!originOf(origin);
   }
-  /** Chromium requires a user gesture for each, and neither reveals anything to the page. */
-  private automatic(permission: string) { return ['pointerLock', 'clipboard-sanitized-write'].includes(permission); }
+  /**
+   * Granted to a page the user is looking at, as Chrome grants them without asking: Chromium requires a
+   * user gesture for pointer lock and clipboard writes, keeps a screen wake lock only while the page is
+   * visible, and applies a keyboard lock only in fullscreen. None reveals anything to the page.
+   */
+  private automatic(permission: string) {
+    return ['pointerLock', 'clipboard-sanitized-write', 'screen-wake-lock', 'keyboardLock', 'background-sync', 'persistent-storage'].includes(permission);
+  }
+  /**
+   * Chromium grants a file the user picked without asking. It asks here for the rest: reading a whole
+   * folder, and writing to a file or folder that was opened rather than chosen in a save dialog.
+   */
+  private fileKeys(details: Electron.FilesystemPermissionRequest) {
+    const file = details.filePath;
+    return typeof file === 'string' && file && file.length <= 4096 ? [`file-${details.fileAccessType === 'writable' ? 'write' : 'read'}:${file}`] : null;
+  }
   /** The page asks under its own origin. A frame of another site is named together with the page embedding it. */
   private scope(page: Page, origin: string | null, mainFrame: boolean): Scope | null {
     const top = page.contents.isDestroyed() ? null : originOf(page.contents.getURL()), requester = origin && originOf(origin);
@@ -100,6 +138,8 @@ export class BrowserPermissions {
     // Chromium asks for approximate location under its own name; either is the user's one Location choice.
     if (permission === 'geolocation' || permission === 'geolocation-approximate') return ['geolocation'];
     if (permission === 'clipboard-read' || permission === 'display-capture') return [permission];
+    if (permission === 'midi' || permission === 'midiSysex') return ['midi'];
+    if (['idle-detection', 'local-fonts', 'window-management'].includes(permission)) return scope.embedder ? null : [permission];
     // As in Chrome, only the page itself may ask to show notifications.
     return permission === 'notifications' && !scope.embedder ? [permission] : null;
   }
@@ -111,6 +151,19 @@ export class BrowserPermissions {
     if (remembered) return remembered;
     const state = this.pages.get(id), key = decision(scope, permission);
     return state?.denied.has(key) ? 'deny' : state?.allowed.has(key) ? 'allow' : undefined;
+  }
+  /**
+   * Whether the user has yet to answer this permission for the asking frame. Electron's check handler can
+   * only say granted or denied, so a page reads "denied" before it ever asked; the page preload turns
+   * that into "prompt" when this is true (Chrome's answer), and the page then goes on to ask.
+   */
+  undecided(contents: WebContents, origin: string | null, mainFrame: boolean, name: unknown): boolean {
+    const page = this.lookup(contents), query = typeof name === 'string' ? QUERIED[name] : undefined;
+    const scope = page && query && this.scope(page, origin, mainFrame);
+    if (!page || !query || !scope) return false;
+    const keys = this.keys(query[0], query[1], scope);
+    return !!keys?.length && keys.every(key => this.decided(page.id, scope.key, key) !== 'deny')
+      && keys.some(key => this.decided(page.id, scope.key, key) === undefined);
   }
   requests(id: string): BrowserPermissionRequest[] {
     return [...(this.pages.get(id)?.pending.values() ?? [])].map(({ token, origin, embedder, permissions, label }) =>
@@ -128,7 +181,7 @@ export class BrowserPermissions {
       // An allowance that is asked every time is recorded only to keep its tab awake; decided() never reads it.
       if (allow || !once) (allow ? state.allowed : state.denied).add(decision(pending.scope, permission));
     }
-    if (remember && !(allow && once)) this.memory?.set(pending.scope, pending.permissions, allow ? 'allow' : 'deny');
+    if (remember && !(allow && once) && !pageOnly(pending.permissions)) this.memory?.set(pending.scope, pending.permissions, allow ? 'allow' : 'deny');
     this.publish(owner, id);
     for (const callback of pending.callbacks) callback(allow);
   }

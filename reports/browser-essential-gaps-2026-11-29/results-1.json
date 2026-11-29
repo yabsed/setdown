@@ -1,0 +1,174 @@
+{
+  "locale": {
+    "appLocale": "ko",
+    "systemLocale": "ko-KR",
+    "spellCheckerEnabled": true,
+    "spellCheckerLanguages": [
+      "ko"
+    ],
+    "available": 57,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+  },
+  "prompt": "REJECT Error: prompt() is not supported.",
+  "navigator": {
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "brands": [
+      "Not:A-Brand 8",
+      "Chromium 156"
+    ],
+    "languages": [
+      "ko",
+      "ko-KR",
+      "ko-KR"
+    ],
+    "doNotTrack": null,
+    "pdfViewerEnabled": true,
+    "plugins": 5,
+    "cookieEnabled": true,
+    "chrome": [],
+    "secure": true
+  },
+  "present": {
+    "showOpenFilePicker": true,
+    "usb": true,
+    "hid": true,
+    "serial": true,
+    "bluetooth": false,
+    "credentials": true,
+    "PublicKeyCredential": true,
+    "share": false,
+    "wakeLock": true,
+    "keyboardLock": true,
+    "getScreenDetails": true,
+    "IdleDetector": true,
+    "queryLocalFonts": true,
+    "registerProtocolHandler": true,
+    "serviceWorker": true,
+    "PushManager": true,
+    "Notification": true,
+    "speechSynthesis": true,
+    "webkitSpeechRecognition": true,
+    "gpu": true,
+    "PaymentRequest": true,
+    "EyeDropper": true,
+    "mediaSession": true,
+    "documentPictureInPicture": true,
+    "pictureInPictureEnabled": true,
+    "requestMIDIAccess": true,
+    "getDisplayMedia": true,
+    "requestStorageAccess": true,
+    "Accelerometer": true,
+    "getInstalledRelatedApps": true
+  },
+  "codecs": {
+    "h264": "mse probably",
+    "h264High": "mse probably",
+    "aac": "mse probably",
+    "hevc": "no",
+    "av1": "mse probably",
+    "vp9": "mse probably",
+    "opus": "mse probably",
+    "mp3": "mse probably",
+    "flac": "probably",
+    "ac3": "no"
+  },
+  "widevine": "REJECT NotSupportedError: Unsupported keySystem or supportedConfigurations.",
+  "clearkey": "available org.w3.clearkey",
+  "midi": "REJECT NotAllowedError: Permission to use Web MIDI API was not granted.",
+  "usb": "REJECT NotFoundError: Failed to execute 'requestDevice' on 'USB': No device selected.",
+  "hid": "devices 0",
+  "serial": "REJECT NotFoundError: Failed to execute 'requestPort' on 'Serial': No port selected by the user.",
+  "bluetoothAvailability": "REJECT TypeError: Cannot read properties of undefined (reading 'getAvailability')",
+  "wakeLock": "REJECT NotAllowedError: Wake Lock permission request denied",
+  "persist": "false",
+  "estimate": "7 GB quota",
+  "keyboardLock": "REJECT InvalidStateError: lock() request could not be registered.",
+  "screenDetails": "REJECT NotAllowedError: Permission denied.",
+  "idleDetector": "denied",
+  "localFonts": "fonts 0",
+  "storageAccess": "granted",
+  "platformAuthenticator": "false",
+  "conditionalMediation": "true",
+  "webauthnCreate": "REJECT SecurityError: This is an invalid domain.",
+  "protocolHandler": "no error",
+  "permissions": {
+    "geolocation": "denied",
+    "notifications": "denied",
+    "camera": "denied",
+    "microphone": "denied",
+    "clipboard-read": "denied",
+    "clipboard-write": "granted",
+    "midi": "denied",
+    "persistent-storage": "denied",
+    "screen-wake-lock": "denied",
+    "storage-access": "denied",
+    "window-management": "denied",
+    "idle-detection": "denied",
+    "local-fonts": "denied",
+    "accelerometer": "denied",
+    "gyroscope": "denied",
+    "magnetometer": "denied",
+    "background-sync": "denied",
+    "payment-handler": "denied",
+    "display-capture": "denied"
+  },
+  "notificationPermission": "denied",
+  "voices": "voices 0",
+  "speechRecognition": "PENDING after 2500ms",
+  "accelerometer": "error: NotAllowedError",
+  "serviceWorker": "registered; push permission denied",
+  "headers": {
+    "accept-language": "ko",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"",
+    "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+  },
+  "navigationHeaders": {
+    "accept-language": "ko",
+    "upgrade-insecure-requests": "1"
+  },
+  "embeddedPdf": {
+    "iframe": "application/pdf \n    \n  \n\n",
+    "objectShowsFallback": "inline",
+    "pdfViewerEnabled": true
+  },
+  "embeddedPdfFrames": [
+    "http://127.0.0.1:44823/embed",
+    "http://127.0.0.1:44823/doc.pdf",
+    "http://127.0.0.1:44823/doc.pdf",
+    "http://127.0.0.1:44823/doc.pdf",
+    "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
+    "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
+    "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
+    "http://127.0.0.1:44823/doc.pdf",
+    "http://127.0.0.1:44823/doc.pdf",
+    "http://127.0.0.1:44823/doc.pdf"
+  ],
+  "embeddedPdfDownloads": [],
+  "postBeforeReload": {
+    "posts": 1,
+    "text": "POST 1"
+  },
+  "postAfterReload": {
+    "posts": 1,
+    "text": "POST 1",
+    "state": {
+      "url": "http://127.0.0.1:44823/post",
+      "loading": false
+    }
+  },
+  "mouseBackButton": {
+    "url": "http://127.0.0.1:44823/probe",
+    "pageSaw": "page was replaced"
+  },
+  "selfSigned": {
+    "shellText": [
+      "The site’s certificate could not be verified. Check the address and your device’s date and time."
+    ],
+    "buttons": [
+      "Retry preview",
+      "View Source"
+    ]
+  },
+  "printStillAnswers": "PAGE BLOCKED (a print dialog is open)",
+  "downloadsFolder": []
+}

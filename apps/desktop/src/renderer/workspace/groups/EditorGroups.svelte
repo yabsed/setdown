@@ -59,6 +59,10 @@ import type { AppActions } from '../../ports/ui-actions';
           <p>{tab.page?.error || 'Enter an address above, or open a bookmark from the Browser panel.'}</p>
           {#if tab.page?.failure}<p>{tab.page.failure.url}</p>{/if}
           {#if tab.page?.error}<button onclick={() => actions.browserCommand(tab.id, 'reload')}>Reload page</button>{/if}
+          <!-- Offered only where Chrome offers it: not for a site that demands verified connections. The question follows in a dialog. -->
+          {#if tab.page?.failure?.certificate}
+            <button class="unsafe" title={tab.page.failure.certificate} onclick={() => actions.browserCommand(tab.id, 'trust-certificate')}>Continue anyway (unsafe)…</button>
+          {/if}
         </div>
       {/if}
       <div class="group-editor-host" data-group-id={box.id}></div>

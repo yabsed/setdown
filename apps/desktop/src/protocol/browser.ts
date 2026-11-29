@@ -12,7 +12,8 @@ export type BrowserDownload = {
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
   paused: boolean; resumable: boolean; startedAt: number;
 };
-export type DownloadCommand = 'pause' | 'resume' | 'cancel' | 'open' | 'show' | 'remove';
+/** `resume` continues a transfer from its bytes on disk, also one a previous run left unfinished; `retry` fetches the file again. */
+export type DownloadCommand = 'pause' | 'resume' | 'cancel' | 'open' | 'show' | 'remove' | 'retry';
 export type BrowserExtensionInfo = {
   id: string; name: string; version: string; description: string; manifestVersion: number;
   enabled: boolean; builtin: boolean; hasPopup: boolean; hasOptions: boolean;
@@ -25,12 +26,22 @@ export type ExtensionPage = 'popup' | 'options';
 /** `embedder` is set when a site embedded in another site's page asks: the page's origin. */
 export type BrowserPermissionRequest = { token: string; origin: string; embedder?: string; permissions: string[]; label: string };
 export type BrowserAuthRequest = { token: string; origin: string; realm: string };
+/**
+ * A page's alert(), confirm() or prompt(), waiting for the user. `origin` names the site that asks
+ * (`embedded`: a frame inside the page); `suppressible`: the page has asked before in this document,
+ * so the user may silence it.
+ */
+export type BrowserDialogRequest = { token: string; kind: 'alert' | 'confirm' | 'prompt'; origin: string; embedded: boolean;
+  message: string; value: string; suppressible: boolean };
+export type BrowserDialogAnswer = { accepted: boolean; value?: string; mute?: boolean };
 /** What "Clear browsing data" can remove. Bookmarks are never part of it. */
 export const BROWSER_DATA_CATEGORIES = ['history', 'cookies', 'cache', 'downloads', 'site-settings', 'passwords'] as const;
 export type BrowserDataCategory = typeof BROWSER_DATA_CATEGORIES[number];
 export type BrowserDataClearResult = { cleared: BrowserDataCategory[]; failed: Array<{ category: BrowserDataCategory; error: string }> };
 export type BrowserCommand = 'back' | 'forward' | 'reload' | 'stop' | 'activate' | 'focus' | 'mute' | 'external' | 'save' | 'protection'
-  | 'pdf-original' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'reload-no-cache' | 'permissions' | 'passwords' | 'site-info';
+  | 'pdf-original' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'reload-no-cache' | 'permissions' | 'passwords' | 'site-info'
+  /** Print the page; show its source in a new tab; continue past a certificate error; review a waiting security-key request. */
+  | 'print' | 'view-source' | 'trust-certificate' | 'security-key';
 export type BrowserEvent =
   | { type: 'page'; page: BrowserPage }
   | { type: 'open'; page: BrowserPage; background: boolean }
@@ -50,6 +61,7 @@ export type BrowserEvent =
   | { type: 'download-removed'; id: string }
   | { type: 'permissions'; id: string; requests: BrowserPermissionRequest[] }
   | { type: 'auth'; id: string; request: BrowserAuthRequest | null }
+  | { type: 'dialog'; id: string; request: BrowserDialogRequest | null }
   | { type: 'passwords'; id: string; state: import('../core/browser/passwords').BrowserPasswordState | null }
   | { type: 'password-store' }
   | { type: 'find'; id: string; query: string; active: number; matches: number };
@@ -64,6 +76,8 @@ export type BrowserApi = {
   close(id: string, remember?: boolean): Promise<boolean>;
   reopen(): Promise<void>;
   authenticate(id: string, token: string, credentials: { username: string; password: string } | null): Promise<void>;
+  /** Answer a page's alert(), confirm() or prompt(). */
+  answerDialog(id: string, token: string, answer: BrowserDialogAnswer): Promise<void>;
   /** `covered`: the pages are only hidden behind a shell overlay and come back when it closes. */
   layout(entries: Array<{ id: string; bounds: PreviewBounds; canGoBack?: boolean; canGoForward?: boolean }>, covered?: boolean): void;
   capture(id: string): Promise<string | null>;

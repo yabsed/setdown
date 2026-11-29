@@ -1,4 +1,6 @@
-export type BrowserFailure = { kind: 'certificate' | 'offline' | 'dns' | 'timeout' | 'connection' | 'crash' | 'other'; url: string; code: number };
+export type BrowserFailure = { kind: 'certificate' | 'offline' | 'dns' | 'timeout' | 'connection' | 'crash' | 'other'; url: string; code: number;
+  /** A certificate error the user may choose to continue past: what Chromium found wrong, such as `net::ERR_CERT_AUTHORITY_INVALID`. */
+  certificate?: string };
 export function browserFailure(url: string, code: number): BrowserFailure {
   const kind = code <= -200 && code > -300 ? 'certificate' : code === -106 ? 'offline'
     : [-105, -137].includes(code) ? 'dns' : [-7, -118].includes(code) ? 'timeout'

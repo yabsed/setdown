@@ -86,7 +86,7 @@ export function createBrowserRuntime(workspace: WorkspaceState, desktop: Desktop
       if (workspace.activeId !== event.id || project.gitDiffActive) activate(event.id);
     } else if (event.type === 'close') {
       const tab = workspace.find(event.id);
-      if (tab?.kind === 'web' && tab.page.pdf) delete webPdfPositions[tab.page.pdf.token]; delete browser.readers[event.id]; delete browser.readerPositions[event.id]; delete browser.readerFind[event.id]; tabs.browserClosed(event.id); }
+      if (tab?.kind === 'web' && tab.page.pdf) delete webPdfPositions[tab.page.pdf.token]; delete browser.readers[event.id]; delete browser.readerPositions[event.id]; delete browser.readerFind[event.id]; delete browser.dialogs[event.id]; tabs.browserClosed(event.id); }
     else if (event.type === 'places') browser.revision++;
     else if (event.type === 'extensions' || event.type === 'theme-settings') browser.revision++;
     else if (event.type === 'download') {
@@ -111,6 +111,9 @@ export function createBrowserRuntime(workspace: WorkspaceState, desktop: Desktop
     else if (event.type === 'auth') {
       if (event.request) browser.auth[event.id] = event.request;
       else { delete browser.auth[event.id]; if (browser.authId === event.id) browser.authId = null; }
+    }
+    else if (event.type === 'dialog') {
+      if (event.request) browser.dialogs[event.id] = event.request; else delete browser.dialogs[event.id];
     }
     else if (event.type === 'find' && !browser.readers[event.id] && browser.findId === event.id && event.query === browser.query) { browser.active = event.active; browser.matches = event.matches; }
   });

@@ -111,7 +111,12 @@ export class TabNavigationController {
           if (resolved?.kind === 'file' && resolved.path !== location) return desktop.readDocumentLocation(resolved.path);
           throw error;
         });
-      } else prepared = Promise.resolve(browserURL(input));
+      } else {
+        // Checked here so that a wrong address fails before the tab changes. The address itself is read by the
+        // application, which knows the user's search engine and tries HTTPS before HTTP for a typed name.
+        browserURL(input);
+        prepared = Promise.resolve(input.trim() || 'about:blank');
+      }
     } catch (error) {
       if (!this.navigationTasks.has(id)) this.navigationRequests.delete(id);
       return Promise.reject(error);

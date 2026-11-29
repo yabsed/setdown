@@ -1,0 +1,113 @@
+// Second round: passkeys on localhost, a confirm() dialog, a notification request, a hung page and a local HTML file.
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+const require = createRequire(path.join(process.cwd(), 'package.json'));
+const { _electron } = require('@playwright/test');
+const out = process.argv[2];
+await mkdir(out, { recursive: true });
+const lab = await mkdtemp(path.join(os.tmpdir(), 'setdown-browser-probe2-'));
+const results = {};
+const note = (key, value) => { results[key] = value; console.log(key, '=>', typeof value === 'string' ? value : JSON.stringify(value)); };
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const shot = name => { try { execFileSync('import', ['-window', 'root', path.join(out, name)]); } catch (error) { console.log('no screenshot', String(error).split('\n')[0]); } };
+const key = name => execFileSync('python3', ['-c', `
+import ctypes, ctypes.util, sys
+x=ctypes.CDLL(ctypes.util.find_library('X11')); t=ctypes.CDLL(ctypes.util.find_library('Xtst'))
+x.XOpenDisplay.restype=ctypes.c_void_p; x.XFlush.argtypes=[ctypes.c_void_p]
+x.XStringToKeysym.argtypes=[ctypes.c_char_p]; x.XStringToKeysym.restype=ctypes.c_ulong
+x.XKeysymToKeycode.argtypes=[ctypes.c_void_p,ctypes.c_ulong]; x.XKeysymToKeycode.restype=ctypes.c_uint
+t.XTestFakeKeyEvent.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_int,ctypes.c_ulong]
+d=x.XOpenDisplay(None); k=x.XKeysymToKeycode(d,x.XStringToKeysym(sys.argv[1].encode()))
+t.XTestFakeKeyEvent(d,k,1,0); t.XTestFakeKeyEvent(d,k,0,0); x.XFlush(d)
+`, name]);
+
+const server = http.createServer((request, response) => {
+  response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  response.end('<!doctype html><meta charset="utf-8"><title>Probe</title><h1>Probe</h1><button id="b">button</button>');
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://localhost:${server.address().port}`;
+const { ELECTRON_RUN_AS_NODE: _ignored, ...inherited } = process.env;
+const launch = (argument, profile) => _electron.launch({ executablePath: require('electron'), chromiumSandbox: true, args: ['.', argument],
+  env: { ...inherited, XDG_CONFIG_HOME: path.join(lab, profile), SETDOWN_NATIVE_DIALOGS: '0' } });
+const stop = async app => {
+  await Promise.race([app.evaluate(({ app, BrowserWindow }) => { app.removeAllListeners('window-all-closed'); for (const window of BrowserWindow.getAllWindows()) window.destroy(); }).catch(() => {}), wait(5000)]);
+  await Promise.race([app.close().catch(() => {}), wait(8000)]);
+  try { app.process().kill('SIGKILL'); } catch { /* already gone */ }
+};
+
+let app;
+try {
+  app = await launch(`${origin}/probe`, 'config');
+  const shell = await app.firstWindow();
+  const web = (code, gesture = true) => app.evaluate(async ({ webContents }, [start, code, gesture]) => {
+    const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(start));
+    return contents ? contents.executeJavaScript(code, gesture) : 'NO-WEB-CONTENTS';
+  }, [origin, code, gesture]);
+  for (let attempt = 0; attempt < 120; attempt++) { if (await web('document.readyState').catch(() => '') === 'complete') break; await wait(500); }
+  const T = `(run, ms) => Promise.race([Promise.resolve().then(run).then(v => v === undefined ? 'resolved' : v, e => 'REJECT ' + (e && e.name) + ': ' + (e && e.message)), new Promise(r => setTimeout(() => r('PENDING after ' + ms + 'ms'), ms))])`;
+
+  note('webauthnCreate', await web(`(${T})(() => { const abort = new AbortController(); setTimeout(() => abort.abort(), 3000);
+    return navigator.credentials.create({ signal: abort.signal, publicKey: { challenge: new Uint8Array(32), rp: { name: 'Probe', id: 'localhost' },
+      user: { id: new Uint8Array(8), name: 'probe', displayName: 'Probe' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], timeout: 60000,
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' } } }).then(() => 'created'); }, 5000)`));
+  shot('webauthn.png');
+  note('webauthnGet', await web(`(${T})(() => { const abort = new AbortController(); setTimeout(() => abort.abort(), 3000);
+    return navigator.credentials.get({ signal: abort.signal, publicKey: { challenge: new Uint8Array(32), rpId: 'localhost', timeout: 60000 } }).then(() => 'got'); }, 5000)`));
+
+  note('notificationBefore', await web('Notification.permission'));
+  note('notificationRequest', await web(`(${T})(() => Notification.requestPermission(), 2500)`));
+  note('shellSaysAboutPermission', (await shell.locator('body').innerText()).split('\n').filter(line => /notif|permission|allow|알림/i.test(line)).slice(0, 5));
+  note('shellPermissionControls', await shell.locator('[aria-label*="ermission"], [title*="ermission"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') || node.getAttribute('title'))).catch(String));
+
+  // confirm(): is a dialog shown, and does its answer reach the page?
+  await web('window.answer = "not asked"; setTimeout(() => { window.answer = "asking"; window.answer = String(confirm("Probe confirm text")); }, 0); true');
+  await wait(2000); shot('confirm.png');
+  note('confirmWhileOpen', await Promise.race([web('window.answer'), wait(1500).then(() => 'PAGE BLOCKED (dialog open)')]));
+  key('Return'); await wait(1200);
+  note('confirmAfterReturn', await Promise.race([web('window.answer'), wait(1500).then(() => 'PAGE STILL BLOCKED')]));
+
+  // A page whose script never returns.
+  await app.evaluate(({ webContents }, start) => { const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(start));
+    globalThis.hung = []; contents.on('unresponsive', () => globalThis.hung.push('unresponsive')); contents.on('responsive', () => globalThis.hung.push('responsive'));
+    void contents.executeJavaScript('setTimeout(() => { const end = Date.now() + 25000; while (Date.now() < end) {} }, 0); true', true); }, origin);
+  await wait(800);
+  // Input makes Chromium's hang monitor start counting.
+  const where = await app.evaluate(({ BrowserWindow, webContents }, start) => {
+    const window = BrowserWindow.getAllWindows()[0], contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(start));
+    const view = window.contentView.children.find(child => child.webContents === contents), content = window.getContentBounds(), bounds = view.getBounds();
+    return { x: content.x + bounds.x + 80, y: content.y + bounds.y + 120 };
+  }, origin);
+  execFileSync('python3', ['-c', `
+import ctypes, ctypes.util, sys, time
+x=ctypes.CDLL(ctypes.util.find_library('X11')); t=ctypes.CDLL(ctypes.util.find_library('Xtst'))
+x.XOpenDisplay.restype=ctypes.c_void_p; x.XFlush.argtypes=[ctypes.c_void_p]
+t.XTestFakeMotionEvent.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_ulong]
+t.XTestFakeButtonEvent.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_int,ctypes.c_ulong]
+d=x.XOpenDisplay(None)
+for i in range(4):
+  t.XTestFakeMotionEvent(d,-1,int(sys.argv[1])+i*5,int(sys.argv[2]),0); t.XTestFakeButtonEvent(d,1,1,0); t.XTestFakeButtonEvent(d,1,0,0); x.XFlush(d); time.sleep(0.3)
+`, String(where.x), String(where.y)]);
+  await wait(17000); shot('hung.png');
+  note('hungPageEvents', await app.evaluate(() => globalThis.hung));
+  note('hungPageShell', (await shell.locator('body').innerText()).split('\n').filter(line => /respon|wait|응답|stopp|hang/i.test(line)).slice(0, 5));
+  await stop(app); app = undefined;
+
+  // A local HTML file given to the application.
+  await writeFile(path.join(lab, 'local.html'), '<!doctype html><meta charset="utf-8"><title>Local page title</title><h1 style="color: rgb(200, 0, 0)">Local heading</h1><script>document.title = "Script ran";</script>');
+  app = await launch(path.join(lab, 'local.html'), 'config2');
+  const second = await app.firstWindow(); await wait(5000); shot('local-html.png');
+  note('localHtml', { contents: await app.evaluate(({ webContents }) => webContents.getAllWebContents().map(item => item.getURL().slice(0, 90))),
+    tabs: await second.locator('.document-tab').allInnerTexts().catch(String) });
+} catch (error) { console.log('FAILED', String(error && error.stack || error).split('\n').slice(0, 6).join(' | ')); process.exitCode = 1; }
+finally {
+  await writeFile(path.join(out, 'results2.json'), JSON.stringify(results, null, 2));
+  if (app) await stop(app);
+  server.close();
+  await rm(lab, { recursive: true, force: true });
+}
+process.exit(process.exitCode ?? 0);
