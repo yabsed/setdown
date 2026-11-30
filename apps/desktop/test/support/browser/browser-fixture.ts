@@ -249,6 +249,32 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
         <h2>From this edition</h2><p>Closing line, ${sentence}</p></article>`);
       return;
     }
+    // Pictures of a news article: a photograph with declared dimensions inside the nested blocks and under the
+    // enlarge icon a page draws, plain landscape and portrait photographs, a small declared picture inside a
+    // line, a strip, and a link's picture. /picture-<width>x<height>.svg is a picture of that size.
+    const picture = req.url!.match(/^\/picture-(\d+)x(\d+)\.svg$/);
+    if (picture) {
+      res.setHeader('content-type', 'image/svg+xml');
+      res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="${picture[1]}" height="${picture[2]}"><rect width="100%" height="100%" fill="#27a"/></svg>`); return;
+    }
+    if (req.url === '/article-pictures') {
+      const text = (from: number) => Array.from({ length: 3 }, (_, i) => `<p>Picture paragraph ${from + i}: ${sentence} ${sentence}</p>`).join('\n');
+      res.end(`<!doctype html><title>Picture article</title><article><h1>The Picture Article Title</h1>
+        ${text(0)}
+        <figure><div><div><p><img src="/picture-1000x717.svg" width="616" height="441" alt="Declared landscape"></p>
+          <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24"><path d="M3 3h6v2H5v4H3z"/></svg></div></div>
+          <figcaption>The caption of the declared photograph, ${sentence}</figcaption></figure>
+        ${text(3)}
+        <figure><img src="/picture-1200x800.svg" alt="Plain landscape"><figcaption>The caption of the plain photograph.</figcaption></figure>
+        ${text(6)}
+        <p><img src="/picture-600x900.svg" alt="Portrait"></p>
+        <p>A line with a small picture <img src="/picture-400x400.svg" width="48" alt="Small declared"> inside it, ${sentence}</p>
+        ${text(9)}
+        <figure><img src="/picture-900x2700.svg" alt="Strip"></figure>
+        <p><a href="/second"><img src="/picture-1200x800.svg" alt="Linked"></a></p>
+        ${text(12)}</article>`);
+      return;
+    }
     // Paragraphs separated by line breaks: Readability rebuilds them as new elements,
     // so only the opening paragraph carries a block ordinal.
     if (req.url === '/article-breaks') {

@@ -293,7 +293,7 @@
   .cell-state > span { display: inline-flex; }
   .cell-language { margin-left: auto; text-transform: capitalize; }
   .error-state { color: var(--app-danger-text); }
-  .output-stale { margin: 4px 0; padding: 4px 8px; border-left: 2px solid var(--app-warning-border); background: var(--app-warning-surface); color: var(--app-warning-text); font-size: 12px; }
+  .output-stale { margin: 4px 0; padding: 4px 8px; border: 1px solid var(--app-warning-border); border-radius: 3px; background: var(--app-warning-surface); color: var(--app-warning-text); font-size: 12px; }
   .collapsed-output { color: var(--notebook-secondary-text); margin: 8px 0; }
   .collapsed-input { display: block; padding: 10px 8px; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .cell-editor { min-height: 35px; position: relative; }

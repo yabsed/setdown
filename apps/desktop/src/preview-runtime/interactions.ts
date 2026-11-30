@@ -27,7 +27,8 @@ export function installInteractions(options: Options): void {
     const anchor = options.sourceAtlas.anchorAtPoint(event.clientX, event.clientY, target, path);
     event.preventDefault();
     event.stopImmediatePropagation();
-    options.send({ type: 'edit-at-anchor', anchor });
+    // `gesture` marks what a person did in this preview, as opposed to an answer to the shell's request.
+    options.send({ type: 'edit-at-anchor', anchor, gesture: true });
   }, true);
 
   document.addEventListener('mousedown', (event) => {
@@ -45,7 +46,7 @@ export function installInteractions(options: Options): void {
       && !event.altKey) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      options.send({ type: 'marktex:open-find', revision: options.revision() });
+      options.send({ type: 'marktex:open-find', revision: options.revision(), gesture: true });
     }
   }, true);
 

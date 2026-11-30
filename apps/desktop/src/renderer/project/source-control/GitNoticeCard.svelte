@@ -57,9 +57,9 @@
 <style>
   .git-notice {
     --notice-color: var(--app-accent);
-    position: relative; display: flex; gap: 7px; flex-shrink: 0; margin: 8px; padding: 9px 9px 9px 8px;
+    position: relative; display: flex; gap: 7px; flex-shrink: 0; margin: 8px; padding: 9px;
     color: var(--app-text); border: 1px solid color-mix(in srgb, var(--notice-color) 34%, var(--app-border));
-    border-left: 3px solid var(--notice-color); border-radius: 4px;
+    border-radius: 4px;
     background: color-mix(in srgb, var(--notice-color) 7%, var(--app-surface));
     font-size: 12px; line-height: 1.45; overflow-wrap: anywhere;
   }

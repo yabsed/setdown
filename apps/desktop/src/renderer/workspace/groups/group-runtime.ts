@@ -80,8 +80,13 @@ export function createGroupRuntime(options: {
     const element = event.target as HTMLElement;
     // Let Monaco place the caret and focus its input before moving that editor
     // into the foreground host. Moving it during pointerdown can invalidate
-    // Chromium's following mousedown/focus target. Its focus event activates it.
+    // Chromium's following mousedown/focus target. Its focus event activates it,
+    // and the click does when no focus event came: the editor's input can already
+    // be this document's focused element when the click arrives. The click is heard
+    // after Monaco's own handlers, so a button of a background editor (Find's Close)
+    // gets its click before activation moves the editor's host.
     if (event.type === 'pointerdown' && element.closest('.monaco-editor')) return;
+    if (event.type === 'click' && !element.closest('.monaco-editor')) return;
     const media = element.closest<HTMLElement>('[data-media-tab], [data-terminal-tab]');
     const groupId = element.closest<HTMLElement>('[data-group-id]')?.dataset.groupId;
     const group = workspace.groups.groups.find(g => g.id === groupId);
@@ -98,7 +103,17 @@ export function createGroupRuntime(options: {
     if (!element.closest('.tab-strip') && tabId && (tabId !== workspace.activeId || documentBehindReview)) options.activate(tabId);
   }
   area.addEventListener('pointerdown', focusSurface, true);
+  area.addEventListener('click', focusSurface);
   area.addEventListener('focusin', focusSurface);
+  // A native view (a preview, a web page) took the keyboard. This document hears nothing of that
+  // and would keep its own focused element: the next keys the window hands back to the shell would
+  // go to it (an editor of another group), and a click on it would raise no focus event to make
+  // its group the active one. The address field gives up its focus the same way (LocationBar.svelte).
+  window.addEventListener('setdown:content-focused', () => {
+    let held = document.activeElement;
+    while (held?.shadowRoot?.activeElement) held = held.shadowRoot.activeElement;
+    if (held instanceof HTMLElement && held !== document.body) held.blur();
+  });
   const geometry = observeWorkspaceGeometry(area, options.layoutChanged);
   window.addEventListener('beforeunload', () => geometry.dispose(), { once: true });
   async function freezeBackgroundPreviews() {

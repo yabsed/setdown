@@ -299,8 +299,8 @@
   .git-branch-exchange svg { width: 12px; height: 12px; }
   .git-sequence {
     --sequence-color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--app-warning-border));
-    display: flex; flex-direction: column; flex-shrink: 0; gap: 4px; padding: 8px 10px 8px 9px;
-    border-bottom: 1px solid var(--app-border); border-left: 3px solid var(--sequence-color);
+    display: flex; flex-direction: column; flex-shrink: 0; gap: 4px; padding: 8px 10px;
+    border-bottom: 1px solid var(--app-border);
     background: color-mix(in srgb, var(--sequence-color) 8%, transparent); font-size: 11.5px; line-height: 1.45;
   }
   .git-sequence p { margin: 0; color: var(--app-muted-text); font-size: 11px; }

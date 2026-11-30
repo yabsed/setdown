@@ -69,10 +69,10 @@ They join the existing `media/image-reader.spec.ts` and full preview contract ga
 ### Document and web readers
 
 Rendered Markdown keeps its 14px screen body (`MARKDOWN_FONT_SIZE`). Web Reader
-uses an 18px body (`READER_FONT_SIZE`, the size of long-form news text; it shared
-Markdown's 14px until 2026-11-12 and was 20px until 2026-11-17, when 90% of that
-proved the better default). Reader is the selected Markdown theme scaled by
-18/14: its `--reader-scale` carries that ratio and the tab zoom, so every theme
+uses a 16.2px body (`READER_FONT_SIZE`; it shared Markdown's 14px until
+2026-11-12, was 20px until 2026-11-17 and 18px until 2026-11-30: each time 90% of
+the previous size proved the better default). Reader is the selected Markdown theme scaled by
+16.2/14: its `--reader-scale` carries that ratio and the tab zoom, so every theme
 length keeps its proportion to the text. Both use the app font and 2em page
 padding. Lines stop at an 840px measure (`DOCUMENT_MEASURE_PX`): a wider pane centers the text column while the surface still paints its
 full width, and a narrower pane uses all of its width. Tab zoom changes the text
@@ -81,6 +81,30 @@ width. The native Markdown preview, whose tab zoom scales every length, divides
 the width by `--setdown-content-zoom`, which `PreviewManager` publishes after each
 zoom application and document load (never at the default 100%). App zoom scales
 the column with the rest of the interface. PDF export keeps the page width.
+
+**Pictures in web Reader.** Text and pictures have separate measures. A picture
+(`<img>`) is at most 560px wide (`READER_PICTURE_MEASURE_PX`, two thirds of the
+text measure) and at most half the Reader pane high (never less than 240px), so
+a photograph and its caption fit on screen with text around them, whatever the
+window's shape; before 2026-11-30 a picture took the column's whole 840px and a
+3:2 photograph filled 70% of a 740px pane. Its own shape decides which bound
+applies, and it is never stretched: a width the page declared stays an upper
+bound, and a picture with both dimensions declared keeps its box before it
+arrives. In a column narrower than the picture measure a picture uses the
+column's whole width, so the share falls smoothly from 100% to two thirds as the
+window widens. The pane is a size query container, so the height bound follows
+the pane (a split group, not the window) and not the tab zoom. A picture more
+than 2.5 times as tall as it is wide (an infographic, a comic page) is a strip
+to scroll through and keeps the column's width. A click on a picture drawn
+smaller than the page asked for opens it to the column's width, no wider than
+the picture itself, and the next click closes it; the pointer shows which
+pictures open. The click is held 250ms like a link's, so a double-click on a
+picture still returns to the page there. A link's picture belongs to its link.
+A `<figure>` with a picture is a centered block of the picture measure with its
+picture centered, its caption in smaller muted centered lines, and without the
+icons a page draws over its picture. Inline SVG, Markdown preview and PDF export
+are unchanged. `browser/reader.spec.ts` (the picture test) checks each of these
+in the real Reader with pictures of known sizes.
 Web Reader loads the same installed Crossnote preview
 and code stylesheets and the same imported-theme color overrides, scoped to the
 article so the shell and other groups retain their styling. Headings, paragraphs,

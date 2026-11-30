@@ -592,6 +592,22 @@ export class BrowserManager {
     if (state && !state.window.isDestroyed() && !state.window.webContents.isDestroyed()) state.window.webContents.send('browser:event', event);
   }
   private broadcast(event: BrowserEvent) { for (const state of this.options.states()) this.send(state.webContentsId, event); }
+  /** Tell the shell that this visible page holds the keyboard. The shell hears of a native view's
+   * keyboard only from main: when the window system gives the view focus, and again before every
+   * command that reaches the shell while the view has it. In between, the shell may have made
+   * another group its active one, and it applies a command to its active tab. */
+  private keyboardIn(entry: Entry) {
+    if (this.live(entry) && entry.view.getVisible()) this.send(entry.owner, { type: 'focus', id: entry.page.id, keyboard: true });
+  }
+  /** Say so again if one of this window's visible pages holds the keyboard (see keyboardIn). */
+  announceKeyboard(owner: number): boolean {
+    for (const entry of this.views.values()) {
+      if (entry.owner !== owner || entry.contents.isDestroyed() || !entry.view.getVisible() || !entry.contents.isFocused()) continue;
+      this.keyboardIn(entry);
+      return true;
+    }
+    return false;
+  }
   private live(entry: Entry): boolean {
     const state = this.options.stateFor(entry.owner);
     return this.views.get(entry.page.id) === entry && !entry.contents.isDestroyed()
@@ -962,7 +978,7 @@ export class BrowserManager {
       this.error(entry, browserFailureMessage(entry.page.failure));
     });
     wc.on('audio-state-changed', () => this.publish(entry));
-    wc.on('focus', () => { if (this.live(entry) && view.getVisible()) this.send(entry.owner, { type: 'focus', id, keyboard: true }); });
+    wc.on('focus', () => this.keyboardIn(entry));
     wc.on('found-in-page', (_event, result) => {
       if (entry.find?.request === result.requestId) this.send(entry.owner, { type: 'find', id, query: entry.find.query,
         active: result.activeMatchOrdinal, matches: result.matches });
@@ -1066,7 +1082,11 @@ export class BrowserManager {
         : modifier && key === 'w' ? 'close-tab' : modifier && key === 'f' ? 'open-find'
         : modifier && input.shift && key === 'delete' ? 'clear-browsing-data'
         : input.control && key === 'tab' ? input.shift ? 'previous-tab' : 'next-tab' : null;
-      if (command) { event.preventDefault(); this.leaveFullscreen(entry); owner.window.webContents.focus(); owner.window.webContents.send('app:command', command); }
+      if (command) {
+        // The key was pressed in this page, so the shell must apply it to this page's tab (see announceKeyboard).
+        event.preventDefault(); this.leaveFullscreen(entry); this.keyboardIn(entry);
+        owner.window.webContents.focus(); owner.window.webContents.send('app:command', command);
+      }
       else if (key === 'f12' || (modifier && input.shift && !input.alt && key === 'i')) { event.preventDefault(); this.toggleInspector(entry); }
       else if (modifier && !input.shift && !input.alt && key === '\\') { event.preventDefault(); this.fillPassword(entry); }
       else if ((modifier && key === 'r') || key === 'f5') { event.preventDefault(); void this.reloadPage(entry, input.shift || (key === 'f5' && modifier)); }

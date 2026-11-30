@@ -143,7 +143,15 @@ const transfers: TabTransferManager = new TabTransferManager({ previews, browser
   globalWindowPositions: hasGlobalWindowPositions(process.platform, process.env, backend),
   windows: () => registry.values, theme: () => themes.id, createWindow: windows.create });
 const channels = windowIpc((id) => registry.stateForWebContents(id));
-function sendCommand(command: AppCommand): void { registry.focused()?.window.webContents.send('app:command', command); }
+/** A menu command (a click or its accelerator) for the focused window. The shell applies it to its
+ * active tab, so a native view that holds the keyboard is announced first: an accelerator pressed
+ * in a preview or a page must act on that view's tab, whichever group the shell last made active. */
+function sendCommand(command: AppCommand): void {
+  const state = registry.focused();
+  if (!state) return;
+  if (!previews.announceKeyboard(state.webContentsId)) browsers.announceKeyboard(state.webContentsId);
+  state.window.webContents.send('app:command', command);
+}
 const folderRequests = new FolderRequests();
 /** Show a folder in the focused window, creating one when Setdown has none. */
 function showFolder(request: import('../core/files/folder-types').FolderOpenRequest): void {

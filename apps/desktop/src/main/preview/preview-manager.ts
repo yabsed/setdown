@@ -163,13 +163,32 @@ export class PreviewManager {
     });
     view.webContents.on('focus', () => {
       this.returnFocusFromHiddenView(view);
-      if (!view.getVisible()) return;
-      const entry = Array.from(this.views.entries()).find(([, preview]) => preview.view === view);
-      if (entry) this.options.stateFor(entry[1].ownerWebContentsId)?.window.webContents.send('preview:message', {
-        tabId: entry[0], message: { source: 'crossnote', type: 'marktex:focus' },
-      });
+      this.keyboardIn(view);
     });
     return view;
+  }
+
+  /** Tell the shell that this visible preview holds the keyboard. The shell hears of a native
+   * view's keyboard only from main: when the window system gives the view focus, and again before
+   * every command that reaches the shell while the view has it. In between, the shell may have made
+   * another group its active one, and it applies a command to its active tab. */
+  private keyboardIn(view: WebContentsView) {
+    if (!view.getVisible()) return;
+    const entry = Array.from(this.views.entries()).find(([, preview]) => preview.view === view);
+    if (entry) this.options.stateFor(entry[1].ownerWebContentsId)?.window.webContents.send('preview:message', {
+      tabId: entry[0], message: { source: 'crossnote', type: 'marktex:focus' },
+    });
+  }
+
+  /** Say so again if one of this window's visible previews holds the keyboard (see keyboardIn). */
+  announceKeyboard(ownerId: number): boolean {
+    for (const entry of this.views.values()) {
+      const contents = entry.view.webContents;
+      if (entry.ownerWebContentsId !== ownerId || contents.isDestroyed() || !entry.view.getVisible() || !contents.isFocused()) continue;
+      this.keyboardIn(entry.view);
+      return true;
+    }
+    return false;
   }
 
   private failed(view: WebContentsView, reason: string) {
@@ -271,21 +290,17 @@ export class PreviewManager {
         return;
       }
       const key = input.key.toLowerCase();
-      if ((input.control || input.meta) && !input.alt && key === 't') {
-        event.preventDefault(); state.window.webContents.focus();
-        state.window.webContents.send('app:command', 'new-web-tab');
-      } else if (input.alt && !input.control && !input.meta && (key === 'arrowleft' || key === 'arrowright')) {
-        event.preventDefault(); state.window.webContents.focus();
-        state.window.webContents.send('app:command', key === 'arrowleft' ? 'navigate-back' : 'navigate-forward');
-      } else if (input.key === 'Escape') {
-        event.preventDefault();
-        state.window.webContents.focus();
-        state.window.webContents.send('app:command', 'escape' satisfies AppCommand);
-      } else if (input.key.toLowerCase() === 'f' && (input.control || input.meta) && !input.alt) {
-        event.preventDefault();
-        state.window.webContents.focus();
-        state.window.webContents.send('preview:open-find', tabId);
-      }
+      // The key was pressed in this preview, so the shell must apply it to this preview's tab.
+      const forward = (channel: 'app:command' | 'preview:open-find', payload: string) => {
+        event.preventDefault(); this.keyboardIn(view);
+        state.window.webContents.focus(); state.window.webContents.send(channel, payload);
+      };
+      if ((input.control || input.meta) && !input.alt && key === 't') forward('app:command', 'new-web-tab' satisfies AppCommand);
+      else if (input.alt && !input.control && !input.meta && (key === 'arrowleft' || key === 'arrowright')) {
+        forward('app:command', (key === 'arrowleft' ? 'navigate-back' : 'navigate-forward') satisfies AppCommand);
+      } else if (input.key === 'Escape') forward('app:command', 'escape' satisfies AppCommand);
+      // A rendered review pane has no search of its own: it keeps the keyboard instead of giving it away for nothing.
+      else if (key === 'f' && (input.control || input.meta) && !input.alt && !/^git-diff:.*:[ab]$/.test(tabId)) forward('preview:open-find', tabId);
     });
   }
 
@@ -552,6 +567,9 @@ export class PreviewManager {
     const found = Array.from(this.views.entries()).find(([, preview]) => preview.view.webContents.id === senderId);
     if (!found) return;
     const [tabId, preview] = found;
+    // What a person did in this preview (a double-click to edit, find) is applied by the shell to
+    // its active tab, like a forwarded key: this preview is where the person is (see keyboardIn).
+    if (message.gesture === true) this.keyboardIn(preview.view);
     this.reviews.receive(tabId, message);
     if (message.type === 'marktex:html-updated') {
       this.waiters.get(`${tabId}:${Math.max(0, Number(message.revision) || 0)}`)?.(

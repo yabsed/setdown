@@ -9,7 +9,7 @@
   import { browser, type ReaderPosition } from './browser-state.svelte';
   import { createRenderedFind } from './rendered-find';
   import { zoomState } from '../zoom-state.svelte';
-  import { DOCUMENT_MEASURE_PX, MARKDOWN_FONT_SIZE, READER_FONT_SIZE } from '../../core/theme/typography';
+  import { DOCUMENT_MEASURE_PX, MARKDOWN_FONT_SIZE, READER_FONT_SIZE, READER_PICTURE_MEASURE_PX } from '../../core/theme/typography';
 
   let { actions, groupId, tabId, snapshot }: {
     actions: AppActions; groupId: string; tabId: string; snapshot: ReaderSnapshot;
@@ -68,6 +68,39 @@
   const clamp = (value: number) => Math.max(0, Math.min(1, value));
   const normalize = (value: string | null) => (value ?? '').replace(/\s+/g, ' ').trim();
   const stamped = () => [...container.querySelectorAll<HTMLElement>('[data-setdown-block]')];
+
+  /** A picture this many times as tall as it is wide is a strip to scroll through (an infographic,
+   * a comic page), not a photograph to fit in the pane. It keeps the column's width. */
+  const STRIP_RATIO = 2.5;
+  /** Record a picture's shape (width over height) for the style rules and mark a strip: by the
+   * picture itself, or before it arrives by the dimensions the page declared. */
+  function classifyPicture(image: HTMLImageElement) {
+    if (image.dataset.readerPicture) return;
+    const shape = image.naturalHeight ? image.naturalWidth / image.naturalHeight
+      : Number(image.getAttribute('width')) / Number(image.getAttribute('height'));
+    if (!(shape > 0) || !Number.isFinite(shape)) return;
+    image.style.setProperty('--reader-picture-shape', String(shape));
+    if (1 / shape > STRIP_RATIO) image.dataset.readerPicture = 'long';
+  }
+  /** The picture an event is on. A link's picture belongs to the link. */
+  function pictureOf(target: EventTarget | null): HTMLImageElement | undefined {
+    return target instanceof HTMLImageElement && !target.closest('a[href]') ? target : undefined;
+  }
+  /** Whether the picture is drawn smaller than the page asked for and the column has room for. */
+  function shrunk(image: HTMLImageElement): boolean {
+    const declared = Number(image.getAttribute('width')) || image.naturalWidth;
+    return image.getBoundingClientRect().width + 1 < Math.min(content.clientWidth, declared, image.naturalWidth || declared);
+  }
+  /** A click opens a shrunk picture to the column's width (no wider than the picture itself); the next click closes it. */
+  function togglePicture(image: HTMLImageElement) {
+    if (image.dataset.readerPicture === 'open') delete image.dataset.readerPicture;
+    else if (!image.dataset.readerPicture && shrunk(image)) image.dataset.readerPicture = 'open';
+  }
+  /** The pointer shows which pictures a click would open. */
+  function hovered(event: PointerEvent) {
+    const image = pictureOf(event.target);
+    if (image && !image.dataset.readerPicture) image.toggleAttribute('data-reader-openable', shrunk(image));
+  }
 
   /** The scroll offset that shows an anchor's block at its viewport height. An article
    * without marked blocks has only its start to measure from. */
@@ -171,12 +204,14 @@
     // Late image loads reflow the article; settle once more unless the user
     // has already taken over the scroll position.
     const settle = () => { if (current() && !userScrolled) positionAt(browser.readerPositions[tabId] ?? snapshot.anchor); };
-    element.addEventListener('load', settle, true);
+    for (const image of content.querySelectorAll('img')) classifyPicture(image);
+    const loaded = (event: Event) => { if (event.target instanceof HTMLImageElement) classifyPicture(event.target); settle(); };
+    element.addEventListener('load', loaded, true);
     const timer = setTimeout(settle, 350);
     return () => {
       // A tab switch can follow the last scroll within the same frame. Measure before the theme goes.
       if (publishFrame) { cancelAnimationFrame(publishFrame); publishPosition(); }
-      disposed = true; theme.disconnect(); style.remove(); window.removeEventListener('setdown:reader-focus', focus); window.removeEventListener('setdown:reader-select-all', select); finder?.dispose(); element.removeEventListener('load', settle, true); clearTimeout(timer); clearTimeout(themeTimer); clearTimeout(linkTimer); };
+      disposed = true; theme.disconnect(); style.remove(); window.removeEventListener('setdown:reader-focus', focus); window.removeEventListener('setdown:reader-select-all', select); finder?.dispose(); element.removeEventListener('load', loaded, true); clearTimeout(timer); clearTimeout(themeTimer); clearTimeout(linkTimer); };
   });
 
   function anchorFor(el: HTMLElement | undefined): ReaderAnchor {
@@ -252,7 +287,12 @@
    * can still mean "back to the page here", as in the Markdown viewer. */
   function clicked(event: MouseEvent) {
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
-    if (!link) return;
+    if (!link) {
+      // Held like a link's click: a double-click on a picture still returns to the page there.
+      const image = pictureOf(event.target);
+      if (image) { clearTimeout(linkTimer); linkTimer = setTimeout(() => togglePicture(image), 250); }
+      return;
+    }
     const href = link.getAttribute('href')!;
     event.preventDefault();
     if (href.startsWith('#')) {
@@ -280,10 +320,11 @@
   data-reader-theme={readyTheme} data-zoom-tab={tabId} style:font-size={`${MARKDOWN_FONT_SIZE * scale}px`} bind:this={container}
   style:--reader-scale={scale}
   style:--reader-measure={DOCUMENT_MEASURE_PX}
+  style:--reader-picture-measure={READER_PICTURE_MEASURE_PX}
   style:--reader-font-size={`${MARKDOWN_FONT_SIZE * scale}px`}
   onscroll={onScroll}
   oncontextmenu={contextMenu}
-  onclick={clicked} ondblclick={dblclick} onkeydown={keydown}>
+  onclick={clicked} ondblclick={dblclick} onkeydown={keydown} onpointerover={hovered}>
   <div class="web-reader-column" class:pending={!readyTheme && !unthemed}>
     <div class="web-reader-content" bind:this={content}>
       <h1>{article.title}</h1>
@@ -300,6 +341,11 @@
     background: var(--preview-background); color: var(--app-text);
     font-family: var(--app-font-family); line-height: 1.6; word-wrap: break-word;
     cursor: text; outline: none; font-synthesis: initial; text-rendering: auto;
+    /* The pane is the query container of its pictures: 1cqh is 1% of the height of its content box. */
+    container-type: size;
+    --reader-picture-width: calc(var(--reader-picture-measure) * 1px);
+    /* Half the pane: its content box and half of the 2em + 5em of padding. A very low pane keeps pictures recognizable. */
+    --reader-picture-height: max(240px, calc(50cqh + 3.5 * var(--reader-font-size)));
   }
   /* The same centered measure as rendered Markdown (core/theme/typography.ts). It is
      a fixed width: tab zoom scales the text, not the column. */
@@ -321,6 +367,32 @@
   .web-reader :global(table) { display: block; max-width: 100%; overflow-x: auto; }
   /* KaTeX's own SVGs (roots, stretched brackets) have a calculated height; their wide viewBoxes collapse under height: auto. */
   .web-reader :global(img), .web-reader :global(svg:not(.katex svg)) { max-width: 100%; height: auto; }
+  /* Pictures have a measure of their own, narrower than the text's, and take at most half the
+     pane's height: a photograph and its caption fit on screen with text around them, whatever the
+     window's shape. A column narrower than that measure gives a picture its whole width. A strip
+     and a picture the reader opened (data-reader-picture) keep the column's width. */
+  .web-reader :global(img:not([data-reader-picture])) { max-width: min(100%, var(--reader-picture-width)); }
+  /* The picture's own shape decides which of the two bounds applies. */
+  .web-reader :global(img:not([data-reader-picture]):not([width][height])) { width: auto; max-height: var(--reader-picture-height); }
+  /* A width the page declared stays an upper bound. */
+  .web-reader :global(img[width]:not([data-reader-picture]):not([height])) { max-width: min(100%, var(--reader-picture-width), attr(width px, 100%)); }
+  /* With both dimensions declared the box is known before the picture arrives. It keeps the declared
+     width, and the height bound is applied as the width of that shape (classifyPicture records it). */
+  .web-reader :global(img[width][height]:not([data-reader-picture])) {
+    max-width: min(100%, var(--reader-picture-width), calc(var(--reader-picture-height) * var(--reader-picture-shape, 1)));
+  }
+  .web-reader :global(img[data-reader-picture="open"]) { width: auto; cursor: zoom-out; }
+  .web-reader :global(img[data-reader-openable]:not([data-reader-picture])) { cursor: zoom-in; }
+  /* A figure is a centered block of the picture measure: its picture is centered in it, and its
+     caption wraps under the picture in centered lines of even length, whatever the picture's width. */
+  .web-reader :global(figure:has(img)) { max-width: var(--reader-picture-width); margin-inline: auto; }
+  .web-reader :global(figure:has(img[data-reader-picture])) { max-width: none; }
+  .web-reader :global(figure img:not(figcaption img)) { display: block; margin-inline: auto; }
+  .web-reader :global(figcaption) {
+    margin-top: .5em; color: var(--app-muted-text); font-size: .85em; line-height: 1.5; text-align: center; text-wrap: balance;
+  }
+  /* What a page draws over its picture (an enlarge or a share icon) does nothing in a snapshot. */
+  .web-reader :global(figure:has(img) svg) { display: none; }
   /* A formula wider than the column scrolls by itself, as in rendered Markdown. */
   .web-reader :global(.katex-display) { overflow-x: auto; overflow-y: hidden; }
 </style>

@@ -669,7 +669,14 @@ export function startWorkspace(desktop: DesktopPort) {
       if (projects.previewMessage(payload)) return;
       preview.receive(payload); reader.handleMessage(payload);
     },
-    previewFindRequested: (tabId) => { if (tabId === workspace.activeId && session.surface === 'viewer') reader.openFind(); },
+    // The preview that asks holds the keyboard. Main has given the keyboard to this document for the
+    // search field, so the request is never dropped because another group was the active one.
+    previewFindRequested: (tabId) => {
+      void (async () => {
+        if (tabId !== workspace.activeId && workspace.groups.groups.some(group => group.activeId === tabId)) await actions.activateTab(tabId);
+        if (tabId === workspace.activeId && session.surface === 'viewer') reader.openFind();
+      })();
+    },
     documentOpened: (opened) => { projectOpenRequest++; projects.deactivateGitDiff(); void tabs.show(opened); },
     externalChange: change => {
       const target = workspace.contents.find(tab => tab.document.path === change.path);

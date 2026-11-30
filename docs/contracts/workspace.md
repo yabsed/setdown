@@ -652,6 +652,45 @@ It ignores content/editor mutations and suppresses duplicate geometry updates.
 `preview/native-layout.spec.ts` checks late position changes without resizing,
 retained native identity, composed screen pixels and native pointer input.
 
+**Keyboard ownership.** Three states say where the person is, and no one module
+owns them: the contents the window system gives keys to (a Markdown preview, a
+web page, an overlay or the shell page; only main sees and moves it), the shell
+document's own focused element, and the shell's focused group, to which the shell
+applies every command. They are brought into agreement at these points.
+
+- A visible preview or page that takes the keyboard is announced to the shell
+  (`marktex:focus`, the browser `focus` event with `keyboard`). The shell makes its
+  group the focused one and gives up its own focused element
+  (`setdown:content-focused`, heard in `group-runtime.ts` and `LocationBar.svelte`).
+  While a native view holds the keyboard the shell document therefore keeps no
+  focused element of another group: keys that main hands back to the shell do not
+  reach a document the person left, and a click on that document's editor raises a
+  focus event again. A click in a Monaco editor that raises no focus event still
+  makes its group the focused one, after Monaco's own handlers have had the click
+  (`click` in `group-runtime.ts`).
+- A key that main takes from a native view and forwards to the shell (Ctrl+T,
+  Alt+Left/Right, Escape and Ctrl+F in a preview; the tab and find shortcuts in a
+  page) acts on that view's tab, and so does a menu accelerator pressed while a
+  native view holds the keyboard (`sendCommand` in `main.ts`). Main announces the
+  view before the command (`keyboardIn`, `announceKeyboard` in `PreviewManager`
+  and `BrowserManager`), whichever group the shell last made the focused one. What
+  a person does inside a preview and the shell applies to its active tab
+  (double-click to edit, find during composition) carries `gesture` and is
+  announced the same way.
+- Find requested from a preview opens for that preview's tab, which becomes the
+  active one first when another group is focused (`previewFindRequested`). The
+  request is never dropped after the keyboard has left the preview. A rendered Git
+  review pane has no search and keeps the keyboard on Ctrl+F.
+
+The find panel closes when its group stops being the focused one, so it does not
+hold the keyboard for another group's tab. The keyboard-owner case in
+`editor-groups.spec.ts` drives all of this with real pointer and key input on the
+isolated display: a source editor in one group, a rendered document in the other,
+and a focus event inside the shell that makes the editor's group the focused one
+while the preview still holds the keyboard. Find, Escape and a menu accelerator
+pressed in the preview must then act on the preview's document and leave the
+other document untouched.
+
 Media cache capacity applies to hidden readers: every visible group's media surface
 is pinned until it becomes hidden. `active` on a media surface means visible;
 PDF search commands additionally require command focus. Splitting, moving and

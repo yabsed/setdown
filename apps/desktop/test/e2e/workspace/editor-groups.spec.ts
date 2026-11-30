@@ -1,6 +1,6 @@
 import { electron } from '../../support/electron/electron-app';
 import { expect, test, type Page, type Locator } from '@playwright/test';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebContentsView } from 'electron';
@@ -9,6 +9,7 @@ import { dragTerminal } from '../../support/terminal/terminal-drag';
 import { disposeApplication, focusApplication } from '../../support/electron/electron-app';
 import { openApplicationMenu } from '../../support/electron/application-menu';
 import { nativeInput } from '../../support/electron/native-input';
+import { findOverlay, findOverlayVisible } from '../../support/browser/browser-fixture';
 
 async function open(page: Page, file: string) {
   await page.evaluate(file => (window as unknown as { marktex: MarkTexApi }).marktex.openLink(`marktex-resource://file${file}`), file);
@@ -427,6 +428,106 @@ test('a preview is only ever placed in its own group while focus moves between g
     expect(all.filter(placement => placement.tabId === ids.beside && placement.x >= body.x)).toEqual([]);
   } catch (error) {
     await page.screenshot({ path: test.info().outputPath('group-focus-preview.png') }).catch(() => {});
+    throw error;
+  } finally { await disposeApplication(app); await rm(root, { recursive: true, force: true }); }
+});
+
+test('a key pressed in a native preview acts on that preview, and the shell keeps no focus of its own meanwhile', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-keyboard-owner-'));
+  const source = path.join(root, 'source.md'), reading = path.join(root, 'reading.md');
+  const sourceText = `# Source\n\n${Array.from({ length: 20 }, (_, i) => `Source paragraph ${i}.`).join('\n\n')}\n`;
+  await writeFile(source, sourceText);
+  await writeFile(reading, `# Reading\n\n${Array.from({ length: 3 }, (_, i) => `Reading paragraph ${i} holds a needle.`).join('\n\n')}\n`);
+  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+  const app = await electron.launch({ args: ['.', source], env: { ...env, XDG_CONFIG_HOME: path.join(root, 'config') } });
+  const page = await app.firstWindow();
+  try {
+    await focusApplication(app);
+    await open(page, reading);
+    await drop(page, 'reading.md', 0, 'right');
+    await expect(page.locator('.editor-group')).toHaveCount(2);
+    const left = page.locator('.editor-group').first(), right = page.locator('.editor-group').nth(1);
+    // Real input throughout: only the window system moves the keyboard between the shell and a native preview.
+    const click = async (group: typeof left, fx = .5, fy = .5) => {
+      const box = (await group.locator('.group-body').boundingBox())!;
+      await nativeInput({ click: await app.evaluate(({ BrowserWindow }, point) => {
+        const owner = BrowserWindow.getAllWindows()[0], bounds = owner.getContentBounds(), zoom = owner.webContents.getZoomFactor();
+        return { x: bounds.x + point.x * zoom, y: bounds.y + point.y * zoom };
+      }, { x: box.x + box.width * fx, y: box.y + box.height * fy }) });
+    };
+    /** Which contents the window system gives keys to. */
+    const keyboard = () => app.evaluate(({ webContents }) => {
+      const url = webContents.getFocusedWebContents()?.getURL() ?? '';
+      return url.includes('browser-find-overlay=1') ? 'find' : url.startsWith('marktex-preview:') ? 'preview' : url.startsWith('file:') ? 'shell' : url;
+    });
+    /** What the shell document itself holds as its focused element. */
+    const shellFocus = () => page.evaluate(() => document.activeElement === document.body ? 'none'
+      : document.activeElement?.closest('.monaco-editor') ? 'editor' : 'other');
+    // The focused group's editor is laid over its group, outside `.editor-group`: find editors by their text.
+    const editor = (text: string) => page.locator('.monaco-editor .view-lines').filter({ hasText: text });
+    const sourceEditor = editor('Source paragraph 0.');
+    await click(left); await expect(left).toHaveClass(/focused/);
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('menu-toggle-surface')!.click());
+    await expect(sourceEditor).toBeVisible();
+    await click(left, .4, .5);
+    await expect.poll(shellFocus).toBe('editor'); expect(await keyboard()).toBe('shell');
+
+    // The editor's input is still the shell's focused element when another group becomes the focused
+    // one. A click on that editor raises no focus event, and must make its group the focused one all the same.
+    await right.locator('.group-body').dispatchEvent('focusin');
+    await expect(right).toHaveClass(/focused/); expect(await shellFocus()).toBe('editor');
+    await click(left, .4, .6);
+    await expect(left).toHaveClass(/focused/);
+
+    // The preview takes the keyboard: its group is the active one and the editor gives up the shell's focus,
+    // so a later click on that editor raises a focus event and makes its group the active one again.
+    await click(right);
+    await expect(right).toHaveClass(/focused/); await expect.poll(keyboard).toBe('preview');
+    await expect.poll(shellFocus).toBe('none');
+    await click(left, .4, .5);
+    await expect(left).toHaveClass(/focused/); await expect.poll(shellFocus).toBe('editor');
+    await expect.poll(keyboard).toBe('shell');
+    await click(right);
+    await expect(right).toHaveClass(/focused/); await expect.poll(keyboard).toBe('preview');
+
+    // A focus event inside the shell makes the left group the active one while the preview still
+    // holds the keyboard. Find pressed in the preview must search the preview.
+    const strayFocus = async () => {
+      await left.locator('.group-body').dispatchEvent('focusin');
+      await expect(left).toHaveClass(/focused/); expect(await keyboard()).toBe('preview');
+    };
+    await strayFocus();
+    await nativeInput({ chord: ['Control_L', 'f'] });
+    await expect.poll(() => findOverlayVisible(app)).toBe(true);
+    await expect(right).toHaveClass(/focused/);
+    const panel = await findOverlay(app), input = panel.getByRole('textbox', { name: 'Find in rendered document' });
+    await expect(input).toBeFocused(); await expect.poll(keyboard).toBe('find');
+    await nativeInput({ text: 'needle' });
+    await expect(panel.locator('.find-count')).toHaveText('1 / 3');
+    await expect(page.locator('.find-widget.visible')).toHaveCount(0);
+    await nativeInput({ keys: ['Escape'] });
+    await expect.poll(() => findOverlayVisible(app)).toBe(false); await expect.poll(keyboard).toBe('preview');
+
+    // Escape pressed in the preview is its own: the source document of the other group stays in its
+    // editor, and what is typed next does not reach it.
+    await strayFocus();
+    await nativeInput({ keys: ['Escape'] });
+    await expect(right).toHaveClass(/focused/);
+    await nativeInput({ text: 'zz' });
+    await expect(sourceEditor).toBeVisible();
+    await expect(editor('zz')).toHaveCount(0);
+    await expect(left.locator('.document-tab[aria-selected="true"] .tab-dirty')).toHaveCount(0);
+
+    // A menu accelerator pressed in the preview acts on the preview's document as well.
+    await click(right); await expect.poll(keyboard).toBe('preview');
+    await strayFocus();
+    await nativeInput({ chord: ['Control_L', 'e'] });
+    await expect(editor('Reading paragraph 0 holds a needle.')).toBeVisible();
+    await expect(right).toHaveClass(/focused/);
+    await expect(sourceEditor).toBeVisible();
+    expect(await readFile(source, 'utf8')).toBe(sourceText);
+  } catch (error) {
+    await page.screenshot({ path: test.info().outputPath('keyboard-owner.png') }).catch(() => {});
     throw error;
   } finally { await disposeApplication(app); await rm(root, { recursive: true, force: true }); }
 });

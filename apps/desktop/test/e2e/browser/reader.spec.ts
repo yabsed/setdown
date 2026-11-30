@@ -278,7 +278,7 @@ test('Esc opens reader mode at the same block and double-click returns to the li
       return { font: style.fontFamily, size: style.fontSize };
     });
     expect(look.font.split(',')[0].replaceAll('"', '').trim()).toBe('Monoplex KR');
-    expect(look.size).toBe('18px');
+    expect(look.size).toBe('16.2px');
     await expect.poll(() => reader.evaluate(el => {
       const rect = el.getBoundingClientRect();
       const golden = rect.top + el.clientHeight * 0.372;
@@ -378,7 +378,7 @@ test('reader toolbar and wheel share the live website tab zoom while other Markd
     await expect(textReset).toHaveText('120%');
     await f.page.getByRole('button', { name: 'Zoom text in', exact: true }).click();
     await expect(textReset).toHaveText('130%');
-    await expect.poll(() => reader.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(23.4, 2);
+    await expect.poll(() => reader.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(21.06, 2);
     await reader.hover();
     await f.page.keyboard.down('Control'); await f.page.mouse.wheel(0, -80); await f.page.keyboard.up('Control');
     await expect(textReset).toHaveText('140%');
@@ -515,7 +515,7 @@ test('web articles share native Markdown typography and theme styles without aff
     await evaluatePage(f.app, f.origin, `document.querySelector('article').innerHTML = ${JSON.stringify('<h1>Long article</h1>' + body + paragraphs)}; true`);
     await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
     const reader = f.page.getByRole('region', { name: 'Reader mode', exact: true });
-    // Reader is the Markdown theme scaled to its larger body (18px against 14px), so
+    // Reader is the Markdown theme scaled to its larger body (16.2px against 14px), so
     // lengths are compared in em of each surface's body size.
     const measure = (root: Element) => {
       const base = parseFloat(getComputedStyle(root).fontSize);
@@ -547,7 +547,7 @@ test('web articles share native Markdown typography and theme styles without aff
     const differences: { theme: string; selector: string; property: string; expected: string; actual: string }[] = [];
     // Lengths match within half of 0.01em. Comparing strings rounded to 0.01em splits equal
     // values that sit on a rounding boundary: h2's 0.525em bottom padding is 7.35px of 14px
-    // and 9.45px of 18px, which round to 0.53em and 0.52em.
+    // and 8.505px of 16.2px, which can round to 0.53em and 0.52em.
     const lengths = /-?\d*\.?\d+em/g;
     const sameLengths = (actual: string | undefined, expected: string, tolerance: number) => {
       const a = actual?.match(lengths) ?? [], b = expected.match(lengths) ?? [];
@@ -586,6 +586,97 @@ test('web articles share native Markdown typography and theme styles without aff
     await expect(address).toBeFocused();
     expect(Math.abs((await reader.locator('p').filter({ hasText: 'Passage 20:' }).boundingBox())!.y - anchor!.y)).toBeLessThan(2);
     await f.page.screenshot({ path: test.info().outputPath('web-reader-markdown-typography.png') });
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('web Reader pictures keep their own measure and half the pane, strips keep the column, and a click opens a picture', async () => {
+  const f = await fixture(false);
+  try {
+    const size = (width: number, height: number) => f.app.evaluate(({ BrowserWindow }, size) => {
+      const window = BrowserWindow.getAllWindows()[0]; window.unmaximize(); window.setContentSize(size[0], size[1]); }, [width, height]);
+    await size(1100, 800);
+    await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/article-pictures`);
+    await expect(f.page.getByRole('tab', { name: /Picture article/ })).toHaveAttribute('aria-selected', 'true');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    const reader = f.page.locator('.web-reader');
+    await expect(reader).toHaveAttribute('data-reader-theme', /.+/);
+    const picture = (alt: string) => reader.locator(`img[alt="${alt}"]`);
+    for (const alt of ['Declared landscape', 'Plain landscape', 'Portrait', 'Small declared', 'Strip', 'Linked']) {
+      await expect.poll(() => picture(alt).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), { message: alt }).toBe(true);
+    }
+    type Box = { width: number; height: number; left: number; right: number; state: string };
+    const measure = () => reader.evaluate(element => {
+      const column = element.querySelector('.web-reader-content')!.getBoundingClientRect();
+      const box = (target: Element): Box => { const rect = target.getBoundingClientRect(); return { width: rect.width, height: rect.height,
+        left: rect.left - column.left, right: column.right - rect.right, state: (target as HTMLElement).dataset.readerPicture ?? '' }; };
+      const pictures = Object.fromEntries([...element.querySelectorAll('img')].map(image => [image.alt, box(image)])) as Record<string, Box>;
+      const figure = element.querySelector('figure')!, caption = figure.querySelector('figcaption')!, icon = figure.querySelector('svg');
+      return { pane: element.clientHeight, column: column.width, body: parseFloat(getComputedStyle([...element.querySelectorAll('.web-reader-content p')].find(paragraph => paragraph.textContent!.startsWith('Picture paragraph'))!).fontSize),
+        pictures, figure: box(figure), caption: { size: parseFloat(getComputedStyle(caption).fontSize), align: getComputedStyle(caption).textAlign, ...box(caption) },
+        icon: icon ? getComputedStyle(icon).display : 'removed' };
+    });
+    const near = (actual: number, expected: number, label: string) => expect(Math.abs(actual - expected), `${label}: ${actual} against ${expected}`).toBeLessThanOrEqual(1);
+    const MEASURE = 560;
+    await expect.poll(async () => Math.round((await measure()).column)).toBe(840);
+    let seen = await measure();
+    const half = seen.pane / 2;
+    expect(half).toBeGreaterThan(240);
+    // A photograph with declared dimensions: bounded by half the pane through its shape, never by its declared 616px alone.
+    near(seen.pictures['Declared landscape'].height, Math.min(half, MEASURE * 717 / 1000), 'declared height');
+    near(seen.pictures['Declared landscape'].width, seen.pictures['Declared landscape'].height * 1000 / 717, 'declared shape');
+    // Without declared dimensions the picture's own shape decides which of the two bounds applies.
+    near(seen.pictures['Plain landscape'].width, Math.min(MEASURE, half * 1.5), 'plain width');
+    near(seen.pictures['Plain landscape'].height, seen.pictures['Plain landscape'].width / 1.5, 'plain shape');
+    near(seen.pictures['Portrait'].height, half, 'portrait height');
+    near(seen.pictures['Portrait'].width, half * 2 / 3, 'portrait shape');
+    // A width the page declared stays an upper bound; a strip keeps the column; a link's picture is bounded like any other.
+    near(seen.pictures['Small declared'].width, 48, 'small declared'); near(seen.pictures['Small declared'].height, 48, 'small declared');
+    expect(seen.pictures['Strip'].state).toBe('long');
+    near(seen.pictures['Strip'].width, 840, 'strip width'); near(seen.pictures['Strip'].height, 2520, 'strip height');
+    near(seen.pictures['Linked'].width, seen.pictures['Plain landscape'].width, 'linked width');
+    // A figure is centered, as wide as the picture measure at most, with a smaller centered caption and without the page's icon.
+    near(seen.figure.width, MEASURE, 'figure width'); near(seen.figure.left, seen.figure.right, 'figure centered');
+    near(seen.pictures['Declared landscape'].left, seen.pictures['Declared landscape'].right, 'picture centered');
+    near(seen.caption.size, seen.body * .85, 'caption size'); expect(seen.caption.align).toBe('center');
+    expect(seen.caption.width).toBeLessThanOrEqual(MEASURE + 1);
+    expect(seen.icon).toBe('none');
+    // Tab zoom changes the text, not the pictures.
+    const before = seen.pictures['Portrait'];
+    await f.page.getByRole('button', { name: 'Zoom text in', exact: true }).click();
+    await expect.poll(async () => (await measure()).body).toBeGreaterThan(seen.body);
+    seen = await measure();
+    near(seen.pictures['Portrait'].height, before.height, 'zoomed portrait height'); near(seen.pictures['Portrait'].width, before.width, 'zoomed portrait width');
+    await f.page.getByRole('button', { name: 'Zoom text out', exact: true }).click();
+    // The pointer shows which pictures a click opens. A click opens the picture to the column, the next click closes it.
+    await picture('Plain landscape').scrollIntoViewIfNeeded(); await picture('Plain landscape').hover();
+    await expect(picture('Plain landscape')).toHaveCSS('cursor', 'zoom-in');
+    await picture('Plain landscape').click();
+    await expect(picture('Plain landscape')).toHaveAttribute('data-reader-picture', 'open');
+    await expect(picture('Plain landscape')).toHaveCSS('cursor', 'zoom-out');
+    seen = await measure();
+    near(seen.pictures['Plain landscape'].width, 840, 'opened width'); near(seen.pictures['Plain landscape'].height, 560, 'opened height');
+    await picture('Plain landscape').click();
+    await expect(picture('Plain landscape')).not.toHaveAttribute('data-reader-picture');
+    near((await measure()).pictures['Plain landscape'].width, Math.min(MEASURE, half * 1.5), 'closed width');
+    await picture('Small declared').scrollIntoViewIfNeeded(); await picture('Small declared').hover();
+    await expect(picture('Small declared')).not.toHaveAttribute('data-reader-openable');
+    await picture('Small declared').click(); await f.page.waitForTimeout(400);
+    await expect(picture('Small declared')).not.toHaveAttribute('data-reader-picture');
+    // A lower pane gives lower pictures, down to 240px. A column narrower than the picture measure gives a picture its whole width.
+    await size(1100, 620);
+    await expect.poll(async () => { const value = await measure(); return Math.abs(value.pictures['Portrait'].height - Math.max(240, value.pane / 2)) <= 1 && value.pane < 600; }).toBe(true);
+    await size(1100, 420);
+    await expect.poll(async () => Math.round((await measure()).pictures['Portrait'].height)).toBe(240);
+    await size(540, 800);
+    await expect.poll(async () => (await measure()).column).toBeLessThan(MEASURE);
+    seen = await measure();
+    near(seen.pictures['Plain landscape'].width, seen.column, 'narrow column picture'); near(seen.figure.width, seen.column, 'narrow column figure');
+    near(seen.pictures['Strip'].width, seen.column, 'narrow column strip');
+    // A double-click on a picture still returns to the page, and leaves the picture as it was.
+    await size(1100, 800);
+    await picture('Portrait').scrollIntoViewIfNeeded(); await picture('Portrait').dblclick();
+    await expect(reader).toHaveCount(0);
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });
