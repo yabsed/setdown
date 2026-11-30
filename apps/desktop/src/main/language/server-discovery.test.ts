@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ServerDiscovery } from './server-discovery';
-import { capture, ServerEnvironment } from './server-environment';
+import { capture, ServerEnvironment, shellEnvironmentWait, shellNote } from './server-environment';
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -67,6 +67,20 @@ test('shell resolution is shared, preserves multiline values, and removes helper
   const pending = environment.resolve(); expect(environment.resolve()).toBe(pending);
   expect(await pending).toEqual({ source: 'shell', env: { PATH: '/tools/bin', MULTILINE: 'one\ntwo' } });
   expect(query).toHaveBeenCalledOnce(); environment.reset(); await environment.resolve(); expect(query).toHaveBeenCalledTimes(2); environment.dispose();
+});
+
+test('a shell that cannot be asked is given ten seconds and named in a sentence a person can read', async () => {
+  // VS Code's limit for the same question (vendor/vscode/src/vs/platform/shell/node/shellEnv.ts).
+  const query = vi.fn(async (..._: unknown[]): Promise<string> => { throw new Error('Environment discovery timed out.'); });
+  const slow = new ServerEnvironment({ SHELL: '/bin/zsh', PATH: '/usr/bin', HOME: '/tmp' }, '/tmp', query as never);
+  const snapshot = await slow.resolve();
+  expect(query.mock.calls[0].at(-1)).toBe(shellEnvironmentWait); expect(shellEnvironmentWait).toBe(10_000);
+  expect(snapshot).toMatchObject({ source: 'inherited', env: { PATH: '/usr/bin' } });
+  expect(shellNote(snapshot.message)).toBe('Your shell took more than ten seconds to start, so a program that only it puts in place was not looked for.');
+  const other = await new ServerEnvironment({ SHELL: '/usr/bin/nu', PATH: '/usr/bin', HOME: '/tmp' }, '/tmp', query as never).resolve();
+  expect(shellNote(other.message)).toBe('Setdown cannot read the setup of the shell nu, so a program that only it puts in place was not looked for.');
+  expect(shellNote(undefined)).toBeUndefined();
+  slow.dispose();
 });
 
 test('activated runtime environments are retained and shell failure falls back with a diagnosis', async () => {

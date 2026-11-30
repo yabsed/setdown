@@ -27,6 +27,11 @@ export type SetAside = {
 };
 /** A lasting entry is tried once more after this long: the file a launcher starts can be replaced without the launcher changing. */
 export const setAsideFor = 24 * 60 * 60 * 1000;
+/** How long a program that was merely found on this computer has to answer its first message while
+ * Setdown has a copy of its own to turn to. Every other program has `startWait`
+ * (`server-session.ts`, Zed's two minutes): giving up early costs little here, and waiting long for
+ * a wrapper that never answers costs the person two minutes of nothing. */
+export const replaceableStartWait = 20_000;
 
 /** The first program of this name on PATH, as Zed's `which_in(command, PATH, root)` finds it. */
 export async function programOnPath(command: string, env: NodeJS.ProcessEnv, root?: string, skip: readonly string[] = []): Promise<string | undefined> {

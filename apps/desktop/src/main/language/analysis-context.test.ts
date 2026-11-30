@@ -278,3 +278,25 @@ test("a Deno project analysed by TypeScript's own server says so; a tsconfig.jso
   const both = await service.resolve(root, 'fixture', server, {}, true);
   expect(both.context.issues.map(issue => issue.code)).not.toContain('deno-project');
 });
+
+test('a JavaScript project whose packages were never installed is told so with the command of its own package manager, in every shape of project', async () => {
+  const top = state.directory, service = new AnalysisContextService(), server = definition('typescript-language-server');
+  const hintOf = async (root: string) => (await service.resolve(root, 'fixture', server, {}, true)).context.hints?.find(hint => hint.code === 'typescript-dependencies');
+  // A folder that was downloaded as an archive: no repository anywhere above it.
+  await writeFile(path.join(top, 'package.json'), JSON.stringify({ dependencies: { 'p-timeout': '^6.0.0' } }));
+  expect(await hintOf(top)).toEqual({ code: 'typescript-dependencies', command: { line: 'npm install', cwd: top },
+    message: 'This project\'s packages are not installed yet: it lists dependencies and has no node_modules folder. "npm install" installs them.' });
+  // A package inside a repository, installed with the manager the repository's lock file names.
+  await mkdir(path.join(top, '.git')); await writeFile(path.join(top, 'pnpm-lock.yaml'), '');
+  const inner = path.join(top, 'packages', 'web'); await mkdir(inner, { recursive: true });
+  await writeFile(path.join(inner, 'package.json'), JSON.stringify({ devDependencies: { vite: '^7.0.0' } }));
+  expect((await hintOf(inner))?.command).toEqual({ line: 'pnpm install', cwd: inner });
+  // What the project says itself comes before any lock file.
+  await writeFile(path.join(inner, 'package.json'), JSON.stringify({ packageManager: 'yarn@4.5.0', devDependencies: { vite: '^7.0.0' } }));
+  expect((await hintOf(inner))?.command?.line).toBe('yarn install');
+  // Packages installed at the top of the repository serve the package inside it: nothing is missing.
+  await mkdir(path.join(top, 'node_modules'));
+  expect(await hintOf(inner)).toBeUndefined();
+  expect(await hintOf(top)).toBeUndefined();
+});
+

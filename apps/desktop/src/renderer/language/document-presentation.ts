@@ -3,8 +3,10 @@ import { denoProjectIssue, denoTool } from '../../core/document/analysis-context
 import type { LanguageIssue } from '../../protocol/language';
 import type { ProviderSupport } from './document-support';
 
-export type SupportAction = { kind: 'environment' | 'provider' | 'details' | 'restart' | 'automatic' | 'install' | 'locate' | 'help' | 'log' | 'problems';
-  label: string; server?: string; runtime?: string };
+export type SupportAction = { kind: 'environment' | 'provider' | 'details' | 'restart' | 'automatic' | 'install' | 'locate' | 'help' | 'log' | 'problems' | 'run';
+  label: string; server?: string; runtime?: string;
+  /** `run`: the command line that starts in a new terminal of the window, where the person watches it. */
+  command?: { line: string; cwd: string } };
 /** `label` is the short status beside the language name; `title` is the one sentence
  * that says what is wrong, and `action` the one control that addresses its cause. */
 export type SupportPresentation = { label: string; tone: 'neutral' | 'warning' | 'busy'; title?: string; description?: string;
@@ -33,12 +35,20 @@ export function presentIssue(issue: LanguageIssue | undefined, subject: string, 
   const locate: SupportAction = { kind: 'locate', label: 'I already have it…', server };
   switch (issue?.kind) {
     // An address in a piece of advice ("install coursier (https://get-coursier.io/)") is not a download that failed.
-    case 'download-failed': return { title: `Couldn't ${/download|network|fetch|connect|resolv|timed out|offline|dns|certificate|http|socket/i.test((issue.detail ?? '').replace(/https?:\/\/\S+/g, '')) ? 'download' : 'set up'} ${subject}.`,
-      description: issue.detail, action: { kind: 'restart', label: 'Try again', server } };
+    case 'download-failed': {
+      const again: SupportAction = { kind: 'restart', label: 'Try again', server };
+      // Where the failure's words name what stood in the way, the person reads that, not the words.
+      if (issue.cause === 'offline') return { title: `Couldn't download ${subject}.`, description: 'This computer could not reach the download server. Setdown tries again when the connection is back.', action: again };
+      if (issue.cause === 'storage') return { title: `Couldn't set up ${subject}.`, description: 'Setdown could not write to the folder it keeps language tools in. The disk may be full, or the folder may not be writable.', action: again };
+      if (issue.cause === 'refused') return { title: `Couldn't download ${subject}.`,
+        description: "GitHub refused the request. An access token in this computer's environment (GITHUB_TOKEN) may have expired, or too many requests were made. Try again later.", action: again };
+      return { title: `Couldn't ${/download|network|fetch|connect|resolv|timed out|offline|dns|certificate|http|socket/i.test((issue.detail ?? '').replace(/https?:\/\/\S+/g, '')) ? 'download' : 'set up'} ${subject}.`,
+        description: issue.detail, action: again };
+    }
     // Outside the supported languages a tool waits to be asked for; the same button installs it.
     case 'downloads-off': return { title: `${subject} isn't installed.`,
       description: issue.optional ? 'Setdown asks before it downloads a tool for this language.' : 'Downloads are off.', action: { kind: 'install', label: `Install ${subject}`, server } };
-    case 'no-installer': return { title: `${subject} isn't installed.`, description: issue.detail ?? `Setdown can't install it by itself.`,
+    case 'no-installer': return { title: `${subject} isn't installed.`, description: [issue.detail ?? `Setdown can't install it by itself.`, issue.shell].filter(Boolean).join(' '),
       ...(issue.help ? { action: { kind: 'help', label: 'How to install ↗', server }, secondary: locate } : { action: locate }) };
     case 'executable': {
       const choose: SupportAction = { kind: 'locate', label: 'Choose program…', server };
@@ -47,13 +57,16 @@ export function presentIssue(issue: LanguageIssue | undefined, subject: string, 
         ...(issue.automatic ? { action: { kind: 'automatic', label: 'Use automatic setup', server }, secondary: issue.missing ? choose : log } : { action: choose, ...(issue.missing ? {} : { secondary: log }) }) };
     }
     case 'runtime': return { title: `${subject} needs ${issue.runtime}${issue.required ? ` ${issue.required} or newer` : ''}.`,
-      description: issue.found ? `Found ${issue.runtime} ${issue.found}.` : issue.required ? `No suitable ${issue.runtime} was found.` : `${issue.runtime} was not found.`,
+      description: [issue.found ? `Found ${issue.runtime} ${issue.found}.` : issue.required ? `No suitable ${issue.runtime} was found.` : `${issue.runtime} was not found.`, issue.shell].filter(Boolean).join(' '),
       action: { kind: 'help', label: 'How to install ↗', server, runtime: issue.runtime }, secondary: log };
     // The tool's own sentence says why. Starting it again ends the same way; the button looks
     // for a newer version, which is the one thing that can change the answer.
     case 'outdated': return { title: `${subject} can't run in the version on this computer.`, description: issue.detail,
       action: { kind: 'restart', label: 'Look for a newer version', server }, secondary: log };
-    case 'startup': return { title: `${subject} can't start.`, description: issue.detail, action: log, secondary: { kind: 'restart', label: 'Try again', server } };
+    // What can change the answer comes first: another start. The log is for whoever wants the tool's own words.
+    case 'startup': return { title: issue.slow ? `${subject} is taking too long to start.` : `${subject} can't start.`,
+      description: issue.slow ? issue.detail ?? 'It did not answer. A busy computer or a very large project can cause this.' : issue.detail,
+      action: { kind: 'restart', label: 'Try again', server }, secondary: log };
     case 'crashed': return { title: `${subject} stopped unexpectedly.`, action: { kind: 'restart', label: 'Restart', server }, secondary: log };
     default: return unstarted ? { title: `${subject} can't start.`, action: { kind: 'restart', label: 'Try again', server } }
       : { title: `${subject} stopped unexpectedly.`, action: { kind: 'restart', label: 'Restart', server }, secondary: log };
@@ -105,8 +118,12 @@ export function presentSupport(providers: ProviderSupport[], policy?: DocumentAn
   if (symptom) {
     const { count, noun } = symptom.unresolved!, context = symptom.analysis?.context;
     const problems: SupportAction = { kind: 'problems', label: 'Show problems' };
+    // Where Setdown knows the command that mends it, that command is the action: choosing another
+    // TypeScript does nothing for packages that were never installed.
+    const fix = context?.hints?.find(hint => hint.command)?.command;
     return { label: 'Limited', tone: 'warning', title: `${count} ${noun}${count === 1 ? ' was' : 's were'} not found, so results here are incomplete.`,
-      description: context?.hints?.[0]?.message, ...(context?.kind ? { action: environmentAction(context.kind), secondary: problems } : { action: problems }) };
+      description: context?.hints?.[0]?.message,
+      ...(fix ? { action: { kind: 'run' as const, label: `Run ${fix.line}`, command: fix }, secondary: problems } : context?.kind ? { action: environmentAction(context.kind), secondary: problems } : { action: problems }) };
   }
   const missing = servers.find(p => p.state === 'missing');
   if (missing && (missing.issue || missing.message)) {
@@ -135,7 +152,7 @@ export function presentSupport(providers: ProviderSupport[], policy?: DocumentAn
   const starting = servers.find(p => p.state === 'starting');
   // Setdown says once that it is fetching a tool; an ordinary start stays quiet.
   if (starting?.preparing) return { label: 'Setting up…', tone: 'busy', title: `Setting up ${subject(starting)}…`, description: starting.message };
-  if (starting) return { label: '', tone: 'busy', description: 'Starting…' };
+  if (starting) return { label: '', tone: 'busy', description: starting.slow ? 'Starting… Still waiting for the tool to answer. Large tools and busy computers can need a minute or two.' : 'Starting…' };
   if (active.some(p => p.analysis?.analysis === 'working' && p.analysis.progress.length)) return { label: '', tone: 'busy', working: true };
   if (active.length) return { label: '', tone: 'neutral', working: true };
   const change: SupportAction | undefined = projectOff && policy && 'servers' in policy && policy.servers.some(s => s.role === 'primary') ? { kind: 'provider', label: 'Change…' } : undefined;

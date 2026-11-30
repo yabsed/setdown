@@ -5,6 +5,23 @@ import path from 'node:path';
 
 export type EnvironmentSnapshot = { env: NodeJS.ProcessEnv; source: 'inherited' | 'shell'; message?: string };
 
+/** How long the person's shell has to start and print its environment: VS Code's limit
+ * (vendor/vscode/src/vs/platform/shell/node/shellEnv.ts, `timeoutValue = 10000`). It was five
+ * seconds, which a shell setup with a version manager or two passes on a busy computer. */
+export const shellEnvironmentWait = 10_000;
+
+/** Why the programs a person's shell sets up were not looked for, as a sentence for them.
+ * Started from the desktop, Setdown knows of Go, Java or a version manager only through that
+ * shell; when the shell cannot be asked, the visible failure is a consequence ("needs Go")
+ * while the program works in their terminal. */
+export function shellNote(message?: string): string | undefined {
+  if (!message) return undefined;
+  const named = /^Shell environment unavailable for (\S+);/.exec(message)?.[1];
+  if (named) return `Setdown cannot read the setup of the shell ${named}, so a program that only it puts in place was not looked for.`;
+  if (/timed out/i.test(message)) return 'Your shell took more than ten seconds to start, so a program that only it puts in place was not looked for.';
+  return 'Setdown could not read your shell setup, so a program that only it puts in place was not looked for.';
+}
+
 /** A bounded metadata query, never a package installation or a workspace shell command. */
 export function capture(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string,
   signal?: AbortSignal, timeout = 3000): Promise<string> {
@@ -81,7 +98,7 @@ export class ServerEnvironment {
     try {
       const output = await this.query(shell, args, { ...this.inherited, ELECTRON_RUN_AS_NODE: '1',
         NODE_OPTIONS: undefined, NODE_PATH: undefined, DISABLE_AUTO_UPDATE: 'true',
-        ZSH_TMUX_AUTOSTART: 'false', ZSH_TMUX_AUTOSTARTED: 'true' }, this.home, signal, 5000);
+        ZSH_TMUX_AUTOSTART: 'false', ZSH_TMUX_AUTOSTARTED: 'true' }, this.home, signal, shellEnvironmentWait);
       const start = output.indexOf(mark), end = output.indexOf(mark, start + mark.length);
       if (start < 0 || end < 0) throw new Error('Shell did not return a valid environment.');
       const values: unknown = JSON.parse(output.slice(start + mark.length, end));

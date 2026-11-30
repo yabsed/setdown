@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type * as M from 'monaco-editor';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
 import { localSupport, replacesLocalChecks, jsonDialect } from '../../core/document/language-policy';
@@ -139,7 +140,7 @@ export function installBuiltinDiagnostics(api: typeof M, validator?: LocalValida
               : language === 'json' ? 'Syntax and available schemas. No filesystem schema resolver is configured.' : local.state.message };
           changed();
         } catch (error) {
-          if (current()) { local.state = { ...local.state, state: 'failed', message: String(error) }; changed(); }
+          if (current()) { local.state = { ...local.state, state: 'failed', message: errorReason(error) }; changed(); }
         }
       })(); }, 180);
     } };

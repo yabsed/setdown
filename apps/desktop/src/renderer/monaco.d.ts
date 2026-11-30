@@ -10,6 +10,10 @@ declare module 'monaco-editor/editor/standalone/browser/standaloneServices' {
     withServices(callback: () => import('monaco-editor').IDisposable): import('monaco-editor').IDisposable;
   };
 }
+// What an editor command reports to the person (`editor/monaco-notifications.ts`).
+declare module 'monaco-editor/platform/notification/common/notification' {
+  export const INotificationService: unknown;
+}
 declare module 'monaco-editor/platform/contextview/browser/contextView' {
   export const IContextMenuService: unknown;
 }

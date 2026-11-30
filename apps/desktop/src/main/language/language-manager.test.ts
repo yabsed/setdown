@@ -45,9 +45,9 @@ function fixture(discovery?: ServerDiscovery, root = path.resolve('language-fixt
     return { sender: contents, senderFrame: contents.mainFrame };
   };
   const first = event(1), second = event(2);
-  new LanguageManager(id => states.get(id) ?? null, discovery, packages).install();
+  const manager = new LanguageManager(id => states.get(id) ?? null, discovery, packages); manager.install();
   const document = (id: string, name = 'main.py') => ({ id, generation: `generation-${id}`, path: path.join(root, name), text: id, version: 1 });
-  return { first, second, document, invoke: (key: string, ...args: unknown[]) => mocks.handles.get(`language:${key}`)!(...args),
+  return { first, second, document, manager, state: (id: number) => states.get(id)!, root, invoke: (key: string, ...args: unknown[]) => mocks.handles.get(`language:${key}`)!(...args),
     send: (key: string, ...args: unknown[]) => mocks.events.get(`language:${key}`)!(...args) };
 }
 test('Make has editing support without borrowing a disabled companion environment', async () => {
@@ -283,6 +283,15 @@ test('save includeText uses the actual disk snapshot and a catalog read starts n
   f.send('saved', { ...f.first, senderFrame: {} }, 'one', 'foreign text');
   f.send('saved', f.first, 'one');
   expect(mocks.servers[0].notify).not.toHaveBeenCalled();
+});
+
+test('a program that was not found says so together with the shell setup that could not be read', async () => {
+  // Started from the desktop with a shell Setdown cannot ask: fortls may be installed where only that shell looks.
+  const discovery = new ServerDiscovery(new ServerEnvironment({ HOME: mocks.directory, PATH: '', SHELL: '/usr/bin/nu' }));
+  const f = fixture(discovery);
+  expect(await f.invoke('open', f.first, f.document('fortran', 'hello.f90'))).toMatchObject({ unavailable: 'missing', server: { id: 'fortls' },
+    issue: { kind: 'no-installer', shell: 'Setdown cannot read the setup of the shell nu, so a program that only it puts in place was not looked for.' } });
+  discovery.dispose();
 });
 
 test('rescanning and configuring Fortran preserve unrelated Python sessions in every window', async () => {
@@ -636,9 +645,16 @@ test('a tool that cannot be prepared says why before the connection is refused',
   const f = fixture(discovery, undefined, { ...noPackages, canPrepare: () => true, prepare });
   await expect(f.invoke('open', f.first, f.document('fortran', 'hello.f90'))).rejects.toThrow(/network is unreachable/);
   expect(f.first.sender.send).toHaveBeenCalledWith('language:event', expect.objectContaining({ type: 'status', state: 'failed',
-    issue: { kind: 'download-failed', detail: 'error sending request: network is unreachable' }, server: expect.objectContaining({ id: 'fortls' }),
+    issue: { kind: 'download-failed', detail: 'error sending request: network is unreachable', cause: 'offline' }, server: expect.objectContaining({ id: 'fortls' }),
     documents: [{ id: 'fortran', generation: 'generation-fortran' }] }));
-  expect(mocks.servers).toHaveLength(0); discovery.dispose();
+  expect(mocks.servers).toHaveLength(0);
+  // No session ever existed, and still Language Support names the tool as needing attention,
+  // until the file is closed: the file said "Couldn't download…" while the side panel listed nothing.
+  const sessions = async () => (await f.invoke('catalog', f.first)).entries.find((entry: any) => entry.id === 'fortls').sessions;
+  expect(await sessions()).toEqual([expect.objectContaining({ state: 'failed', issue: expect.objectContaining({ kind: 'download-failed', cause: 'offline' }) })]);
+  f.send('close', f.first, 'fortran');
+  expect(await sessions()).toEqual([]);
+  discovery.dispose();
 });
 
 /** Every tool a test names is installed as a program of that name. */
@@ -815,6 +831,55 @@ test("a program of this computer that fails three starts in a row gives way to S
       issue: { kind: 'startup', detail: 'Segmentation fault (core dumped)' }, recovery: { retrying: false, attempt: undefined } })));
     discovery.dispose();
   } finally { vi.useRealTimers(); }
+});
+
+test("a found program that does not answer gives way at once, and a tool with nothing to turn to is given Zed's two minutes and one start", async () => {
+  vi.useFakeTimers();
+  try {
+    const root = path.join(mocks.directory, 'kotlin-silent'); await mkdir(path.join(root, '.git'), { recursive: true }); await writeFile(path.join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+    const discovery = new ServerDiscovery(new ServerEnvironment({ HOME: mocks.directory, PATH: '', SETDOWN_LSP_INHERIT_ENV: '1' }));
+    const local = '/usr/local/bin/kotlin-lsp', own = '/packages/kotlin-lsp-271.3588.0/kotlin-server-271.3588.0/bin/intellij-server';
+    const aside = new Map<string, { detail?: string; lasting: boolean }>();
+    const prepare = vi.fn(async () => ({ executable: aside.has(local) ? own : local, args: ['--stdio'], settings: {}, initializationOptions: {}, ...(aside.has(local) ? { instead: { program: local, ...aside.get(local) } } : {}) }));
+    const setAside = vi.fn(async (program: string, reason: { detail?: string; lasting: boolean }) => { if (program === own || aside.has(program)) return false; aside.set(program, reason); return true; });
+    const f = fixture(discovery, root, { ...noPackages, usesZed: async () => true, canPrepare: () => true, projectEnvironment: async () => ({}), prepare, setAside,
+      setAsideProgram: async (program: string) => aside.get(program) as never, manages: (program: string) => program === own });
+    const silent = async () => ({ started: false, reason: 'Language request timed out: initialize', stderr: '' });
+    const reopened = () => expect(f.first.sender.send).toHaveBeenCalledWith('language:event', expect.objectContaining({ type: 'configuration', servers: ['kotlin-lsp'] }));
+    await f.invoke('open', f.first, f.document('one', 'Main.kt'));
+    // The program was only found, and Setdown has its own copy to turn to: twenty seconds, not two minutes.
+    const found = mocks.servers.at(-1)! as any; expect(found.launch).toMatchObject({ executable: local, startWait: 20_000 });
+    found.failureFacts = silent; f.first.sender.send.mockClear(); found.failed('initialization: Language request timed out: initialize');
+    // No "Reconnecting (1/3)": the same program would be waited for as long again.
+    await vi.advanceTimersByTimeAsync(0); await vi.waitFor(reopened);
+    expect(setAside).toHaveBeenCalledWith(local, { detail: 'It did not answer.', lasting: false });
+    expect(f.first.sender.send).not.toHaveBeenCalledWith('language:event', expect.objectContaining({ type: 'status', state: 'failed' }));
+    await f.invoke('open', f.first, f.document('one', 'Main.kt'));
+    // Setdown's own copy is the last there is: it has the whole time, and one start.
+    const copy = mocks.servers.at(-1)! as any; expect(copy.launch.executable).toBe(own); expect(copy.launch.startWait).toBeUndefined();
+    copy.failureFacts = silent; f.first.sender.send.mockClear(); copy.failed('initialization: Language request timed out: initialize');
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(f.first.sender.send).toHaveBeenCalledWith('language:event', expect.objectContaining({ type: 'status', state: 'failed',
+      issue: { kind: 'startup', slow: true }, recovery: { retrying: false, attempt: undefined } })));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(f.first.sender.send).not.toHaveBeenCalledWith('language:event', expect.objectContaining({ type: 'configuration' }));
+    discovery.dispose();
+  } finally { vi.useRealTimers(); }
+});
+
+test('a file is renamed although the tool that would update its imports does not answer in time', async () => {
+  const f = fixture();
+  await f.invoke('open', f.first, f.document('one'));
+  const server = mocks.servers.at(-1)! as any;
+  server.capabilities.fileOperation = () => [{ filters: [{ pattern: { glob: '**/*.py' } }] }];
+  const operation = { kind: 'rename' as const, files: [{ path: path.join(f.root, 'main.py'), to: path.join(f.root, 'renamed.py'), directory: false }] };
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // A tool that is busy or stuck: Zed logs the failed request and renames the file (lsp_store.rs, `.log_err()`); so does VS Code.
+  server.request.mockImplementation(async (method: string) => { if (method === 'workspace/willRenameFiles') throw Error('Language request timed out: workspace/willRenameFiles'); return null; });
+  await expect(f.manager.fileOperation(f.state(1), operation, 'will')).resolves.toBeUndefined();
+  expect(server.request).toHaveBeenCalledWith('workspace/willRenameFiles', { files: [{ oldUri: pathToFileURL(operation.files[0].path).href, newUri: pathToFileURL(operation.files[0].to).href }] }, undefined, 5000);
+  expect(warned).toHaveBeenCalledWith(expect.stringContaining('the file operation goes on without it'), expect.anything());
+  warned.mockRestore();
 });
 
 test('a program the person named is never set aside, however it ends', async () => {

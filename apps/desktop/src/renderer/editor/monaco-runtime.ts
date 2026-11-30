@@ -23,8 +23,10 @@ export function loadMonaco(): Promise<typeof Monaco> {
     // The desktop bridge exists only in the window; it is asked for when the editor is, not when this file is read.
     import('../adapters/electron-desktop'),
     import('./monaco-large-text'),
-  ]).then(([api, editor, { installMonacoContextMenus }, { installMonacoHovers }, { installToggleWordWrap }, { installFilePreviews }, { electronDesktop }, large]) => {
+    import('./monaco-notifications'),
+  ]).then(([api, editor, { installMonacoContextMenus }, { installMonacoHovers }, { installToggleWordWrap }, { installFilePreviews }, { electronDesktop }, large, { installMonacoNotifications }]) => {
     largeText = large;
+    installMonacoNotifications(api);
     window.MonacoEnvironment = { getWorker: (_id, label) => createLanguageWorker(label) ?? new editor.default() };
     installMonacoContextMenus();
     installMonacoHovers(api);

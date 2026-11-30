@@ -14,11 +14,16 @@ The home screen is ordered by what a person asks, not by where a setting is stor
 
 - **Set up language tools automatically** is the app's download policy. Under it
   is the list of supported languages.
-- **Needs attention** lists a tool whose session ended, under the name of its
-  language, with the same sentence the document shows. **Fix ›** opens that tool
-  with the same repair. The section is absent when nothing is wrong.
+- **Needs attention** lists a tool whose session ended, and a tool that could not
+  be set up for a file that is open (a download that failed never had a session),
+  under the name of its language, with the same sentence the document shows.
+  **Fix ›** opens that tool with the same repair. The section is absent when
+  nothing is wrong.
 - **Ready** lists the languages that have a tool Setdown ships, has already
-  prepared, or is running now. A language opens its own page.
+  prepared, or is running now. A language opens its own page. A name is listed
+  once: the kinds of YAML file the catalog tells apart are one "YAML", and a
+  dialect that has only an id for a name (`gomod`) is left to the language that
+  stands for its tool (`ready-languages.ts`).
 - **All languages…** searches every recognized language and sets a language's
   default tool.
 - **Advanced** is one list of tools, where a person names a tool's program
@@ -55,7 +60,7 @@ An installation may take up to thirty minutes before Setdown gives it up. The
 limit is there for an installer that has stopped, not for a slow connection.
 
 Java is served by eclipse.jdt.ls, which its Zed extension downloads. It needs
-Java 21 or newer to run, whatever Java the project builds with; Setdown starts
+Java 25 or newer to run (`jdtlsJava` in `tool-runtime.ts`, the requirement of the VS Code Java extension), whatever Java the project builds with; Setdown starts
 it on an installed JDK that is new enough, or downloads one where it may
 download tools, and passes the project's own JDK as the project's runtime. On
 spring-petclinic the first start took close to eight minutes, download
@@ -205,16 +210,31 @@ follows the cause, not the state:
 | --- | --- | --- | --- |
 | Setdown is fetching the tool | Setting up Java support… | none | none |
 | A download or installer failed | Couldn't download Java support. | Try again | none |
+| The download server was not reached | Couldn't download Java support. This computer could not reach the download server. Setdown tries again when the connection is back. | Try again | none |
+| Setdown's folder of tools cannot be written, or the disk is full | Couldn't set up Java support. Setdown could not write to the folder it keeps language tools in. | Try again | none |
+| GitHub refused the request (an access token it no longer accepts, too many requests) | Couldn't download Rust support. GitHub refused the request. | Try again | none |
 | Downloads are off | Java support isn't installed. | Install Java support | none |
 | The tool is outside the supported languages and was not asked for | Zig support isn't installed. | Install Zig support | none |
 | Setdown has no installer for it | Java support isn't installed. | How to install ↗ | I already have it… |
 | The tool's extension says the person installs it, or names a program that is not on the computer | Nix support isn't installed. The extension's own sentence follows ("nil must be installed manually."), without the part about Zed's settings. | How to install ↗ | I already have it… |
 | The chosen program does not start as a language tool | Java support can't start. | Use automatic setup | Show log |
 | The chosen program no longer exists | Java support can't start. | Use automatic setup | Choose program… |
-| A runtime is missing or too old | Java support needs Java 21 or newer. | How to install ↗ | Show log |
-| The tool's build says it is too old to run, and nothing else can be started | Kotlin support can't start. This version of the tool no longer runs. | Use automatic setup, or How to install ↗ for a program the person named | Show log |
-| It never answered, cause unknown | Java support can't start. | Show log | Try again |
+| A runtime is missing or too old | Java support needs Java 25 or newer. | How to install ↗ | Show log |
+| The tool's build says it is too old to run, and nothing else can be started | Kotlin support can't run in the version on this computer. The tool's own sentence follows. | Look for a newer version | Show log |
+| It ended before it answered, cause unknown | Java support can't start. | Try again | Show log |
+| It ran and did not answer in the time it had | Java support is taking too long to start. | Try again | Show log |
+| Packages a JavaScript or TypeScript file brings in were never installed | 3 imports were not found, so results here are incomplete. This project's packages are not installed yet… | Run npm install (in a new terminal of the window) | Show problems |
 | It worked, then stopped | Java support stopped unexpectedly. | Restart | Show log |
+
+What stood in the way of a download is read from the failure's own words
+(`downloadCause` in `main/language/language-issue.ts`); the words themselves stay
+in the log. What a person does about a missing runtime, a program Setdown cannot
+install or a lost connection happens outside Setdown, so the window looks again
+by itself when it gets the keyboard back and when the connection returns: the
+programs of this computer are looked up anew and each waiting file is tried once
+more, at most every fifteen seconds. On the Zed project engine a download that failed
+for one of these known reasons is not tried again after one, three and five
+seconds: its sentence is shown at once.
 
 **Restart** is offered only for a tool that had been working. A repair runs in
 the status itself: **Use automatic setup** clears the chosen program,
@@ -467,14 +487,28 @@ as missing or too old, and a program that is not on this computer and that
 nothing downloads (sourcekit-lsp comes with Swift). Their repair is a change of
 setup, so the status offers that instead of another attempt.
 
+A tool has two minutes to answer its first message, Zed's limit for every request
+(`startWait` in `server-session.ts`); after fifteen seconds the status says that
+it is still waiting. A tool that did not answer in that time is not started three
+more times, which would be six more minutes of "Reconnecting": it is reported as
+taking too long, with **Try again**. A program that was merely found on this
+computer has twenty seconds where Setdown has a copy of its own to turn to
+(`replaceableStartWait` in `program-health.ts`), and gives way to that copy after
+the first start that went unanswered.
+
 A program of this computer gives way to Setdown's own copy before the person is
 asked to do anything. There are three ranks of program (`Finding an
 installation`): the one a person named, one found on this computer, and Setdown's
 own verified copy. A found program is set aside, and the tool started again on
 Setdown's copy, when it says its build is too old to run (`program-health.ts`
 reads that from what it prints: kotlin-lsp exits with "This build is outdated"),
-when it is no language tool that answers, or when it failed three starts or
-stopped three times in a row. A program the person named is never replaced: its
+when it is no language tool that answers, when it did not answer its first
+message, or when it failed three starts or stopped three times in a row. A
+computer can hold several programs of one name (rustup's `rust-analyzer` without
+its component hands over to the next one on `PATH`): every one that was set aside
+is passed by. A program that never started is set aside with downloads off as
+well; Setdown's copy is then started if it is installed, and otherwise the status
+says that the tool is not installed, beside **Install …**. A program the person named is never replaced: its
 failure is shown with its action. An outdated program stays set aside across
 restarts (`language-packages/programs-set-aside.json`, keyed by its path, size
 and time, so a new build at that path is tried again); the other two causes last
@@ -489,6 +523,20 @@ Under the Zed project engine the same holds for Kotlin: the Kotlin extension
 expired one on `PATH` made every start fail ("Reconnecting… Attempt 3 of 3").
 The host is told which programs to pass by (`skipPrograms`). For other tools the
 Zed engine does not yet set a found program aside; the own-client engine does.
+
+A tool the Zed project engine runs (gopls, the JSON, YAML, CSS, HTML and
+Dockerfile servers) can end by itself: it crashes, or the system ends it for the
+memory it uses. Zed sends no event for that; it only fails whatever is asked of
+the server from then on with "server shut down". Setdown takes the first such
+answer as the tool's end (`ProjectLanguages.ended`): the file says that the tool
+stopped, and it is started again after 1, 3 and 5 seconds, three times in a row at
+most, as for a tool of Setdown's own client. Before this, the status stayed
+"Working" while nothing read the file any more.
+
+Zed keeps a failed download of its Node.js for as long as its process lives
+("…, restart Zed to retry"). The helper process is that Zed here: after such a
+failure the next try, automatic or by **Try again**, starts a new helper process,
+and the advice to restart Zed is left out of the sentence a person reads.
 
 A tool that asks
 the person a question while it starts has not stopped answering: no request to
@@ -599,7 +647,13 @@ A runtime proxy such as rustup can exist even when its server component is missi
 ## Sharing Zed language-server settings
 
 Setdown reads `lsp.<server>.settings` and `lsp.<server>.initialization_options`
-from Zed's user settings and enclosing `.zed/settings.json` files. On Linux, the
+from Zed's user settings and enclosing `.zed/settings.json` files. It never takes
+a tool's program from a file inside a project (`lsp.<server>.binary`): which
+program runs is the person's choice, and a folder that was downloaded must not
+start one by being opened. A file of a project whose own settings name a program
+is served by Setdown's own client, which reads that file for the tool's settings
+only, and the document panel says so (`Project program not used: …`). To use
+such a program, choose it in Language Support. On Linux, the
 user settings are `${XDG_CONFIG_HOME:-~/.config}/zed/settings.json`;
 `~/.zed/settings.json` is also accepted. On Windows the Zed user directory is
 `%APPDATA%/Zed`. JSONC comments and trailing commas are supported.
@@ -937,13 +991,19 @@ selecting a different project's environment.
 
 For the lookup by name, a native connection or **Check again for installed tools**
 can read the user's shell environment asynchronously. Shell queries have a
-five-second timeout; Python/npm metadata queries have a three-second timeout, with a
+ten-second timeout, VS Code's (`shellEnvironmentWait`); Python/npm metadata queries have a three-second timeout, with a
 1 MiB combined output limit and process cleanup on cancellation. Activated venv
 and Conda environments retain the inherited environment. Advanced launchers can
 set `SETDOWN_LSP_INHERIT_ENV=1` to preserve their environment without a shell query.
 Windows uses its inherited environment, with `Path` renamed to the `PATH` Zed's
 adapters read. A shell query failure falls back to the
-inherited environment and appears in connection details.
+inherited environment. When a program or a runtime is then not found, the status
+says so beside the cause ("Go was not found. Your shell took more than ten
+seconds to start, so a program that only it puts in place was not looked for."):
+started from the desktop, Setdown knows of Go, Java or a version manager only
+through that shell, and the program works in the person's terminal (`shellNote`
+in `server-environment.ts`, on both engines). **Restart** and **Try again** ask
+the shell again after such a failure.
 
 The resolved executable and environment are passed together to the server. They
 never replace Setdown's global environment or persist the entire environment in
@@ -993,8 +1053,13 @@ the existing project override. Neither entry point silently changes its scope
 when another group receives focus.
 
 Settings persist atomically in `language-servers.json` in Electron's user-data
-directory (normally `~/.config/Setdown` on Linux). Invalid persisted settings are
-reported instead of silently discarded. clangd's previous `clangd.json` selection
+directory (normally `~/.config/Setdown` on Linux). A settings file that cannot be
+read (one value that is not understood, a write cut short) is neither discarded
+nor allowed to stop every language: it is kept beside itself as
+`language-servers.unreadable-<time>.json`, the settings start from their
+defaults, and Language Support says so with the file's name
+(`unreadable-settings.ts`). The saved catalog of other languages' tools is
+handled the same way, without a notice: it is learned again. clangd's previous `clangd.json` selection
 is still read: new selection → old selection → `SETDOWN_CLANGD_PATH` → `clangd`
 on the selected environment's PATH. **Reset executable selection** bypasses the
 old path selection and executable environment override until another manual
@@ -1302,7 +1367,9 @@ Explorer create, rename/move/cut, copy/duplicate and trash operations send filte
 `will*Files` / `did*Files` events to connected servers. The existing serialized
 file-operation path holds auto save. Import/reference text edits are validated
 before filesystem mutation; `did` describes only completed operations. A rejected
-pre-edit aborts the operation. Filesystem failures can still leave the existing
+pre-edit aborts the operation. A tool that does not answer within five seconds,
+or answers with an error, does not: the file operation goes on without that
+tool's import updates, as it does in Zed and VS Code. Filesystem failures can still leave the existing
 Explorer's explicitly reported partial result, and text edits retain per-file Undo.
 
 Server-requested creation/deletion/renaming **inside a WorkspaceEdit**, annotation

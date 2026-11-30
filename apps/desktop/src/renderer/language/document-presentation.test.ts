@@ -65,11 +65,24 @@ test('each cause has one sentence and the one action that addresses it', () => {
   expect(stopped({ kind: 'runtime', runtime: 'Java', required: '21', found: '17' })).toMatchObject({ title: 'Java support needs Java 21 or newer.', description: 'Found Java 17.',
     action: { kind: 'help', label: 'How to install ↗', runtime: 'Java' }, secondary: { kind: 'log' } });
   expect(stopped({ kind: 'runtime', runtime: 'Node.js', required: '' })).toMatchObject({ title: 'Java support needs Node.js.', description: 'Node.js was not found.' });
+  // The shell could not be asked: the program may be there, and the sentence says so beside the cause.
+  const shell = 'Your shell took more than ten seconds to start, so a program that only it puts in place was not looked for.';
+  expect(stopped({ kind: 'runtime', runtime: 'Go', required: '', shell }).description).toBe(`Go was not found. ${shell}`);
+  expect(stopped({ kind: 'no-installer', shell }).description).toBe(`Setdown can't install it by itself. ${shell}`);
   expect(stopped({ kind: 'startup', detail: 'error: unknown option --stdio' })).toMatchObject({ title: "Java support can't start.", description: 'error: unknown option --stdio',
-    action: { kind: 'log', label: 'Show log' }, secondary: { kind: 'restart', label: 'Try again' } });
+    action: { kind: 'restart', label: 'Try again' }, secondary: { kind: 'log', label: 'Show log' } });
+  // A tool that did not answer in time is not called broken: nothing says that it is.
+  expect(stopped({ kind: 'startup', slow: true })).toMatchObject({ title: 'Java support is taking too long to start.',
+    description: 'It did not answer. A busy computer or a very large project can cause this.', action: { kind: 'restart', label: 'Try again' }, secondary: { kind: 'log' } });
   // Restart is offered only for a tool that had been working.
   expect(stopped({ kind: 'crashed' })).toMatchObject({ title: 'Java support stopped unexpectedly.', action: { kind: 'restart', label: 'Restart' }, secondary: { kind: 'log' } });
   expect(stopped({ kind: 'download-failed', detail: 'error sending request: network is unreachable' })).toMatchObject({ title: "Couldn't download Java support.", action: { kind: 'restart', label: 'Try again' } });
+  // What stood in the way is said in a person's words where it is known; the tool's sentence stays in the log.
+  expect(stopped({ kind: 'download-failed', detail: 'error fetching latest release: error sending request for url (https://api.github.com/…): client error (Connect)', cause: 'offline' })).toMatchObject({
+    title: "Couldn't download Java support.", description: 'This computer could not reach the download server. Setdown tries again when the connection is back.', action: { kind: 'restart', label: 'Try again' } });
+  expect(stopped({ kind: 'download-failed', detail: 'no language server download dir defined', cause: 'storage' })).toMatchObject({
+    title: "Couldn't set up Java support.", description: 'Setdown could not write to the folder it keeps language tools in. The disk may be full, or the folder may not be writable.' });
+  expect(stopped({ kind: 'download-failed', detail: 'status error 401, response: "{ \\"message\\": \\"Bad credentials\\" }"', cause: 'refused' }).description).toMatch(/^GitHub refused the request\./);
   expect(stopped({ kind: 'download-failed', detail: 'extension returned an invalid command' }).title).toBe("Couldn't set up Java support.");
   // An address inside a piece of advice is not a download that failed.
   expect(stopped({ kind: 'download-failed', detail: 'The build of the tool ended early. See https://example.org/tool for what it needs.' }).title).toBe("Couldn't set up Java support.");
@@ -133,6 +146,11 @@ test('what Setdown infers about a project is never a status; what the tool repor
   // A tool with no choice to make still says what it saw, and shows where.
   expect(presentSupport([within({}, { tool: 'typescript', unresolved: { count: 2, noun: 'import' } })])).toMatchObject({ label: 'Limited', action: { kind: 'problems', label: 'Show problems' } });
   expect(presentSupport([within({}, { tool: 'typescript', unresolved: { count: 2, noun: 'import' } })]).secondary).toBeUndefined();
+  // Packages that were never installed: the action is the command that installs them, not a choice of TypeScript.
+  const packages = { kind: 'typescript' as const, hints: [{ code: 'typescript-dependencies', message: 'This project\'s packages are not installed yet: it lists dependencies and has no node_modules folder. "npm install" installs them.', command: { line: 'npm install', cwd: '/work/p-queue' } }] };
+  expect(presentSupport([within(packages, { tool: 'typescript', unresolved: { count: 2, noun: 'import' } })], undefined, 'TypeScript')).toEqual({ label: 'Limited', tone: 'warning',
+    title: '2 imports were not found, so results here are incomplete.', description: packages.hints[0].message,
+    action: { kind: 'run', label: 'Run npm install', command: { line: 'npm install', cwd: '/work/p-queue' } }, secondary: { kind: 'problems', label: 'Show problems' } });
   // A tool that is not answering is the status; its last diagnostics are not.
   expect(presentSupport([within(inferred, { state: 'failed', recovery: { retrying: false }, unresolved: { count: 1, noun: 'include' } })], undefined, 'C++').label).toBe('Not working');
   expect(environmentAction('typescript').label).toBe('Choose TypeScript…');

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount } from 'svelte';
   import type { LanguageServerOptions } from '../../protocol/language';
   let { initial, languages, server, scope, apply }: {
@@ -42,7 +43,7 @@
       }
       await apply({ ...options,automaticInstall:installation==='inherit'?undefined:installation==='automatic',scope, root: root.trim() || undefined, role, formatting: formatting === 'auto' ? undefined : formatting === 'on' });
       if (live) saved = true;
-    } catch (reason) { if (live) error = String(reason); }
+    } catch (reason) { if (live) error = errorReason(reason); }
     finally { if (live) busy = false; }
   }
 </script>

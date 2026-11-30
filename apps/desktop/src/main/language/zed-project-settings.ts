@@ -66,6 +66,27 @@ export class ZedProjectSettings {
     }
     return result;
   }
+  /** The settings file inside a project that names the program, arguments or environment of a tool
+   * (`lsp.<tool>.binary`), for a file of that project. The person's own Zed settings are not a
+   * project's.
+   *
+   * Which program runs on this computer is the person's choice. A folder that was downloaded
+   * can carry a `.zed/settings.json`, and a program named there would start as soon as one of
+   * its files is opened. Zed asks before it trusts a folder (vendor/zed/crates/project/src/
+   * trusted_worktrees.rs: "Spawning a language server is potentially dangerous"); Setdown asks
+   * nothing, so it does not take the program from the folder: what a project's file says about a
+   * tool's behaviour is used, what it says about the program is not. */
+  projectProgram(resource: string): { file: string; tool: string; program?: string } | undefined {
+    for (let current = path.dirname(resource);; current = path.dirname(current)) {
+      const file = path.join(current, '.zed', 'settings.json');
+      if (!this.globals.includes(file)) for (const [tool, entry] of Object.entries(this.read(file))) {
+        if (!object(entry) || entry.binary === undefined) continue;
+        const program = object(entry.binary) && typeof entry.binary.path === 'string' ? entry.binary.path : undefined;
+        return { file, tool, ...(program ? { program } : {}) };
+      }
+      if (path.dirname(current) === current) return undefined;
+    }
+  }
   options(definition: LanguageServerDefinition, resource?: string, adapter?: string): LspOptions {
     const key = JSON.stringify([definition.id, resource && path.dirname(resource), adapter]);
     const cached = this.resolved.get(key); if (cached) return cached;

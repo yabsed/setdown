@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, tick } from 'svelte';
   import { isComposingInput } from '../editor/composition-guard';
   import LanguageLogo from './LanguageLogo.svelte';
@@ -9,6 +10,7 @@
   import { serverGroups, serverStatus, usable } from './language-presentation';
   import { presentIssue, type SupportAction } from './document-presentation';
   import { supportedLanguages } from '../../core/document/supported-languages';
+  import { readyLanguageList } from './ready-languages';
   let searchInput = $state<HTMLInputElement>();
   let backButton = $state<HTMLButtonElement>();
   let loaded = $state(false);
@@ -48,7 +50,7 @@
   const attention = $derived(catalog.entries.filter(entry => failure(entry)));
   // Ready is a list of languages: two tools for Python are one line to the person who writes Python.
   const working = $derived(new Set(catalog.entries.filter(entry => !failure(entry) && usable(entry)).map(entry => entry.id)));
-  const readyLanguages = $derived((catalog.languages ?? []).filter(item => item.servers.some(id => working.has(id))).sort((a, b) => a.name.localeCompare(b.name)));
+  const readyLanguages = $derived(readyLanguageList(catalog.languages ?? [], working));
   function openLanguage(id: string, from: 'home' | 'languages') { selectedLanguage = id; languageParent = from; mode = 'language'; void tick().then(() => backButton?.focus()); }
   // One language loses its support; a tool that serves several is named itself.
   const problem = (entry: LanguageCatalogEntry) => presentIssue(failure(entry)?.issue,
@@ -71,7 +73,7 @@
     if (mode === 'home' || mode === 'list' || mode === 'language') detailParent = mode;
     selectedId = entry.id; settingsTarget = structuredClone($state.snapshot(entry)); mode = 'details'; error = '';
     // Only a tool's own page looks its program up on this computer.
-    void refresh().catch(reason => { error = String(reason); });
+    void refresh().catch(reason => { error = errorReason(reason); });
     void tick().then(() => backButton?.focus());
   }
   async function refresh() {
@@ -84,7 +86,7 @@
     if (busy) return;
     busy = true; error = '';
     try { await action(); await refresh(); }
-    catch (reason) { error = String(reason); }
+    catch (reason) { error = errorReason(reason); }
     finally { busy = false; }
   }
   const status = (entry: LanguageCatalogEntry) => serverStatus(entry).label;
@@ -94,8 +96,8 @@
   }
   async function navigate(next: typeof mode) { mode = next; query = ''; error = ''; await refresh(); await tick(); (searchInput ?? backButton)?.focus(); }
   onMount(() => {
-    void inspect().catch(reason => error = String(reason));
-    const stopInspection = languageCatalogRequest.subscribe(() => { void inspect().catch(reason => error = String(reason)); });
+    void inspect().catch(reason => error = errorReason(reason));
+    const stopInspection = languageCatalogRequest.subscribe(() => { void inspect().catch(reason => error = errorReason(reason)); });
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || isComposingInput(event) || !(event.target instanceof Element)
         || !event.target.closest('.language-support')) return;
@@ -109,7 +111,7 @@
       // Home lists what stopped or became ready; progress while a tool starts changes neither.
       if (event.type === 'configuration' || (mode === 'list' || mode === 'details') && (event.type === 'discovery' || event.type === 'status')
         || mode === 'home' && event.type === 'status' && event.state !== 'starting')
-        void refresh().catch(reason => { error = String(reason); });
+        void refresh().catch(reason => { error = errorReason(reason); });
     });
     return () => {
       live = false; unsubscribe(); stopInspection(); window.removeEventListener('keydown', keydown);
@@ -128,6 +130,7 @@
     </button>
   </header>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if catalog.notice}<p class="notice" role="status">{catalog.notice}</p>{/if}
   {#if mode === 'home'}
     <div class="settings-list">
       <h3>Language settings</h3>
@@ -315,6 +318,7 @@
   .details summary { font-size: 11px; cursor: pointer; }
   .empty { padding: 8px 14px; color: var(--app-muted-text); line-height: 1.6; }
   .error { margin: 8px 12px; color: var(--app-danger-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .notice { margin: 8px 12px; padding: 8px 10px; border: 1px solid var(--app-border); border-radius: 6px; color: var(--app-text); overflow-wrap: anywhere; }
   .scanning { animation: spin 1.2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .scanning { animation: none; } }

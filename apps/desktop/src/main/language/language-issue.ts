@@ -8,11 +8,11 @@ export type FailureFacts = { started: boolean; reason: string; stderr: string;
   /** Major version of the runtime the launch would have used, when known. */
   runtimeFound?: string };
 
-const runtimeNames: Record<string, string> = { java: 'Java', node: 'Node.js', nodejs: 'Node.js', python: 'Python', python3: 'Python', dotnet: '.NET', ruby: 'Ruby', php: 'PHP', perl: 'Perl', elixir: 'Elixir', julia: 'Julia', dart: 'Dart' };
+const runtimeNames: Record<string, string> = { java: 'Java', node: 'Node.js', nodejs: 'Node.js', python: 'Python', python3: 'Python', dotnet: '.NET', ruby: 'Ruby', php: 'PHP', perl: 'Perl', elixir: 'Elixir', julia: 'Julia', dart: 'Dart', go: 'Go' };
 export const runtimeHelp: Record<string, string> = {
   Java: 'https://adoptium.net/', 'Node.js': 'https://nodejs.org/en/download', Python: 'https://www.python.org/downloads/',
   '.NET': 'https://dotnet.microsoft.com/download', Ruby: 'https://www.ruby-lang.org/en/downloads/', PHP: 'https://www.php.net/downloads', Perl: 'https://www.perl.org/get.html',
-  Elixir: 'https://elixir-lang.org/install.html', Julia: 'https://julialang.org/downloads/', Dart: 'https://dart.dev/get-dart' };
+  Elixir: 'https://elixir-lang.org/install.html', Julia: 'https://julialang.org/downloads/', Dart: 'https://dart.dev/get-dart', Go: 'https://go.dev/dl/' };
 
 /** Tools state a missing or outdated runtime in their own words. Only wording that
  * names the runtime is recognized; everything else stays an unexplained failure. */
@@ -32,7 +32,10 @@ export function runtimeIssue(output: string, found?: string): Extract<LanguageIs
     // A tool started by a script (ElixirLS's launch.sh): the shell says which program it lacks, zsh and bash each in their order.
     ?? /command not found: ([\w.-]+)\s*$/m.exec(output) ?? /(?:^|[\s:])([\w.-]+): command not found\s*$/m.exec(output)
     // Zed's extensions for languages whose tool comes with the language: "Unable to find Julia command 'julia'", "dart must be installed from…".
-    ?? /Unable to find \w+ command ['"]([\w.-]+)['"]/.exec(output) ?? /(?:^|:\s)([\w.-]+) must be installed\b/m.exec(output);
+    ?? /Unable to find \w+ command ['"]([\w.-]+)['"]/.exec(output) ?? /(?:^|:\s)([\w.-]+) must be installed\b/m.exec(output)
+    // Zed's Go adapter builds gopls with Go itself: "Could not install the Go language server `gopls`, because `go` was not found."
+    // (vendor/zed/crates/languages/src/go.rs).
+    ?? /because `([\w.-]+)` was not found/.exec(output);
   const runtime = missing && runtimeNames[missing[1].toLowerCase().replace(/[\d.]+$/, '')];
   return runtime ? { kind: 'runtime', runtime, required: '' } : undefined;
 }
@@ -57,8 +60,27 @@ export function outdatedIssue(output: string): Extract<LanguageIssue, { kind: 'o
 export function failureLine(output: string): string | undefined {
   const lines = output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const stated = [...lines].reverse().find(line => /error|exception|cannot|can't|could not|couldn't|not found|no such|failed|fatal|denied|panic|invalid|missing|unable|expired/i.test(line));
-  return (stated ?? (lines.length <= 6 ? lines.join(' ') : lines.at(-1)))?.slice(0, 240) || undefined;
+  // Zed ends the sentence about its Node.js with advice for itself ("…, restart Zed to retry: …"). There is no Zed to restart here.
+  return (stated ?? (lines.length <= 6 ? lines.join(' ') : lines.at(-1)))?.replace(/,?\s*restart Zed to retry/i, '').slice(0, 240) || undefined;
 }
+
+/** What stood in the way of a download, where the words of the failure say so.
+ *
+ * The words are those seen in the real app with the network taken away, the tools folder made
+ * read-only and a GitHub token that GitHub refuses (target/validation/lsp-faults-2026-11-30):
+ * reqwest's "client error (Connect): tcp connect error: Network is unreachable", npm's
+ * "ENETUNREACH", Go's "dial tcp: lookup proxy.golang.org … connection refused", Node's
+ * "fetch failed", Zed's "no language server download dir defined", GitHub's
+ * `status error 401, response: "{ "message": "Bad credentials" …`. */
+export function downloadCause(text: string): 'offline' | 'storage' | 'refused' | undefined {
+  if (/no language server download dir defined|\bEACCES\b|\bEROFS\b|\bENOSPC\b|permission denied|read-only file system|no space left on device/i.test(text)) return 'storage';
+  if (/status error 40[13]\b|bad credentials|rate limit exceeded/i.test(text)) return 'refused';
+  if (/network is unreachable|tcp connect error|client error \(Connect\)|dns error|failed to lookup address|name or service not known|temporary failure in name resolution|could not resolve host|no such host|no route to host|connection refused|\bdial tcp\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bECONNREFUSED\b|\bENETUNREACH\b|\bEHOSTUNREACH\b|\bfetch failed\b/i.test(text)) return 'offline';
+  return undefined;
+}
+
+/** The program ran, and its first message was not answered in the time it was given. */
+export const unanswered = (reason: string) => reason === 'Language request timed out: initialize';
 
 export function sessionIssue(facts: FailureFacts): LanguageIssue {
   if (facts.started) return { kind: 'crashed' };
@@ -75,7 +97,7 @@ export function sessionIssue(facts: FailureFacts): LanguageIssue {
   const missing = /\bspawn (.+?) ENOENT\b/.exec(facts.reason)?.[1];
   if (missing && !/[\\/]language-packages[\\/]/.test(missing)) return { kind: 'no-installer' };
   const detail = failureLine(facts.stderr);
-  return { kind: 'startup', ...(detail ? { detail } : {}) };
+  return { kind: 'startup', ...(detail ? { detail } : {}), ...(unanswered(facts.reason) ? { slow: true } : {}) };
 }
 
 /** Preparation ends before any process starts: nothing was downloaded, or an installer failed.
@@ -94,7 +116,8 @@ export function preparationIssue(error: unknown, downloadsDisabled: boolean, jav
   // The extension knows of no download ("nil must be installed manually"): trying again finds the
   // same nothing. The person installs the program, or says where it is.
   if (detail && /\bmust be installed\b/i.test(detail)) return { kind: 'no-installer', detail: withoutZedSettings(detail) };
-  return { kind: 'download-failed', ...(detail ? { detail } : {}) };
+  const cause = downloadCause(text);
+  return { kind: 'download-failed', ...(detail ? { detail } : {}), ...(cause ? { cause } : {}) };
 }
 
 /** An extension's advice ends with the other way Zed has: a path written in Zed's settings

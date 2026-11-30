@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { AnalysisSelection, DocumentAnalysis } from '../../core/document/analysis-context';
 import { documentSupport, type DocumentSupport, type DocumentSupportTarget } from './document-support';
 
@@ -21,7 +22,7 @@ export class DocumentAnalysisController {
       if (!current()) return false;
       this.publish(result); return true;
     } catch (error) {
-      if (current()) this.publish({ error: String(error) });
+      if (current()) this.publish({ error: errorReason(error) });
       return false;
     } finally { if (this.live && request === this.epoch) this.publish({ busy: false, preparing: false }); }
   }
@@ -36,7 +37,7 @@ export class DocumentAnalysisController {
   }
   async cancel() {
     try { await documentSupport.current(this.target)?.cancelPreparation(); }
-    catch (error) { if (this.live) this.publish({ error: String(error) }); }
+    catch (error) { if (this.live) this.publish({ error: errorReason(error) }); }
   }
   dispose() { this.live = false; this.epoch++; }
 }

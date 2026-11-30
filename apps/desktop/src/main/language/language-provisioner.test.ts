@@ -233,3 +233,18 @@ test("a program Zed's adapter found on this computer and that cannot run is pass
   expect(await f.installer.prepare(definition, 'go', path.join(f.root, 'third'), {}, { automaticInstall: true })).toEqual(expect.not.objectContaining({ instead: expect.anything() }));
   f.installer.dispose();
 });
+
+test("every program of this computer that was set aside is passed by, until the adapter names its own copy", async () => {
+  // What the real app did with a `rust-analyzer` that never answers placed before rustup's launcher, which
+  // hands over to the next `rust-analyzer` on PATH: both were set aside, and the first was then started again.
+  const f = await fixture(), first = path.join(f.root, 'bin', 'gopls'), second = path.join(f.root, 'cargo', 'bin', 'gopls');
+  for (const program of [first, second]) { await mkdir(path.dirname(program), { recursive: true }); await writeFile(program, 'does not answer', { mode: 0o755 }); }
+  host.prepare.mockReset();
+  host.prepare.mockImplementation(async (request: { skipPrograms?: string[] }) => binary(!request.skipPrograms?.includes(first) ? first : !request.skipPrograms.includes(second) ? second : f.executable));
+  expect(await f.installer.setAside(first, { detail: 'It did not answer.', lasting: false })).toBe(true);
+  expect(await f.installer.setAside(second, { detail: 'It did not answer.', lasting: false })).toBe(true);
+  const prepared = await f.installer.prepare(definition, 'go', f.project, {}, { automaticInstall: true });
+  expect(prepared).toMatchObject({ executable: f.executable, instead: { program: first, detail: 'It did not answer.' } });
+  expect(host.prepare.mock.calls.map(([request]) => (request as { skipPrograms?: string[] }).skipPrograms)).toEqual([undefined, [first], [first, second]]);
+  f.installer.dispose();
+});

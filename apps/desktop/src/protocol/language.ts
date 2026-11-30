@@ -23,7 +23,9 @@ export type LanguageCatalogEntry = {
   sessions: { root: string; rootReason?: string; context?: string[]; state: 'starting' | 'ready' | 'failed'; message?: string; issue?: LanguageIssue; features?: string[]; logs?: string[]; progress?: string[] }[];
 };
 export type LanguageDefault = { id: string; name: string; selection: import('../core/document/analysis-context').AnalysisPolicy; servers: string[]; defaultServer?: string };
-export type LanguageCatalog = { release: string; profileSource?: string; profiles?: number; entries: LanguageCatalogEntry[]; automaticInstall?: boolean; languages?: LanguageDefault[] };
+export type LanguageCatalog = { release: string; profileSource?: string; profiles?: number; entries: LanguageCatalogEntry[]; automaticInstall?: boolean; languages?: LanguageDefault[];
+  /** Something the person should know about their language settings as a whole: the saved file could not be read and was set aside. */
+  notice?: string };
 
 export function textSynchronization(capabilities: ServerCapabilities): { change: number; openClose: boolean; save: false | { includeText?: boolean } } {
   const sync = capabilities.textDocumentSync;
@@ -63,18 +65,24 @@ export type LanguageRecovery = { retrying: boolean; attempt?: number };
 /** Why a tool is not working, as a fact the main process observed. The renderer
  * turns one issue into one sentence and one action; `help` means a page can be opened. */
 export type LanguageIssue =
-  | { kind: 'download-failed'; detail?: string }
+  /** `cause`: what stood in the way, where the failure's words say so. `offline`: the download
+   * server was not reached at all. `storage`: Setdown's folder of tools could not be written.
+   * `refused`: the server answered and refused (an access token it no longer accepts, too many requests). */
+  | { kind: 'download-failed'; detail?: string; cause?: 'offline' | 'storage' | 'refused' }
   /** `optional`: downloads are on, but this tool is outside the supported languages and waits to be asked for. */
   | { kind: 'downloads-off'; optional?: boolean }
   /** `detail`: what the tool's extension said the person has to install, in its words. */
-  | { kind: 'no-installer'; help?: boolean; detail?: string }
+  /** `shell`: Setdown could not read the person's shell setup, said as a sentence: the program may be installed and still not have been found. */
+  | { kind: 'no-installer'; help?: boolean; detail?: string; shell?: string }
   | { kind: 'executable'; path: string; missing?: boolean; automatic?: boolean }
-  | { kind: 'runtime'; runtime: string; required: string; found?: string }
+  | { kind: 'runtime'; runtime: string; required: string; found?: string; shell?: string }
   /** The tool ran and ended by itself, saying that this version of it no longer runs: a build
    * with an end date, a version its maker ended. Starting it again ends the same way; what
    * helps is a newer version, or another tool for the language. `detail`: its own sentence. */
   | { kind: 'outdated'; detail?: string }
-  | { kind: 'startup'; detail?: string }
+  /** `slow`: the program ran and did not answer its first message in the time it was given
+   * (`startWait` in `main/language/server-session.ts`). Nothing says it is broken. */
+  | { kind: 'startup'; detail?: string; slow?: boolean }
   | { kind: 'crashed' };
 /** Text a markup tool writes after a keystroke: a closing tag after `>` or `/`, and with
  * `html/autoInsert` the quotes of an attribute after `=`. The main process names the request

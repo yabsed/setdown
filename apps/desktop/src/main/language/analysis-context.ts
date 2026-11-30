@@ -34,6 +34,21 @@ export type AnalysisPlan = { context: AnalysisContext; profile: ServerProfile; a
  * Discovery reads metadata only. Python selects an unambiguous local environment and TypeScript an installed project SDK;
  * every other project choice remains explicit.
  * The plan used to explain the environment is also the plan used to start its server. */
+/** The package manager a JavaScript project is installed with, by what the project itself says:
+ * its `packageManager` field, then the lock file in its folder or the folders above it, up to
+ * the top of the repository. The order of the lock files is the one of VS Code's npm extension
+ * (vendor/vscode/extensions/npm/src/preferred-pm.ts): npm, pnpm, yarn, bun. npm where nothing says. */
+export function packageManager(root: string, top: string, pkg?: Record<string, unknown>): 'npm' | 'pnpm' | 'yarn' | 'bun' {
+  const named = /^(npm|pnpm|yarn|bun)@/.exec(typeof pkg?.packageManager === 'string' ? pkg.packageManager : '')?.[1];
+  if (named) return named as 'npm' | 'pnpm' | 'yarn' | 'bun';
+  const locks: [string, 'npm' | 'pnpm' | 'yarn' | 'bun'][] = [['package-lock.json', 'npm'], ['pnpm-lock.yaml', 'pnpm'], ['shrinkwrap.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lockb', 'bun'], ['bun.lock', 'bun']];
+  for (let at = root;; at = path.dirname(at)) {
+    const found = locks.find(([name]) => existsSync(path.join(at, name)));
+    if (found) return found[1];
+    if (at === top || path.dirname(at) === at) return 'npm';
+  }
+}
+
 export class AnalysisContextService {
   private readonly cache = new Map<string, { expires: number; result: Promise<AnalysisPlan> }>();
   /** `pythons` lists the Python environments of this computer for a project folder
@@ -76,7 +91,7 @@ export class AnalysisContextService {
     const issue = (code: string, message: string, required = false) => { context.issues.push({ code, message }); if (required || context.environment !== 'action-needed') context.environment = required ? 'action-needed' : 'partial'; };
     // An inference from the project's files. The tool has not said that anything is wrong, so it
     // changes no status; it is shown beside a symptom once the tool reports one.
-    const hint = (code: string, message: string) => { (context.hints ??= []).push({ code, message }); };
+    const hint = (code: string, message: string, command?: { line: string; cwd: string }) => { (context.hints ??= []).push({ code, message, ...(command ? { command } : {}) }); };
     // A change to a watched file starts the analysis again; a file only offered as a choice is not watched.
     const choice = (file: string, source: string, name = path.basename(file), available = fileExists(file), watched = true): AnalysisChoice => {
       const item = { id: digest(file), path: file, source, name, available };
@@ -195,8 +210,16 @@ export class AnalysisContextService {
       if (deno.some(existsSync) && !['tsconfig.json', 'jsconfig.json'].some(name => existsSync(path.join(root, name))))
         issue(denoProjectIssue, "This is a Deno project (deno.json). TypeScript's own server reports Deno's globals and imports as errors; Deno's tool understands them.");
       const pkg = json(path.join(root, 'package.json'));
-      if ((pkg?.dependencies || pkg?.devDependencies) && !existsSync(path.join(root, 'node_modules')) && directory === root)
-        hint('typescript-dependencies', 'This project lists dependencies but has no node_modules folder. Install them with its package manager.');
+      // The packages a project names are looked for in `node_modules` of its folder and of every
+      // folder above it (a workspace installs them at its top). The hint was once given only where
+      // the project's folder was itself the top of a repository, so a folder that was downloaded
+      // as an archive, and a package inside a repository, got none: the person saw imports
+      // underlined in red and no word about why.
+      const installed = (() => { for (let at = root;; at = path.dirname(at)) { if (existsSync(path.join(at, 'node_modules'))) return true; if (path.dirname(at) === at) return false; } })();
+      if ((pkg?.dependencies || pkg?.devDependencies) && !installed) {
+        const line = `${packageManager(root, directory, pkg)} install`;
+        hint('typescript-dependencies', `This project's packages are not installed yet: it lists dependencies and has no node_modules folder. "${line}" installs them.`, { line, cwd: root });
+      }
     } else if (definition.id === 'clangd') {
       context.kind = 'compilation'; context.label = 'C / C++ build configuration';
       const index = args.findIndex(arg => arg === '--compile-commands-dir' || arg.startsWith('--compile-commands-dir='));

@@ -116,6 +116,8 @@ export class LanguageServices {
   saved(model: M.editor.ITextModel, text?: string) { for (const client of this.clients.values()) client.saved(model, text); }
   invalidate(servers: string[], documents?: Array<{ id: string; generation: string }>, roots?: string[], retainedDocuments?: Array<{ id: string; generation: string }>) { for (const client of this.clients.values()) client.invalidate(servers, documents, roots, retainedDocuments); }
   retryUnavailable() { for (const client of this.clients.values()) client.retryUnavailable(); }
+  /** Whether a file of any tool waits for something that changes outside Setdown (`LanguageClient.waitsOutside`). */
+  waitsOutside(): boolean { return [...this.clients.values()].some(client => client.waitsOutside()); }
   async restart(): Promise<void> {
     if (this.restarting) return this.restarting;
     for (const client of this.clients.values()) client.dispose(); this.clients.clear(); this.states.clear();

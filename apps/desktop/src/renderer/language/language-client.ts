@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { AnalysisObservation } from '../../core/document/analysis-context';
 import type * as M from 'monaco-editor';
 import type * as L from 'vscode-languageserver-protocol';
@@ -28,7 +29,7 @@ import type { HereItem } from './here-menu';
 
 type Binding = { /** How many of the tool's diagnostics say that something the file brings in was not found. Kept
    * from one report of the tool to its next, so the status does not blink while a person types. */
-  unresolved?: number; runCodeAction?: ReturnType<typeof codeActionRunner>; autoInsert?: LanguageAutoInsert; companion?: boolean; tool?: ToolFamily; issue?: import('../../protocol/language').LanguageIssue; preparing?: boolean; recovery?: import('../../protocol/language').LanguageRecovery; messages?: import('../../protocol/language').LanguageServerMessage[]; analysis?: AnalysisObservation; serverName?: string; hasDiagnostics?: boolean; id: string; context?: string[]; unavailable?: 'missing'; lease: ReturnType<DiagnosticStore['lease']>; diagnosticChannels: Map<string, L.Diagnostic[]>; capabilities: LanguageCapabilities; diagnosticCache: DiagnosticCache; diagnostics: L.Diagnostic[]; refresh: Map<LanguageRefresh, Set<() => void>>; serverId: string; tab: DocumentTab; model: M.editor.ITextModel; path: string; generation: string; connected: Promise<LanguageConnection | LanguageUnavailable>;
+  unresolved?: number; slow?: boolean; runCodeAction?: ReturnType<typeof codeActionRunner>; autoInsert?: LanguageAutoInsert; companion?: boolean; tool?: ToolFamily; issue?: import('../../protocol/language').LanguageIssue; preparing?: boolean; recovery?: import('../../protocol/language').LanguageRecovery; messages?: import('../../protocol/language').LanguageServerMessage[]; analysis?: AnalysisObservation; serverName?: string; hasDiagnostics?: boolean; id: string; context?: string[]; unavailable?: 'missing'; lease: ReturnType<DiagnosticStore['lease']>; diagnosticChannels: Map<string, L.Diagnostic[]>; capabilities: LanguageCapabilities; diagnosticCache: DiagnosticCache; diagnostics: L.Diagnostic[]; refresh: Map<LanguageRefresh, Set<() => void>>; serverId: string; tab: DocumentTab; model: M.editor.ITextModel; path: string; generation: string; connected: Promise<LanguageConnection | LanguageUnavailable>;
   uri?: string; sync?: ReturnType<typeof textSynchronization>; queue: Promise<unknown>; listener: M.IDisposable; providers: M.IDisposable[]; failed: boolean; state: 'starting' | 'ready' | 'failed' | 'unavailable'; message?: string };
 export type LanguageOptions = {
   port: LanguageApi;
@@ -56,6 +57,12 @@ export type LanguageOptions = {
   status(state: string, message?: string): void;
 };
 
+/** What a person asks for with a key and then waits for. When the tool cannot be asked, that is said
+ * at the cursor; what the editor asks by itself (hover, completion, highlights) stays quiet. */
+/** After this long a start is said to be taking long. */
+export const slowStart = 15_000;
+const asked = new Set<string>(['textDocument/definition', 'textDocument/declaration', 'textDocument/typeDefinition', 'textDocument/implementation',
+  'textDocument/references', 'textDocument/formatting', 'textDocument/rangeFormatting']);
 /** Scoped standalone providers. No replacement models or second document store. */
 export class LanguageClient {
   private readonly bindings = new Map<M.editor.ITextModel, Binding>();
@@ -107,7 +114,7 @@ export class LanguageClient {
             for (const model of versions.keys()) versions.set(model, model.getVersionId());
             await Promise.all([...this.bindings.values()].map(b => b.queue));
             this.options.port.editApplied(event.requestId, true);
-          } catch (error) { this.options.port.editApplied(event.requestId, false, String(error)); }
+          } catch (error) { this.options.port.editApplied(event.requestId, false, errorReason(error)); }
         })();
         return;
       }
@@ -154,9 +161,12 @@ export class LanguageClient {
     const binding: Binding = { id, lease: diagnosticsFor(this.api).lease(model, (this.options.route ?? languageSupport)(tab.document.path)!.server, generation), diagnosticChannels: new Map(), capabilities: {}, diagnosticCache: new Map(), diagnostics: [], refresh: new Map(), serverId: (this.options.route ?? languageSupport)(tab.document.path)!.server, tab, model, path: tab.document.path, generation, connected, queue: connected,
       failed: false, state: 'starting', providers: [], listener: { dispose() {} } };
     this.bindings.set(model, binding);
+    // A start that takes long is said to take long: a tool has two minutes to answer its first
+    // message (`startWait`), and "Starting…" alone for that long reads as a hang.
+    setTimeout(() => { if (this.bindings.get(model) === binding && binding.state === 'starting' && !binding.preparing) { binding.slow = true; this.publishStatus(); } }, slowStart);
     const fail = (error: unknown) => {
       if (this.bindings.get(model) !== binding) return;
-      binding.failed = true; binding.state = 'failed'; binding.preparing = false; binding.message = String(error); binding.lease.clear();
+      binding.failed = true; binding.state = 'failed'; binding.preparing = false; binding.message = errorReason(error); binding.lease.clear();
       for (const provider of binding.providers) provider.dispose(); binding.providers = []; this.publishStatus();
     };
     // A failed initialization is a language-service state, not a rejected
@@ -220,6 +230,15 @@ export class LanguageClient {
       if (this.bindings.get(model) === binding && !binding.failed && binding.state !== 'unavailable') this.options.port.saved(binding.id, text);
     });
   }
+  /** One sentence at the cursor of the editor that shows this model. It is placed after the editor's
+   * own "No definition found for …", which the editor shows as soon as it has an empty answer. */
+  private say(model: M.editor.ITextModel, text: string): void {
+    setTimeout(() => {
+      const editor = this.api.editor.getEditors().find(item => item.getModel() === model && item.hasWidgetFocus());
+      const at = editor?.getPosition(), controller = editor?.getContribution('editor.contrib.messageController') as unknown as { showMessage?(message: string, position: M.IPosition): void } | null | undefined;
+      if (at) controller?.showMessage?.(text.slice(0, 500), at);
+    }, 30);
+  }
   private cancel(binding: Binding): void {
     for (const [id, owner] of this.requests) if (owner === binding) this.options.port.cancel(id);
   }
@@ -243,14 +262,28 @@ export class LanguageClient {
     } catch (error) {
       if (error instanceof LanguageRequestError && [-32800, -32801, -32802].includes(error.code)) return null;
       if (strict && error instanceof LanguageRequestError) throw error;
-      if (!token.isCancellationRequested && !model.isDisposed() && model.getVersionId() === version && !binding.failed)
+      if (!token.isCancellationRequested && !model.isDisposed() && model.getVersionId() === version && !binding.failed) {
         console.warn('Language request failed:', method, error);
+        // "Could not ask" is not "nothing found". vscode-languageclient separates the two the same
+        // way: a cancelled or outdated request gives the default answer, any other failure is
+        // reported (client.ts `handleFailedRequest`).
+        const silent = /Language request timed out|Cancelled\./.test(errorReason(error));
+        const reason = silent ? `${binding.serverName ?? 'The language tool'} did not answer in time.` : error instanceof LanguageRequestError ? errorReason(error) : undefined;
+        if (strict && reason) throw new Error(reason);
+        if (reason && asked.has(method)) this.say(model, silent ? reason : `${binding.serverName ?? 'The language tool'}: ${reason}`);
+      }
       return null;
     } finally { cancel.dispose(); this.requests.delete(id); if (commandVersions) this.commandEdits.delete(binding); }
   }
   invalidate(servers: string[], documents?: Array<{ id: string; generation: string }>, roots?: string[], retainedDocuments?: Array<{ id: string; generation: string }>): void {
     const inside = (file: string, root: string) => { file = file.replaceAll('\\', '/'); root = root.replaceAll('\\', '/').replace(/\/$/, ''); return file === root || file.startsWith(root + '/'); };
     for (const binding of [...this.bindings.values()]) if (!retainedDocuments?.some(document => document.id === binding.id && document.generation === binding.generation) && (!roots || roots.some(root => inside(binding.path, root))) && servers.includes(binding.serverId) && (!documents || documents.some(document => document.id === binding.id && document.generation === binding.generation))) this.unbind(binding.model);
+  }
+  /** Whether a file here waits for something that changes outside Setdown: a program or a runtime
+   * the person installs, or a connection that comes back. */
+  waitsOutside(): boolean {
+    return [...this.bindings.values()].some(binding => (binding.state === 'unavailable' || binding.state === 'failed') && !binding.recovery?.retrying
+      && (binding.issue?.kind === 'runtime' || binding.issue?.kind === 'no-installer' || binding.issue?.kind === 'download-failed' && binding.issue.cause === 'offline'));
   }
   retryUnavailable(): void {
     for (const binding of [...this.bindings.values()]) if (binding.state === 'unavailable' || binding.state === 'failed') {
@@ -265,7 +298,7 @@ export class LanguageClient {
     for (const binding of documents) this.unbind(binding.model, true);
     this.restarting = this.options.port.restart().finally(() => { this.restarting = undefined; });
     try { await this.restarting; }
-    catch (error) { this.options.status('failed', String(error)); return; }
+    catch (error) { this.options.status('failed', errorReason(error)); return; }
     const wanted = this.restartDocuments;
     this.restartDocuments = undefined;
     if (!this.disposed) for (const [model, tab] of wanted ?? []) if (!model.isDisposed()) this.bind(tab, model);
@@ -281,7 +314,7 @@ export class LanguageClient {
     for (const binding of bindings) this.options.documentStatus?.(binding.model, {
       id: binding.serverId, name: binding.serverName ?? binding.serverId, kind: 'server', state: binding.state === 'unavailable' ? binding.unavailable ?? 'missing' : binding.state,
       features: binding.failed ? [] : featureNames(binding.capabilities), checks: !binding.failed && binding.state === 'ready' && (binding.capabilities.diagnosticProvider || binding.hasDiagnostics) ? 'Server diagnostics' : 'none',
-      recovery: binding.recovery, issue: binding.issue, preparing: binding.preparing, message: binding.message, context: binding.context, analysis: binding.analysis, messages: binding.messages, diagnosticCount: binding.diagnostics.length,
+      recovery: binding.recovery, issue: binding.issue, preparing: binding.preparing, slow: binding.state === 'starting' && binding.slow, message: binding.message, context: binding.context, analysis: binding.analysis, messages: binding.messages, diagnosticCount: binding.diagnostics.length,
       tool: !binding.failed && binding.state === 'ready' ? binding.tool : undefined,
       unresolved: !binding.failed && binding.state === 'ready' && binding.tool && binding.unresolved ? { count: binding.unresolved, noun: unresolvedSymptoms[binding.tool]!.noun } : undefined,
     });
@@ -750,8 +783,12 @@ export class LanguageClient {
   async prepareRename(model: M.editor.ITextModel, position: M.Position, token: M.CancellationToken): Promise<(M.languages.RenameLocation & M.languages.Rejection) | undefined> {
     const { api } = this, provider = this.bindings.get(model)?.capabilities.renameProvider;
     if (typeof provider !== 'object' || !provider.prepareProvider) return undefined;
-    const result = await this.request<L.Range | { range: L.Range; placeholder: string } | { defaultBehavior: boolean }>(model, 'textDocument/prepareRename', { position: toPosition(position) }, token);
-    if (!result) return { range: new api.Range(position.lineNumber, position.column, position.lineNumber, position.column), text: '', rejectReason: 'This symbol cannot be renamed.' };
+    const here = new api.Range(position.lineNumber, position.column, position.lineNumber, position.column);
+    // The tool's own refusal is the reason shown, as vscode-languageclient shows it (features/rename.ts `prepareRename`).
+    let result: L.Range | { range: L.Range; placeholder: string } | { defaultBehavior: boolean } | null;
+    try { result = await this.request(model, 'textDocument/prepareRename', { position: toPosition(position) }, token, true); }
+    catch (error) { return { range: here, text: '', rejectReason: errorReason(error) || 'This symbol cannot be renamed.' }; }
+    if (!result) return { range: here, text: '', rejectReason: 'This symbol cannot be renamed.' };
     if ('defaultBehavior' in result) { const word = model.getWordAtPosition(position); return word ? { range: new api.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn), text: word.word } : { range: new api.Range(position.lineNumber, position.column, position.lineNumber, position.column), text: '', rejectReason: 'No symbol at this position.' }; }
     const range = fromRange('range' in result ? result.range : result);
     return { range, text: 'placeholder' in result ? result.placeholder : model.getValueInRange(range) };
@@ -789,7 +826,8 @@ export class LanguageClient {
         await this.synchronized(); await this.options.synchronized?.();
         if ([...versions].some(([m, version]) => m.isDisposed() || m.getVersionId() !== version))
           throw new Error('Documents changed during rename. Try again.');
-        const result = await this.request<L.WorkspaceEdit>(model, 'textDocument/rename', { position: toPosition(position), newName }, token);
+        // Strict: a tool that refuses says why ("not a valid identifier"), and one that does not answer is named as that.
+        const result = await this.request<L.WorkspaceEdit>(model, 'textDocument/rename', { position: toPosition(position), newName }, token, true);
         if (!result) throw new Error('Rename was cancelled or the document changed.');
         let opened = false;
         for (const change of this.textChanges(result)) {
@@ -808,7 +846,7 @@ export class LanguageClient {
       }
       throw new Error('Rename targets are still changing. Try again.');
     }
-    catch (error) { return { edits: [], rejectReason: String(error) }; }
+    catch (error) { return { edits: [], rejectReason: errorReason(error) }; }
   }
   private textChanges(edit: L.WorkspaceEdit) {
     const changes: { uri: string; version?: number | null; edits: L.TextEdit[] }[] = [];

@@ -8,6 +8,8 @@ export type ProviderSupport = {
   role?: 'primary' | 'supplementary'; recovery?: LanguageRecovery;
   /** Why the tool is not working, and whether it is being set up for the first time. */
   issue?: LanguageIssue; preparing?: boolean;
+  /** The tool has been starting for a while and has not answered yet. */
+  slow?: boolean;
   messages?: LanguageServerMessage[]; analysis?: AnalysisObservation; diagnosticCount?: number; features: string[]; checks: string; message?: string; context?: string[];
   /** The extension whose commands the tool is offered with, once it is ready. */
   tool?: ToolFamily;
@@ -31,6 +33,8 @@ export type DocumentSupport = {
   /** Repairs for a tool's setup. Each reconnects the document when it succeeds. */
   useAutomatic(server: string): Promise<void>; allowDownload(server: string): Promise<void>; chooseExecutable(server: string): Promise<void>;
   openHelp(server: string, runtime?: string): Promise<void>;
+  /** Starts a command line in a new terminal of the window, in `cwd`. */
+  run(line: string, cwd: string): Promise<void>;
   answerMessage(server: string, request: string, action?: number): Promise<void>;
   environment(): Promise<DocumentAnalysis>; selectEnvironment(selection: AnalysisSelection): Promise<DocumentAnalysis>;
   prepareEnvironment(): Promise<{ output: string }>; cancelPreparation(): Promise<void>;

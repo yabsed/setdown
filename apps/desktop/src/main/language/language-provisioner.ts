@@ -243,12 +243,30 @@ export class LanguageProvisioner {
       // (`LspAdapter::check_if_user_installed`). One that was found unable to run is passed by:
       // the adapter is asked again without it and prepares the next program of that name or its
       // own copy. Where it has no other, the program is started and its failure is shown.
-      const aside = this.manages(prepared.executable) ? undefined : await this.aside.find(prepared.executable);
-      if (aside) {
-        const local = prepared.executable;
-        const other = await (downloads ? this.host : this.offlineHost).prepare({ ...request, skipPrograms: [local] }, progress).catch(() => undefined);
-        if (other && other.executable !== local && !await this.aside.find(other.executable)) prepared = { ...other, instead: { program: local, ...(aside.detail ? { detail: aside.detail } : {}) } };
+      //
+      // A computer can hold several programs of one name, and each can be one that does not run:
+      // rustup's `rust-analyzer` without its component hands over to the next `rust-analyzer` on
+      // PATH. Every program that was set aside is passed by, until the adapter names one that was
+      // not or its own copy. Asking with only the first one skipped gave the second, which was set
+      // aside too, and the first was then started again although Setdown's copy was installed.
+      const first = prepared, skipped: string[] = [];
+      let aside = this.manages(prepared.executable) ? undefined : await this.aside.find(prepared.executable);
+      const reason = aside;
+      while (aside && skipped.length < 8) {
+        skipped.push(prepared.executable);
+        const other = await (downloads ? this.host : this.offlineHost).prepare({ ...request, skipPrograms: [...skipped] }, progress).catch((error: unknown) => {
+          // The programs of this computer do not run and Setdown may not download its own: that
+          // is said, beside the button that allows it, instead of starting what is known to fail.
+          if (!downloads && /downloading language servers disabled/i.test(String(error))) throw disabled();
+          return undefined;
+        });
+        if (!other || skipped.includes(other.executable)) { prepared = first; break; }
+        prepared = other;
+        aside = this.manages(other.executable) ? undefined : await this.aside.find(other.executable);
+        if (!aside) prepared = { ...other, instead: { program: first.executable, ...(reason?.detail ? { detail: reason.detail } : {}) } };
       }
+      // Eight programs of one name that all fail: the first is started and its failure is shown.
+      if (aside) prepared = first;
       // Adapter arguments can contain the server script or transport switches.
       // Keep that launch command intact and append only explicit user options.
       return { ...prepared, args: [...prepared.args, ...(options.args ?? [])], languageId:binding?.languageIds?.[languageId]??prepared.languageId,settings:mergeLanguageSettings(prepared.settings,definition.settings,options.settings),

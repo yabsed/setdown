@@ -18,3 +18,6 @@ export function filteredFileOperation(operation: LanguageFileOperation, options:
   return { files: files.map(file => operation.kind === 'rename' ? { oldUri: pathToFileURL(file.path).href, newUri: pathToFileURL(file.to!).href }
     : { uri: pathToFileURL(file.path).href }) };
 }
+
+/** How long a file rename, creation or deletion waits for a tool's import updates before it goes on without them. */
+export const fileOperationWait = 5000;

@@ -14,7 +14,7 @@ import { ServerRegistry, findExecutable, type Companion } from './server-registr
 import { validateLanguageDefinition } from '../../core/document/language-definition';
 import { languageRoot, type LanguageRoot } from './language-root';
 import { languageSupport } from '../../core/document/language-support';
-import { fileOperationMethod, filteredFileOperation, type LanguageFileOperation } from './file-operations';
+import { fileOperationMethod, fileOperationWait, filteredFileOperation, type LanguageFileOperation } from './file-operations';
 import { ServerItems } from './server-items';
 import { documentRequest, featureNames, resolveMethods } from '../../protocol/language-features';
 import { ServerSession } from './server-session';
@@ -30,6 +30,7 @@ import { analysisPreferences } from './analysis-preferences';
 import { AnalysisPreparation } from './analysis-preparation';
 import { LanguageServiceSupervisor } from './language-supervisor';
 import { preparationIssue, runtimeHelp, sessionIssue } from './language-issue';
+import { openOrSetAside, unreadableNotice, type UnreadableSettings } from './unreadable-settings';
 import { configuredJavaHome, isJdtls, javaPlan, javaSettings, jdtlsJava, toolRuntime, type JavaPlan, type ToolRuntime } from './tool-runtime';
 import { kotlinInitializationOptions } from './kotlin-options';
 import { answersRequest, autoInsertion, companionLanguages, isClangd, isGopls, isJsonServer, isKotlinServer, isSvelteServer, isTypeScriptServer, jsonLanguageStatus, restartsTool, schemaLines, setting, svelteAsksAboutRename, svelteRenameChanges, svelteRenameEdits, svelteScriptChanged, svelteScriptLanguages, toolFamily, typescriptOptions, withSetting } from './extension-rules';
@@ -52,7 +53,8 @@ import { withBuiltinJsonSchemas } from './json-builtin-schema-files';
 import type { AnalysisObservation, AnalysisSelection, DocumentAnalysis } from '../../core/document/analysis-context';
 import { languageFailure } from '../../protocol/language-request';
 import { AutomaticDownloadsDisabled, LanguageProvisioner, mergeLanguageSettings, protocolLanguageId } from './language-provisioner';
-import { setAsideNote } from './program-health';
+import { replaceableStartWait, setAsideNote } from './program-health';
+import { shellNote } from './server-environment';
 import type { PreparedLanguageServer } from './zed-language-host';
 import { RuntimeLanguageCatalog } from './runtime-language-catalog';
 import { ZedProjectSettings } from './zed-project-settings';
@@ -61,8 +63,12 @@ import { ProjectLanguages } from './project-languages';
 
 type Binding = { languageId: string; id: string; generation: string; uri: string; version: number; server: ServerSession; capabilities: LanguageCapabilities };
 type Owner = { state: WindowState; documents: Map<string, Binding>; servers: Map<string, ServerSession>;
-  requests: Map<string, CancellationTokenSource> };
-export type AutomaticLanguagePackages = Pick<LanguageProvisioner, 'rank' | 'canPrepare' | 'prepare' | 'highlight' | 'dispose'> & Partial<Pick<LanguageProvisioner, 'installation' | 'usesZed' | 'projectEnvironment' | 'resetEnvironment' | 'pythonEnvironments' | 'contributions' | 'setAside' | 'setAsideProgram' | 'tryProgramsAgain'>>;
+  requests: Map<string, CancellationTokenSource>;
+  /** Tools that could not be set up for a file of this window, by document. No session exists for
+   * them, so Language Support would list nothing under "Needs attention" while the file itself
+   * says "Couldn't download…". Forgotten when the file closes or is tried again. */
+  unprepared?: Map<string, { id: string; root: string; message: string; issue: LanguageIssue }> };
+export type AutomaticLanguagePackages = Pick<LanguageProvisioner, 'rank' | 'canPrepare' | 'prepare' | 'highlight' | 'dispose'> & Partial<Pick<LanguageProvisioner, 'installation' | 'usesZed' | 'projectEnvironment' | 'resetEnvironment' | 'pythonEnvironments' | 'contributions' | 'setAside' | 'setAsideProgram' | 'tryProgramsAgain' | 'manages'>>;
 
 /** A separate server for each (window, server kind, project root). Unsaved buffers never cross windows. */
 /** How long quitting waits for language tools to shut down: above the 3 s the project host gives
@@ -81,7 +87,11 @@ export class LanguageManager {
   private readonly preparation = new AnalysisPreparation();
   private provisionerValue?: AutomaticLanguagePackages;
   private catalogValue?: RuntimeLanguageCatalog;
-  private get packageCatalog(): RuntimeLanguageCatalog { return this.catalogValue ??= new RuntimeLanguageCatalog(path.join(app.getPath('userData'),'language-packages')); }
+  // What was last learned about other languages' tools is a copy of what can be learned again:
+  // an unreadable one is kept aside and the catalog starts from what Setdown ships.
+  private get packageCatalog(): RuntimeLanguageCatalog {
+    return this.catalogValue ??= openOrSetAside(path.join(app.getPath('userData'), 'language-packages', 'catalog.json'), () => new RuntimeLanguageCatalog(path.join(app.getPath('userData'),'language-packages'))).value;
+  }
   private get provisioner(): AutomaticLanguagePackages {
     return this.provisionerValue ??= this.packagePreparation ?? new LanguageProvisioner(path.join(app.getPath('userData'), 'language-packages'), this.hostExecutable, fetch, this.packageCatalog);
   }
@@ -99,7 +109,9 @@ export class LanguageManager {
       : this.packagePreparation ? null : new ProjectLanguages({ directory: path.join(app.getPath('userData'), 'language-packages'), executable: this.hostExecutable,
         home: app.getPath('home'), packaged: app.isPackaged, registry: () => this.registry, catalog: () => this.packageCatalog,
         schemas: this.schemas, toolEnvironment: () => this.discovery.environment.peek().env,
+        shellNote: () => shellNote(this.discovery.environment.peek().message),
         programs: { find: async program => this.provisioner.setAsideProgram?.(program), add: async (program, reason) => await this.provisioner.setAside?.(program, reason) ?? false },
+        projectProgram: file => !!this.zedSettings.projectProgram(file),
         writeSettings: (tool, resource, root, entries) => this.writeSettings(tool, resource, root, entries),
         emit: (state, event) => { if (!state.window.isDestroyed() && !state.window.webContents.isDestroyed()) state.window.webContents.send('language:event', event); } });
     return this.projectsValue ?? undefined;
@@ -153,9 +165,16 @@ export class LanguageManager {
    * rebuilds its index when it is started with `clearCache`. */
   private readonly startOnce = new Map<string, Record<string, unknown>>();
   private updating: Promise<void> = Promise.resolve();
-  private get registry(): ServerRegistry { return this.registryValue ??= new ServerRegistry(app.getPath('userData'),()=>this.packageCatalog.profiles,
-    (definition, resource) => this.zedSettings.options(definition, resource, this.packageCatalog.binding(definition.id)?.server),
-    language => this.packageCatalog.definition(language)?.servers ?? []); }
+  /** A settings file that could not be read, until the person has been told (`unreadable-settings.ts`). */
+  private unreadableSettings?: UnreadableSettings;
+  private get registry(): ServerRegistry {
+    if (this.registryValue) return this.registryValue;
+    const opened = openOrSetAside(path.join(app.getPath('userData'), 'language-servers.json'), () => new ServerRegistry(app.getPath('userData'),()=>this.packageCatalog.profiles,
+      (definition, resource) => this.zedSettings.options(definition, resource, this.packageCatalog.binding(definition.id)?.server),
+      language => this.packageCatalog.definition(language)?.servers ?? []));
+    this.unreadableSettings = opened.unreadable ?? this.unreadableSettings;
+    return this.registryValue = opened.value;
+  }
   private async changed(task: () => unknown | Promise<unknown>): Promise<void> {
     const update = this.updating.then(async () => {
       const before = new Map(this.registry.definitions().map(d => [d.id, this.registry.fingerprint(d.id)]));
@@ -194,12 +213,20 @@ export class LanguageManager {
       state.window.webContents.send('language:event', event);
     }
   }
+  /** A program or a runtime that was not found, with the reason it may be there all the same:
+   * the person's shell could not be asked what it sets up (`shellNote`). */
+  private outside(issue: LanguageIssue): LanguageIssue {
+    if (issue.kind !== 'runtime' && issue.kind !== 'no-installer' || issue.kind === 'runtime' && issue.found) return issue;
+    const shell = shellNote(this.discovery.environment.peek().message);
+    return shell ? { ...issue, shell } : issue;
+  }
   private rescan(): Promise<void> {
     if (this.scanning) return this.scanning;
     return this.scanning = (async () => {
       await this.updating;
       this.discovery.reset();
       this.provisionerValue?.resetEnvironment?.();
+      await this.projectsValue?.lookAgain();
       // Forgets what was found, so documents without a tool look again. Nothing is scanned here.
       await this.discovery.environment.resolve();
       this.broadcast({ type: 'discovery' });
@@ -272,7 +299,10 @@ export class LanguageManager {
           initializationOptions: serverProfile(definition, options).initializationOptions ?? {}, root: options?.root } : undefined,
         sessions: [...[...(owner?.servers.values() ?? [])].flatMap(server => {
           const info = this.sessions.get(server); return info?.id === item.id ? [{ root: info.root, rootReason: info.rootReason, state: info.state, message: info.message, issue: info.issue, features: info.features, context: [...server.context ?? []].map(([key, value]) => `${key}: ${value}`), logs: server.logs, progress: [...(server.progress?.values() ?? [])] }] : [];
-        }), ...this.projectsValue?.sessions(state.webContentsId, item.id) ?? []] };
+        }), ...this.projectsValue?.sessions(state.webContentsId, item.id) ?? [],
+        // One line for each project the tool could not be set up for.
+        ...[...new Map([...owner?.unprepared?.values() ?? []].filter(failed => failed.id === item.id).map(failed => [failed.root, failed])).values()]
+          .map(failed => ({ root: failed.root, state: 'failed' as const, message: failed.message, issue: failed.issue, features: [], context: [], logs: [] }))] };
     });
     entries.push({ id: 'notebook-python', name: 'Notebook Python', languages: ['python'],
       description: 'Cell-aware Python analysis for Jupyter notebooks, using the Python environment selected in the notebook.',
@@ -283,14 +313,17 @@ export class LanguageManager {
     const named = new Map<string, typeof languageDefinitions[number]>();
     for (const language of [...languageDefinitions, ...this.packageCatalog.languages])
       if (!named.has(language.id) || language.sourceId === language.id) named.set(language.id, language);
-    const languages = [...named.values()].map(language => ({ id: language.id, name: language.label ?? language.name,
+    // A label that is only an id in lower case ("rshtml") gives way to the name Zed writes ("RsHtml"), as in `languageDisplayName`.
+    const written = (name?: string): name is string => !!name && name !== name.toLocaleLowerCase();
+    const languages = [...named.values()].map(language => ({ id: language.id, name: [language.label, language.zedName].find(written) ?? language.label ?? language.name,
       selection: registry.analysisSelection(language.id), defaultServer: registry.defaultServer(language.id),
       servers: definitions.filter(d => registry.role(d.id) === 'primary' && this.mainFor(d, language.id)).map(d => d.id) }));
     for (const definition of definitions.filter(d => registry.isCustom(d.id))) for (const language of definition.languages) if (!languages.some(l => l.id === language.languageId))
       languages.push({ id: language.languageId, name: language.languageId, selection: registry.analysisSelection(language.languageId), defaultServer: registry.defaultServer(language.languageId),
         servers: definitions.filter(d => registry.role(d.id) === 'primary' && this.mainFor(d, language.languageId)).map(d => d.id) });
     for (const entry of entries) if (!entry.notebook) entry.selected = languages.filter(language => language.defaultServer === entry.id).map(language => language.id);
-    return { release: catalog.release, profileSource, profiles: definitions.length, entries, automaticInstall: registry.automaticInstall(), languages };
+    return { release: catalog.release, profileSource, profiles: definitions.length, entries, automaticInstall: registry.automaticInstall(), languages,
+      ...(this.unreadableSettings ? { notice: unreadableNotice(this.unreadableSettings) } : {}) };
   }
   install(): void {
     const state = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => {
@@ -409,8 +442,10 @@ export class LanguageManager {
     });
     ipcMain.handle('language:restart', async (event, file?: string, provider?: string) => {
       const owner = state(event);
-      // A restart is how a person says that something outside changed: a program set aside is started again.
+      // A restart is how a person says that something outside changed: a program set aside is started again,
+      // and a shell that could not be asked for its environment is asked again.
       await this.provisioner.tryProgramsAgain?.();
+      if (this.discovery.environment.peek().message) await this.rescan();
       if (file !== undefined) {
         const resource = this.ownedFile(owner, file);
         if (provider === 'notebook-python') { this.notebooks.resetRecovery(owner.webContentsId, resource); return; }
@@ -580,6 +615,7 @@ export class LanguageManager {
     const pending = this.pendingOpens.get(state.webContentsId) ?? new Map<string, symbol>();
     this.pendingOpens.set(state.webContentsId, pending);
     const opening = Symbol(document.id); pending.set(document.id, opening);
+    this.owners.get(state.webContentsId)?.unprepared?.delete(document.id);
     const activeServer = () => [...owner.servers.values()].find(server => {
       const info = this.sessions.get(server);
       return info && candidates.some(c => c.server === info.id)
@@ -603,7 +639,11 @@ export class LanguageManager {
     // A connection that cannot be prepared reports why before the request is rejected,
     // so the document shows the cause and its repair instead of a bare error.
     const reject = (message: string, issue: LanguageIssue): never => {
-      if (pending.get(document.id) === opening) this.emit(owner, { type: 'status', state: 'failed', message, issue, server: named(), documents: [{ id: document.id, generation: document.generation }] });
+      issue = this.outside(issue);
+      if (pending.get(document.id) === opening) {
+        (owner.unprepared ??= new Map()).set(document.id, { id: support.server, root, message, issue });
+        this.emit(owner, { type: 'status', state: 'failed', message, issue, server: named(), documents: [{ id: document.id, generation: document.generation }] });
+      }
       throw Error(message);
     };
     const prepare = async (environment: NodeJS.ProcessEnv) => {
@@ -680,8 +720,10 @@ export class LanguageManager {
           const aside = new Map<string, PreparedLanguageServer['instead']>();
           for (const { support: candidate, found } of available) {
             const d = this.registry.definition(candidate.server), at = found?.selected?.path;
-            if (!at || this.registry.isCustom(d.id) || path.isAbsolute(this.registry.executable(d.id, this.discovery.environment.peek().env)) || !this.provisioner.canPrepare(d)
-              || !this.registry.automaticInstall(d.id, file)) continue;
+            // With downloads off the copy Setdown already has is started, or the person is told that
+            // the tool is not installed and offered to install it: both say more than the reason a
+            // stranger's program gave for not starting.
+            if (!at || !this.replaceable(d)) continue;
             const entry = await this.provisioner.setAsideProgram?.(at);
             if (entry) aside.set(candidate.server, { program: at, ...(entry.detail ? { detail: entry.detail } : {}) });
           }
@@ -711,7 +753,7 @@ export class LanguageManager {
             if (candidates.length === 1 && (!this.registry.automatic(support.server) || path.isAbsolute(selected)))
               reject(`${definition.name}: Program not found. Install it, or choose its program in Language Support.`,
                 path.isAbsolute(selected) ? { kind: 'executable', path: selected, missing: true, automatic: this.registry.canDetect(support.server) && !this.registry.isCustom(support.server) } : { kind: 'no-installer', help });
-            return { unavailable: 'missing' as const, issue: { kind: 'no-installer' as const, help }, server: named() };
+            return { unavailable: 'missing' as const, issue: this.outside({ kind: 'no-installer' as const, help }), server: named() };
           }
           // Several installed tools: the language's own order decides, as it does for managed ones.
           installed.sort((a, b) => this.provisioner.rank(this.registry.definition(a.support.server), a.support.languageId) - this.provisioner.rank(this.registry.definition(b.support.server), b.support.languageId));
@@ -823,12 +865,15 @@ export class LanguageManager {
       const repair = this.registry.canDetect(support.server) && !this.registry.isCustom(support.server);
       const runtimeFound = runtime?.found ?? java?.found;
       const located = program;
+      // A program that was merely found is given less time to answer where Setdown can turn to a copy of its own.
+      const wait = located && !this.provisioner.manages?.(located) && this.replaceable(tool) ? replaceableStartWait : undefined;
       // Pyright is told of a cancelled request through a file, as its own extension tells it:
       // it reads no message while it analyses (`python-cancellation.ts`). The same argument
       // starts its background thread, so it is given only to a server that can run one (`pyright-thread.ts`).
       const thread = toolFamily(definition) === 'pyright' ? await pyrightThread(launch) : undefined;
       const cancellation = thread ? pythonCancellation(temporaryFolderOf(launch.env ?? process.env)) : undefined;
-      const started = thread && cancellation?.args.length ? { ...launch, args: [...thread.nodeArguments, ...launch.args, ...cancellation.args], cancellation: cancellation.strategy, dispose: cancellation.dispose } : launch;
+      const threaded = thread && cancellation?.args.length ? { ...launch, args: [...thread.nodeArguments, ...launch.args, ...cancellation.args], cancellation: cancellation.strategy, dispose: cancellation.dispose } : launch;
+      const started = wait ? { ...threaded, startWait: wait } : threaded;
       server = new ServerSession(started, root, params => {
         for (const binding of owned.documents.values()) {
           // Versionless push diagnostics are best-effort observations, never used as edit versions.
@@ -845,34 +890,37 @@ export class LanguageManager {
           const facts = await ended.failureFacts?.();
           if (this.sessions.get(ended) !== info) return;
           const found = facts ? sessionIssue({ ...facts, pinned, runtimeFound }) : { kind: 'crashed' as const };
-          const issue = info.issue = found.kind === 'executable' ? { ...found, automatic: repair }
-            : found.kind === 'no-installer' ? { ...found, help: /^https?:\/\//.test(languageCatalog.find(item => item.id === tool.id)?.homepage ?? '') } : found;
+          const issue = info.issue = this.outside(found.kind === 'executable' ? { ...found, automatic: repair }
+            : found.kind === 'no-installer' ? { ...found, help: /^https?:\/\//.test(languageCatalog.find(item => item.id === tool.id)?.homepage ?? '') } : found);
           // A program that is not a language tool or is not on this computer, or a missing runtime, ends the same way every time.
           const repeats = issue.kind === 'executable' || issue.kind === 'runtime' || issue.kind === 'no-installer' || issue.kind === 'outdated';
+          // A program that did not answer in the time it had is not started three more times: each
+          // start would wait as long again, and the person would watch "Reconnecting" for minutes.
+          const slow = issue.kind === 'startup' && !!issue.slow;
           // The program was found on this computer and Setdown can prepare the tool itself: the
           // program is set aside and the tool starts again from Setdown's own copy
           // (`program-health.ts`). A build that says it has expired stays aside across restarts
           // of the app; a program that is no language tool, only for this run.
-          if ((issue.kind === 'outdated' || issue.kind === 'executable') && located && await this.setAside(tool, located, issue, file)) {
+          if ((issue.kind === 'outdated' || issue.kind === 'executable' || slow) && located && await this.setAside(tool, located, issue, file)) {
             if (this.sessions.get(ended) !== info || this.owners.get(state.webContentsId) !== owned) return;
             this.supervisor.reset(recoveryKey);
             void this.reconnect(owned, ended).catch(error => console.warn('Language recovery failed', error));
             return;
           }
-          const recovering = repeats ? undefined : this.supervisor.schedule(recoveryKey, () => {
+          const recovering = repeats || slow ? undefined : this.supervisor.schedule(recoveryKey, () => {
             if (this.sessions.has(ended) && this.owners.get(state.webContentsId) === owned)
               void this.reconnect(owned, ended).catch(error => console.warn('Language recovery failed', error));
           });
           // A program of this computer that did not start, or stopped, three times in a row:
           // Setdown's own copy is tried before the person is asked to do anything. For this run
           // only: what failed may mend itself (a project being built, a full disk).
-          if (!recovering && !repeats && (issue.kind === 'startup' || issue.kind === 'crashed') && located && await this.setAside(tool, located, issue, file)) {
+          if (!recovering && !repeats && !slow && (issue.kind === 'startup' || issue.kind === 'crashed') && located && await this.setAside(tool, located, issue, file)) {
             if (this.sessions.get(ended) !== info || this.owners.get(state.webContentsId) !== owned) return;
             this.supervisor.reset(recoveryKey);
             void this.reconnect(owned, ended).catch(error => console.warn('Language recovery failed', error));
             return;
           }
-          info.message = `${message}\n${recovering ? `Reconnecting (${recovering.attempt}/3)…` : repeats ? 'It will not start until its setup changes.' : 'Automatic recovery paused after repeated failures. Restart this service to try again.'}`;
+          info.message = `${message}\n${recovering ? `Reconnecting (${recovering.attempt}/3)…` : repeats ? 'It will not start until its setup changes.' : slow ? 'It did not answer in time. Try again to give it another start.' : 'Automatic recovery paused after repeated failures. Restart this service to try again.'}`;
           this.emit(owned, { type: 'status', state: 'failed', message: info.message, issue, recovery: { retrying: !!recovering, attempt: recovering?.attempt },
             documents: [...owned.documents.values()].filter(binding => binding.server === ended).map(({ id, generation }) => ({ id, generation })) });
         })();
@@ -918,6 +966,9 @@ export class LanguageManager {
       for (const evidence of plan.context.evidence) server.context?.set(evidence.split(': ')[0], evidence.split(': ').slice(1).join(': '));
       const runtimeNote = runtime?.note ?? java?.note;
       if (runtimeNote) server.context?.set('Tool runtime', runtimeNote);
+      // Said where the tool's facts are read, for the person who wrote that file and wonders why another program runs.
+      const theirs = this.zedSettings.projectProgram(file);
+      if (theirs) server.context?.set('Project program not used', `${theirs.file} names ${theirs.program ?? 'a program'} for ${theirs.tool}. Setdown starts only a program you chose: choose it in Language Support to use it.`);
       if (kotlin?.problems.length) server.context?.set('Settings not sent', kotlin.problems.join('; '));
       if (kotlinJdk.note) server.context?.set('Project JDK', kotlinJdk.note);
       const added = describeContributions(additions ?? []);
@@ -1306,14 +1357,23 @@ export class LanguageManager {
     const plan = this.sessions.get(server)?.plan;
     return plan && { context: plan.context, analysis: server.progress?.size ? 'working' : 'waiting', scope: 'open-files', freshness: 'none', progress: [...server.progress?.values() ?? []] };
   }
+  /** Whether a program found on this computer for this tool may be passed by: the person did not
+   * name it, and Setdown has a way of its own to prepare the tool. */
+  private replaceable(tool: LanguageServerDefinition): boolean {
+    return !!this.provisioner.setAside && !this.registry.isCustom(tool.id) && !path.isAbsolute(this.registry.executable(tool.id, this.discovery.environment.peek().env))
+      && this.provisioner.canPrepare(tool);
+  }
   /** Sets aside the program of this computer a tool failed in, where Setdown can start the tool
    * from a copy of its own. False when nothing would change: the person named the program, the
-   * program is Setdown's, Setdown has no way to prepare the tool or may not download it, or it
-   * was set aside before. */
+   * program is Setdown's, Setdown has no way to prepare the tool, or it was set aside before.
+   *
+   * A program that never started is set aside whether or not Setdown may download: the copy it
+   * has is then started, or the person reads that the tool is not installed beside the button
+   * that installs it. One that worked and then stopped is kept unless a copy can be had: with
+   * downloads off, setting it aside would trade a tool that may recover for none. */
   private async setAside(tool: LanguageServerDefinition, program: string, issue: LanguageIssue, resource: string): Promise<boolean> {
-    if (!this.provisioner.setAside || this.registry.isCustom(tool.id) || path.isAbsolute(this.registry.executable(tool.id, this.discovery.environment.peek().env))
-      || !this.provisioner.canPrepare(tool) || !this.registry.automaticInstall(tool.id, resource)) return false;
-    const detail = issue.kind === 'outdated' || issue.kind === 'startup' ? issue.detail : issue.kind === 'executable' ? 'It is not a language tool that answers.'
+    if (!this.provisioner.setAside || !this.replaceable(tool) || issue.kind === 'crashed' && !this.registry.automaticInstall(tool.id, resource)) return false;
+    const detail = issue.kind === 'startup' && issue.slow ? issue.detail ?? 'It did not answer.' : issue.kind === 'outdated' || issue.kind === 'startup' ? issue.detail : issue.kind === 'executable' ? 'It is not a language tool that answers.'
       : issue.kind === 'crashed' ? 'It stopped while working, three times in a row.' : undefined;
     const done = await this.provisioner.setAside(program, { ...(detail ? { detail } : {}), lasting: issue.kind === 'outdated' });
     if (done) console.info(`${tool.name}: ${program} does not run${detail ? ` (${detail})` : ''}; Setdown's own copy is started instead.`);
@@ -1340,7 +1400,12 @@ export class LanguageManager {
       const params = filteredFileOperation(operation, server.capabilities.fileOperation(method));
       if (!params.files.length) continue;
       if (phase === 'did') { await server.notify(method, params).catch(() => {}); continue; }
-      const edit = await server.request<WorkspaceEdit | null>(method, params, undefined, 2000);
+      // A tool that is busy, stuck or fails here must not stop a person from renaming a file: the tool's
+      // answer only improves the operation (it updates imports). Zed logs a failed request and carries on
+      // (vendor/zed/crates/project/src/lsp_store.rs, `will_rename_entry` … `.log_err()`), and so does VS Code
+      // (workingCopyFileOperationParticipant.ts). An edit that arrived and cannot be applied still stops it.
+      const edit = await server.request<WorkspaceEdit | null>(method, params, undefined, fileOperationWait)
+        .catch(error => { console.warn(`${this.sessions.get(server)?.id ?? 'A language tool'} did not answer ${method}; the file operation goes on without it.`, error); return null; });
       if (edit) {
         const binding = [...owner.documents.values()].find(b => b.server === server);
         if (!binding) throw Error('Language session closed during the file operation.');
@@ -1380,6 +1445,7 @@ export class LanguageManager {
     this.projectsValue?.close(ownerId, id);
     this.pendingOpens.get(ownerId)?.delete(id);
     const owner = this.owners.get(ownerId);
+    owner?.unprepared?.delete(id);
     const binding = owner?.documents.get(id);
     if (!owner || !binding) return;
     owner.documents.delete(id);

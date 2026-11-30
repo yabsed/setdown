@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, tick } from 'svelte';
   import { LanguageCancellation } from './language-cancellation';
   import { resultPlace, type LanguageResult, type LanguageResultsSource } from './language-results';
@@ -16,19 +17,19 @@
     try { const result = await source.load(query, token); if (live && !token.isCancellationRequested) {
       rows = result.slice(0, 1000); selection = 0; recordEditorResults(source.title, 'Language services', rows, query, group, result.length > 1000);
     } }
-    catch (reason) { if (live && !token.isCancellationRequested) error = String(reason); }
+    catch (reason) { if (live && !token.isCancellationRequested) error = errorReason(reason); }
     finally { if (live && request === token) busy = false; }
   }
   function changed() { request?.cancel(); clearTimeout(timer); timer = setTimeout(() => { void load(); }, 150); }
   async function open(row: LanguageResult) {
     editorToolsNow()?.rememberJump();
-    try { await row.open(); close(); } catch (reason) { error = String(reason); }
+    try { await row.open(); close(); } catch (reason) { error = errorReason(reason); }
   }
   async function children(row: LanguageResult) {
     if (!row.children || busy) return;
     busy = true; error = '';
     try { const next = await row.children(); if (live) { trail = [...trail, { label: row.label, rows }]; rows = next; selection = 0; } }
-    catch (reason) { error = String(reason); }
+    catch (reason) { error = errorReason(reason); }
     finally { busy = false; }
   }
   function back() { const previous = trail.at(-1); if (previous) { rows = previous.rows; trail = trail.slice(0, -1); selection = 0; } }

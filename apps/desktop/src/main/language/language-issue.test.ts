@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { failureLine, outdatedIssue, preparationIssue, runtimeIssue, sessionIssue, withoutZedSettings } from './language-issue';
+import { downloadCause, failureLine, outdatedIssue, preparationIssue, runtimeHelp, runtimeIssue, sessionIssue, withoutZedSettings } from './language-issue';
 
 const jvmUsage = 'Usage: java [options] <mainclass> [args...]\n   (to execute a class)\n   or  java [options] -jar <jarfile> [args...]';
 
@@ -52,7 +52,26 @@ test('a tool that speaks another language still says why it stopped: R in Korean
 test('preparation separates a policy, a missing installer and a failed download', () => {
   expect(preparationIssue(Error('anything'), true)).toEqual({ kind: 'downloads-off' });
   expect(preparationIssue(Error('No automatic installer is available for nil. Configure its executable in Language Support.'), false)).toEqual({ kind: 'no-installer' });
-  expect(preparationIssue(Error('error sending request: network is unreachable'), false)).toEqual({ kind: 'download-failed', detail: 'error sending request: network is unreachable' });
+  expect(preparationIssue(Error('error sending request: network is unreachable'), false)).toEqual({ kind: 'download-failed', detail: 'error sending request: network is unreachable', cause: 'offline' });
+  expect(preparationIssue(Error('the archive is not a zip file'), false)).toEqual({ kind: 'download-failed', detail: 'the archive is not a zip file' });
+});
+
+// The sentences are the ones the real app showed with the network taken away, the tools folder made
+// read-only and a token GitHub refuses (target/validation/lsp-faults-2026-11-30, pass "before").
+test('what stood in the way of a download is told apart: no connection, a folder that cannot be written, a server that refused', () => {
+  const offline = [
+    'error fetching latest release: error sending request for url (https://api.github.com/repos/rust-lang/rust-analyzer/releases): client error (Connect): tcp connect error: Network is unreachable (os error 101)',
+    'gopls was not installed: go install -v golang.org/x/tools/gopls@latest failed. Command failed: /usr/bin/go install -v golang.org/x/tools/gopls@latest\ngo: golang.org/x/tools/gopls@latest: module golang.org/x/tools/gopls: Get "https://proxy.golang.org/golang.org/x/tools/gopls/@v/list": dial tcp: lookup proxy.golang.org on 127.0.0.53:53: read udp 127.0.0.1:47622->127.0.0.53:53: read: connection refused',
+    'failed to execute npm info subcommand:\nstdout: "{ \\"error\\": { \\"code\\": \\"ENETUNREACH\\" } }"\nstderr: "npm error code ENETUNREACH"',
+    'fetch failed'];
+  for (const text of offline) { expect(downloadCause(text)).toBe('offline'); expect(preparationIssue(Error(text), false)).toMatchObject({ kind: 'download-failed', cause: 'offline' }); }
+  expect(preparationIssue(Error('no language server download dir defined'), false)).toEqual({ kind: 'download-failed', detail: 'no language server download dir defined', cause: 'storage' });
+  expect(downloadCause("ENOSPC: no space left on device, write")).toBe('storage');
+  expect(preparationIssue(Error('status error 401, response: "{\\r\\n \\"message\\": \\"Bad credentials\\" }"'), false)).toMatchObject({ kind: 'download-failed', cause: 'refused' });
+  expect(downloadCause('API rate limit exceeded for 203.0.113.7')).toBe('refused');
+  expect(downloadCause('the archive is not a zip file')).toBeUndefined();
+  // Zed's advice to restart itself is not advice for a person here.
+  expect(failureLine('failure while downloading and/or installing Zed managed Node.js, restart Zed to retry: error sending request')).toBe('failure while downloading and/or installing Zed managed Node.js: error sending request');
 });
 test('a tool whose program is not on this computer is not installed, whatever was tried: nothing explains it better and nothing is gained by starting it again', () => {
   // Zed's Swift extension names sourcekit-lsp, which comes with the Swift toolchain, and downloads nothing.
@@ -100,6 +119,17 @@ const expiredKotlin = ['WARNING: kotlin-lsp.sh is deprecated and will be removed
   'Log file: /tmp/idea-system281559644452388692/system/log/intellij-server.log', 'This build of kotlin-server has expired.', 'The IDE will now close.',
   'Please download a new build from https://github.com/kotlin/kotlin-lsp'].join('\n');
 
+test('a tool that is built with its language names the language it did not find', () => {
+  // Zed builds gopls with Go (vendor/zed/crates/languages/src/go.rs, NOTIFICATION_MESSAGE): on a computer without Go there is
+  // nothing to try again and no log to read. The person installs Go.
+  const zed = 'Could not install the Go language server `gopls`, because `go` was not found.';
+  expect(runtimeIssue(zed)).toEqual({ kind: 'runtime', runtime: 'Go', required: '' });
+  expect(preparationIssue(Error(zed), false)).toEqual({ kind: 'runtime', runtime: 'Go', required: '' });
+  expect(runtimeHelp.Go).toBe('https://go.dev/dl/');
+  // Another program that was not found is not a language a person installs.
+  expect(runtimeIssue('Could not start, because `frobnicate` was not found.')).toBeUndefined();
+});
+
 test('a tool that says its own build has expired is outdated, in its own sentence', () => {
   expect(sessionIssue({ started: false, reason: 'kotlin-lsp language server disconnected.', stderr: expiredKotlin }))
     .toEqual({ kind: 'outdated', detail: 'This build of kotlin-server has expired.' });
@@ -116,4 +146,13 @@ test('something else that expired is not the tool\'s age', () => {
   expect(outdatedIssue('error: the lock file is out of date')).toBeUndefined();
   // A tool that worked and then stopped has crashed, whatever it wrote.
   expect(sessionIssue({ started: true, reason: 'exited (1).', stderr: expiredKotlin })).toEqual({ kind: 'crashed' });
+});
+
+test('a program that did not answer its first message is slow, not broken; one the person named is still theirs to change', () => {
+  const facts = { started: false, reason: 'Language request timed out: initialize', stderr: '' };
+  expect(sessionIssue(facts)).toEqual({ kind: 'startup', slow: true });
+  expect(sessionIssue({ ...facts, stderr: 'warning: loading workspace\n' })).toEqual({ kind: 'startup', detail: 'warning: loading workspace', slow: true });
+  expect(sessionIssue({ ...facts, pinned: '/opt/my-tool' })).toEqual({ kind: 'executable', path: '/opt/my-tool' });
+  // Any other end before the first answer is a start that failed.
+  expect(sessionIssue({ started: false, reason: 'rust-analyzer language server exited (1).', stderr: '' })).toEqual({ kind: 'startup' });
 });

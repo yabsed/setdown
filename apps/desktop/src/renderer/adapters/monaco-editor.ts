@@ -112,6 +112,18 @@ export class MonacoEditor {
   constructor(private readonly options: Options) {
     const restart = () => { void this.languageClient?.restart(); };
     if (options.language) window.addEventListener('setdown:restart-language', restart);
+    // What a person does about "Go was not found" or a lost connection happens outside Setdown: an
+    // installer, a terminal, the network menu. Nothing brought them back to a button afterwards,
+    // and the file stayed without its language until they found one. Coming back to the window, or
+    // the connection coming back, is the moment to look again: the programs of this computer are
+    // looked up anew and every file that was waiting is tried once more.
+    let looked = 0;
+    const lookAgain = () => {
+      if (!this.languageClient?.waitsOutside() || Date.now() - looked < 15_000) return;
+      looked = Date.now();
+      void options.language!.port.rescan().catch(error => console.warn('Looking for language tools again failed:', error));
+    };
+    if (options.language) { window.addEventListener('focus', lookAgain); window.addEventListener('online', lookAgain); }
     const unsubscribe = options.language?.port.onEvent(event => {
       if (event.type === 'discovery') { this.languageClient?.retryUnavailable(); return; }
       if (event.type !== 'configuration') return;
@@ -128,7 +140,7 @@ export class MonacoEditor {
         if (model) this.connectLanguage(tab, model, this.apiValue);
       }
     });
-    this.unregisterLanguage = () => { unsubscribe?.(); if (options.language) window.removeEventListener('setdown:restart-language', restart); };
+    this.unregisterLanguage = () => { unsubscribe?.(); if (options.language) { window.removeEventListener('setdown:restart-language', restart); window.removeEventListener('focus', lookAgain); window.removeEventListener('online', lookAgain); } };
     this.unregisterModels = liveDocumentModels.register((path, api) => {
       const tab = (options.contents?.() ?? options.tabs()).find((candidate) => candidate.document.path === path);
       if (!tab || tab.document.kind !== undefined || isNotebookDocument(tab.document.path)) return null;
@@ -637,6 +649,11 @@ export class MonacoEditor {
       allowDownload: async server => { requireCurrent(); await this.options.language!.port.allowDownload(server); this.languageClient?.retryUnavailable(); },
       chooseExecutable: async server => { requireCurrent(); if (await this.options.language!.port.chooseExecutable(server)) this.languageClient?.retryUnavailable(); },
       openHelp: async (server, runtime) => { requireCurrent(); await this.options.language!.port.openHomepage(server, runtime); },
+      run: async (line, cwd) => {
+        requireCurrent();
+        if (!this.options.language!.runProgram) throw Error(`This window has no terminal. Run "${line}" in ${cwd}.`);
+        await this.options.language!.runProgram(line, cwd);
+      },
       environment: async () => { requireCurrent(); return this.options.language!.port.environment(path, language); },
       selectEnvironment: async (selection) => { requireCurrent(); return this.options.language!.port.selectEnvironment(path, language, selection); },
       prepareEnvironment: async () => { requireCurrent(); return this.options.language!.port.prepareEnvironment(path, language); },

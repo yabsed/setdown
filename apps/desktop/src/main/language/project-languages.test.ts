@@ -16,10 +16,11 @@ import type { HostEvent } from './zed-language-host';
 // of answers: which settings Zed is given before it starts a tool, and what crosses afterwards.
 type Call = { op: string; values: Record<string, unknown> };
 const host = vi.hoisted(() => ({ calls: [] as { op: string; values: Record<string, unknown> }[], answers: {} as Record<string, (values: Record<string, unknown>) => unknown>,
-  listener: undefined as ((event: { event: string; [key: string]: unknown }) => void) | undefined }));
+  listener: undefined as ((event: { event: string; [key: string]: unknown }) => void) | undefined, created: 0 }));
 vi.mock('./zed-language-host', async importOriginal => ({
   ...await importOriginal<typeof import('./zed-language-host')>(),
   ZedLanguageHost: class {
+    constructor() { host.created++; }
     async request(op: string, values: Record<string, unknown> = {}) { host.calls.push({ op, values }); return host.answers[op]?.(values) ?? {}; }
     onEvent(listener: (event: HostEvent) => void) { host.listener = listener; return () => { host.listener = undefined; }; }
     dispose() {}
@@ -262,6 +263,12 @@ test("what a tool wrote before it ended is its own account, not a download that 
   // A tool that never ran: Zed could not fetch it.
   expect(failureIssue('failed to download rust-analyzer: error sending request for url (https://api.github.com/repos/rust-lang/rust-analyzer/releases)', false)).toMatchObject({ kind: 'download-failed' });
   expect(failureIssue('downloading language servers disabled', true)).toEqual({ kind: 'downloads-off' });
+  // A program that ran and closed its output is no download, whatever Zed's sentence says about a connection:
+  // what the real app showed for a project whose settings named a program that is no language tool.
+  expect(failureIssue('initializing server gopls, id 3: Server reset the connection', false)).toEqual({ kind: 'startup', detail: 'initializing server gopls, id 3: Server reset the connection' });
+  // No connection is said as that, and Zed's advice to restart itself is left out of what a person reads.
+  expect(failureIssue('failure while downloading and/or installing Zed managed Node.js, restart Zed to retry: error sending request for url (https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.gz): client error (Connect): tcp connect error: Network is unreachable (os error 101)', false))
+    .toMatchObject({ kind: 'download-failed', cause: 'offline', detail: expect.not.stringContaining('restart Zed') });
 });
 
 test.skipIf(process.platform === 'win32')("a kotlin-lsp on PATH is named to Zed, and one whose build has expired is set aside for the build Setdown verified", async () => {
@@ -287,3 +294,93 @@ test.skipIf(process.platform === 'win32')("a kotlin-lsp on PATH is named to Zed,
   expect(shipped()['kotlin-lsp'].binary).toEqual({ path: own, arguments: ['--stdio'] });
   expect((again.connection as { context: string[] }).context).toContain(`Not used: Kotlin was found on this computer at ${local}, and that program does not run: This build of kotlin-server has expired. Setdown is using its own copy. Restart Kotlin to try that program again.`.replace('Kotlin was', `${registry.definition('kotlin-lsp').name} was`).replace('Restart Kotlin', `Restart ${registry.definition('kotlin-lsp').name}`));
 });
+
+test('a download that fails for want of a connection is said at once, not after three reconnections, and Zed is made to forget it before the next look', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    // The sentence of a real run without a network (target/validation/lsp-faults-2026-11-30/offline-json/before-printed.txt).
+    const opens = host.answers['project.open'];
+    host.answers['project.open'] = () => { throw Error('failed to execute npm info subcommand:\nstderr: "npm error code ENETUNREACH\\nnpm error request to https://registry.npmjs.org/vscode-langservers-extracted failed"'); };
+    await expect(open('package.json', 'json-lsp', 'json')).rejects.toThrow(/ENETUNREACH/);
+    const failed = events.filter(event => event.type === 'status' && event.state === 'failed');
+    expect(failed).toEqual([expect.objectContaining({ issue: expect.objectContaining({ kind: 'download-failed', cause: 'offline' }), recovery: { retrying: false, attempt: undefined } })]);
+    events.length = 0; await vi.advanceTimersByTimeAsync(20_000);
+    expect(events.filter(event => event.type === 'configuration')).toEqual([]);
+    // Nothing Zed remembers: looking again leaves the helper process alone.
+    const hosts = host.created; await languages.lookAgain(); expect(host.created).toBe(hosts);
+    // Zed keeps a failed download of its Node.js for as long as its process lives (vendor/zed/crates/node_runtime/src/node_runtime.rs).
+    host.answers['project.open'] = () => { throw Error('failed to download node: error sending request: client error (Connect): tcp connect error: Network is unreachable (os error 101), restart Zed to retry'); };
+    await expect(open('other.json', 'json-lsp', 'json')).rejects.toThrow(/restart Zed/);
+    await languages.lookAgain();
+    host.answers['project.open'] = opens;
+    await open('third.json', 'json-lsp', 'json');
+    expect(host.created).toBe(hosts + 1);
+  } finally { vi.useRealTimers(); }
+});
+
+test('a tool whose process ended is noticed at the first request it cannot answer, said as stopped and started again, three times at most', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const go = await open('main.go', 'gopls', 'go');
+    // Zed's answer for a server that is gone (vendor/zed/crates/lsp/src/lsp.rs). It sends no event of its own.
+    host.answers['project.request'] = () => { throw Error('server shut down'); };
+    const ask = (id: string, request: string) => languages.request(1, id, 1, request, 'textDocument/hover', { position: { line: 0, character: 0 } }).catch(error => error);
+    const stopped = () => events.filter(event => event.type === 'status' && event.state === 'failed');
+    const rebound = () => events.filter(event => event.type === 'configuration');
+    events.length = 0;
+    await ask(go.id, 'r1');
+    expect(stopped()).toEqual([expect.objectContaining({ issue: { kind: 'crashed' }, server: { id: 'gopls', name: registry.definition('gopls').name },
+      recovery: { retrying: true, attempt: 1 }, documents: [{ id: go.id, generation: 'g1' }], message: expect.stringContaining('Reconnecting (1/3)') })]);
+    // A second request to the same dead server says nothing twice: the channel is no longer ready.
+    await ask(go.id, 'r2');
+    expect(stopped()).toHaveLength(1);
+    // The file is bound again after the first delay, and Zed is asked to start the server anew.
+    expect(rebound()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rebound()).toEqual([expect.objectContaining({ servers: ['gopls'], documents: [{ id: go.id, generation: 'g1' }] })]);
+    host.calls.length = 0;
+    const again = async () => languages.open(state(), { id: go.id, generation: 'g1', path: go.file, text: '', version: 1 }, go.file,
+      { tool: 'gopls', toolName: registry.definition('gopls').name, server: 'gopls', primary: true, languageId: 'go' }, registry.definition('gopls'));
+    await again();
+    expect(called('project.restart')).toEqual([{ op: 'project.restart', values: expect.objectContaining({ names: ['gopls'] }) }]);
+    // It ends again, and again: the third reconnection is the last.
+    for (const [attempt, delay] of [[2, 3000], [3, 5000]] as const) {
+      events.length = 0; await ask(go.id, `again-${attempt}`);
+      expect(stopped()).toEqual([expect.objectContaining({ recovery: { retrying: true, attempt } })]);
+      await vi.advanceTimersByTimeAsync(delay); await again();
+    }
+    events.length = 0; await ask(go.id, 'last');
+    expect(stopped()).toEqual([expect.objectContaining({ issue: { kind: 'crashed' }, recovery: { retrying: false, attempt: undefined }, message: expect.stringContaining('Automatic recovery paused') })]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(rebound()).toHaveLength(0);
+  } finally { vi.useRealTimers(); }
+});
+
+test('a file of a project whose own settings name a program for a tool is not served by Zed', async () => {
+  const definition = registry.definition('gopls'), file = path.join(project, 'main.go');
+  const named = new Set<string>();
+  const guarded = new ProjectLanguages({ directory, executable: '/unused-host', home: root, packaged: false, registry: () => registry,
+    catalog: () => ({ binding, package: id => ({ id, version: '1.0.0', url: 'https://packages.invalid/extension', sha256: '0'.repeat(64) }) }),
+    emit: () => {}, environment: { XDG_CONFIG_HOME: path.join(root, 'config') }, projectProgram: asked => named.has(path.dirname(asked)) });
+  try {
+    expect(guarded.eligible(definition, file, 'go')).toBe(true);
+    named.add(project);
+    // Zed would start the program the folder names; Setdown's own client reads that file for settings only.
+    expect(guarded.eligible(definition, file, 'go')).toBe(false);
+    expect(guarded.eligible(definition, path.join(root, 'elsewhere', 'main.go'), 'go')).toBe(true);
+  } finally { await guarded.dispose(); }
+});
+
+test('a file is renamed although the tool that would update its imports does not answer', async () => {
+  host.answers['project.servers'] = () => ({ servers: Object.entries(numbers).map(([name, server]) => ({ server, name,
+    capabilities: { workspace: { fileOperations: { willRename: { filters: [{ pattern: { glob: '**/*.go' } }] } } } } })) });
+  const go = await open('main.go', 'gopls', 'go');
+  const operation = { kind: 'rename' as const, files: [{ path: go.file, to: path.join(project, 'renamed.go'), directory: false }] };
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // The tool is stuck, or fails: the rename goes on, as it does in Zed (`.log_err()`) and in VS Code.
+  host.answers['project.request'] = () => { throw Error('Cancelled.'); };
+  await expect(languages.fileOperation(state(), operation, 'will')).resolves.toBeUndefined();
+  expect(called('project.request').at(-1)!.values).toMatchObject({ method: 'workspace/willRenameFiles', params: { files: [{ oldUri: go.uri, newUri: pathToFileURL(path.join(project, 'renamed.go')).href }] } });
+  expect(warned).toHaveBeenCalledWith(expect.stringContaining('the file operation goes on without it'), expect.anything());
+});
+

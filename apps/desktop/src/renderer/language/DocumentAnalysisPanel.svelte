@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, tick } from 'svelte';
   import { documentSupport, featureLabels, type DocumentSupportTarget, type AnalysisPage, type ToolEnvironment } from './document-support';
   import { DocumentAnalysisController, type AnalysisState } from './document-analysis-controller';
@@ -63,7 +64,7 @@
     page = next; onpagechange(next); error = ''; await tick(); heading?.focus();
   }
   async function select(value: AnalysisSelection) { if (await controller.select(value)) await navigate('summary'); }
-  async function perform(action: () => Promise<unknown>) { try { await action(); } catch (reason) { error = String(reason); } }
+  async function perform(action: () => Promise<unknown>) { try { await action(); } catch (reason) { error = errorReason(reason); } }
   /** A repair runs where the problem is shown; none of them sends the person to another panel. */
   function repair(action: SupportAction) {
     const current = () => documentSupport.current(target), server = action.server;
@@ -76,6 +77,7 @@
     else if (action.kind === 'install' && server) apply(() => current()?.allowDownload(server));
     else if (action.kind === 'locate' && server) apply(() => current()?.chooseExecutable(server));
     else if (action.kind === 'help' && server) void perform(async () => current()?.openHelp(server, action.runtime));
+    else if (action.kind === 'run' && action.command) { const { line, cwd } = action.command; void perform(async () => current()?.run(line, cwd)); }
     else if (action.kind === 'log' && server) { selectedServer = server; direct = page === 'summary'; void navigate('output'); }
     else if (action.kind === 'details' && server) inspectProvider(server, page === 'summary');
     else if (action.kind === 'provider' && server && context?.servers.some(item => item.id === server && item.role === 'primary')) void select({ kind: 'server', value: server });
@@ -192,7 +194,7 @@
       </div>
     {:else if page === 'summary'}
       <!-- Not ready yet (starting, or still reading the project): the ring that turns beside the name turns here too. -->
-      <p class="result">{#if repairing || summary.tone === 'busy'}<span class="turning" aria-hidden="true"></span>{summary.working && !repairing ? 'Analyzing…' : 'Starting…'}{:else if summary.working}<span aria-hidden="true">✓</span> Working{:else}{support.limits ?? summary.description}{/if}{#if summary.action && !repairing} <button class="link" disabled={analysis.busy} onclick={() => repair(summary.action!)}>{summary.action.label}</button>{/if}</p>
+      <p class="result">{#if repairing || summary.tone === 'busy'}<span class="turning" aria-hidden="true"></span>{summary.working && !repairing ? 'Analyzing…' : repairing ? 'Starting…' : summary.description ?? 'Starting…'}{:else if summary.working}<span aria-hidden="true">✓</span> Working{:else}{support.limits ?? summary.description}{/if}{#if summary.action && !repairing} <button class="link" disabled={analysis.busy} onclick={() => repair(summary.action!)}>{summary.action.label}</button>{/if}</p>
     {/if}
     <!-- Said in place of the summary sentence above when nothing else is reported there. -->
     {#if page === 'summary' && support.limits && (summary.title || repairing || summary.tone === 'busy' || summary.working)}<p class="muted">{support.limits}</p>{/if}

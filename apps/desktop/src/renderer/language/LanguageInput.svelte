@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, untrack } from 'svelte';
   import type { LanguageInputSource } from './language-text';
   import { isComposingInput } from '../editor/composition-guard';
@@ -8,7 +9,7 @@
   let value = $state(untrack(() => source.value ?? '')), problem = $state(''), checking = 0, timer: ReturnType<typeof setTimeout> | undefined;
   async function check(): Promise<boolean> {
     if (!source.validate) return true;
-    const turn = ++checking, found = await source.validate(value).catch(reason => String(reason));
+    const turn = ++checking, found = await source.validate(value).catch(reason => errorReason(reason));
     if (turn !== checking) return false;
     problem = found ?? ''; return !found;
   }

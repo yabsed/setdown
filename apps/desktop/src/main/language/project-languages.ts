@@ -11,8 +11,8 @@ import type { AnalysisObservation } from '../../core/document/analysis-context';
 import type { LanguageServerDefinition } from '../../core/document/language-definition';
 import { canonicalPath, isInside } from '../documents/file-system';
 import type { WindowState } from '../windows/window-state';
-import { fileOperationMethod, filteredFileOperation, type LanguageFileOperation } from './file-operations';
-import { failureLine, outdatedIssue, runtimeIssue } from './language-issue';
+import { fileOperationMethod, fileOperationWait, filteredFileOperation, type LanguageFileOperation } from './file-operations';
+import { downloadCause, failureLine, outdatedIssue, runtimeIssue } from './language-issue';
 import { answersRequest, autoInsertion, isClangd, isGopls, isJsonServer, isKotlinServer, isSvelteServer, jsonLanguageStatus, schemaLines, setting, svelteScriptChanged, svelteScriptLanguages, toolFamily } from './extension-rules';
 import { isOwnAction, isToolCommand, toolMessage } from '../../protocol/language-tools';
 import { findGoTool, goEnvironment, installGoTool } from './go-tools';
@@ -76,8 +76,12 @@ export type ProjectLanguagesOptions = {
   writeSettings?(tool: string, resource: string, root: string | undefined, entries: [string, unknown][]): Promise<void>;
   /** The environment tools are looked for in: the person's login shell, where it is known. */
   toolEnvironment?(): NodeJS.ProcessEnv;
+  /** A sentence where the person's shell setup could not be read (`shellNote`): what was not found may be there. */
+  shellNote?(): string | undefined;
   /** The programs of this computer that were found unable to run (`program-health.ts`). */
   programs?: { find(program: string): Promise<{ detail?: string } | undefined>; add(program: string, reason: { detail?: string; lasting: boolean }): Promise<boolean> };
+  /** Whether a settings file inside the file's project names a tool's program (`ZedProjectSettings.projectProgram`). */
+  projectProgram?(file: string): boolean;
 };
 
 /** What the editor is told about a server Zed runs. Zed keeps the server's copy of the text
@@ -110,6 +114,10 @@ function proposedEdits(method: LanguageMethod, result: unknown): (WorkspaceEdit 
   return method === 'textDocument/rename' ? [result as WorkspaceEdit] : [];
 }
 
+/** Zed's answer to anything asked of a server whose process has ended (vendor/zed/crates/lsp/src/lsp.rs). */
+const serverEnded = (error: unknown) => /\bserver shut down\b/i.test(String(error instanceof Error ? error.message : error));
+/** Zed's sentence for a setup failure it will repeat until its process is replaced. */
+export const remembersFailure = (message: string | undefined) => /restart Zed to retry/i.test(message ?? '');
 /** Options that say nothing are no options: Zed is not told its settings changed. */
 const someOptions = (options: Record<string, unknown>) => Object.keys(options).length ? options : undefined;
 export function failureIssue(message: string, offline: boolean): LanguageIssue {
@@ -123,7 +131,13 @@ export function failureIssue(message: string, offline: boolean): LanguageIssue {
   const outdated = outdatedIssue(written || reason); if (outdated) return outdated;
   if (offline && !written.trim()) return { kind: 'downloads-off' };
   const detail = failureLine(written.trim() ? written : reason);
-  return !written.trim() && /\b(?:download\w*|fetch\w*|https?|network|dns|connect(?:ion|ing)?|resolve host|certificate)\b/i.test(reason) ? { kind: 'download-failed', ...(detail ? { detail } : {}) }
+  // A server that was started and did not get through its first message is not a download, whatever
+  // the reason says about a connection: Zed's "initializing server gopls, id 3: Server reset the
+  // connection" (vendor/zed/crates/lsp/src/lsp.rs) is a program that ran and closed its output.
+  const started = /^\s*initializing server\b/i.test(reason);
+  const cause = written.trim() || started ? undefined : downloadCause(reason);
+  return cause || !written.trim() && !started && /\b(?:download\w*|fetch\w*|https?|network|dns|connect(?:ion|ing)?|resolve host|certificate)\b/i.test(reason)
+    ? { kind: 'download-failed', ...(detail ? { detail } : {}), ...(cause ? { cause } : {}) }
     : { kind: 'startup', ...(detail ? { detail } : {}) };
 }
 
@@ -211,6 +225,13 @@ export class ProjectLanguages {
     }
     await this.applySettings(session);
   }
+  /** The computer is looked at again (a rescan, when the window returns or the connection is
+   * back). A failure Zed keeps for as long as its process lives ("restart Zed to retry") would
+   * answer the next try from memory, so the helper process is replaced first. */
+  async lookAgain(): Promise<void> {
+    for (const window of this.windows.values()) for (const file of window.files.values()) for (const channel of file.channels.values())
+      if (channel.state === 'failed' && remembersFailure(channel.message)) { await this.restartHost('Setting up again.'); return; }
+  }
   private async restartHost(reason: string): Promise<void> {
     const session = await this.session?.catch(() => undefined);
     this.session = undefined; this.prepared.clear();
@@ -227,7 +248,11 @@ export class ProjectLanguages {
     if (!zedLanguage(languageId) && definition.languages.some(language => zedLanguage(language.languageId))) return false;
     // Choices made for one project folder have no place in Zed's settings layers yet; such a
     // file, and a tool with its own download rule, stays on Setdown's client.
-    return !registry.hasProjectChoices(file) && registry.automaticInstall(definition.id, file) === registry.automaticInstall();
+    if (registry.hasProjectChoices(file) || registry.automaticInstall(definition.id, file) !== registry.automaticInstall()) return false;
+    // Zed starts the program a project's `.zed/settings.json` names for a tool. Setdown's own
+    // client reads the same file for the tool's settings and never for its program, so a file of
+    // such a project is served there: opening a downloaded folder starts nothing the folder chose.
+    return !this.options.projectProgram?.(file);
   }
   /** Zed's name for the tool's server; none when Zed has no adapter for it. */
   async target(definition: LanguageServerDefinition): Promise<string | undefined> { return (await this.start()).names.server(definition); }
@@ -322,7 +347,10 @@ export class ProjectLanguages {
     } catch (error) {
       if (!alive()) throw error;
       const message = String(error instanceof Error ? error.message : error);
-      channel.state = 'failed'; channel.message = message; channel.issue = failureIssue(message, session.offline);
+      const found = failureIssue(message, session.offline), shell = this.options.shellNote?.();
+      channel.state = 'failed'; channel.message = message;
+      // What was not found may be there: the person's shell could not be asked what it sets up.
+      channel.issue = shell && (found.kind === 'runtime' && !found.found || found.kind === 'no-installer') ? { ...found, shell } : found;
       this.unprepare(channel.target.tool, current.root);
       // The program of this computer said its build no longer runs: it is set aside and the tool
       // is opened again, now from the copy Setdown verified.
@@ -334,9 +362,16 @@ export class ProjectLanguages {
         throw Error(message);
       }
       window.failed.add(channel.target.server);
-      const repeats = channel.issue.kind === 'runtime' || channel.issue.kind === 'downloads-off' || channel.issue.kind === 'outdated';
-      const recovering = repeats ? undefined : this.supervisor.schedule(this.recoveryKey(window, channel.target.server), () => this.rebind(window, current, channel.target.tool));
-      channel.message = `${message}\n${recovering ? `Reconnecting (${recovering.attempt}/3)…` : repeats ? 'It will not start until its setup changes.' : 'Automatic recovery paused after repeated failures. Restart this service to try again.'}`;
+      // A download that could not happen for a known reason (no connection, a folder that cannot be
+      // written, a server that refused) fails the same way one, three and five seconds later: the
+      // person read "Reconnecting… Attempt 2 of 3" for half a minute before the cause. It is said
+      // at once. The window tries again by itself when the connection is back (`waitsOutside`).
+      const waits = channel.issue.kind === 'download-failed' && !!channel.issue.cause;
+      const repeats = waits || channel.issue.kind === 'runtime' || channel.issue.kind === 'downloads-off' || channel.issue.kind === 'outdated';
+      // After a failure Zed remembers, the helper process is replaced before the next try (`restart`).
+      const recovering = repeats ? undefined : this.supervisor.schedule(this.recoveryKey(window, channel.target.server),
+        () => remembersFailure(message) ? void this.restartHost('Setting up again.') : this.rebind(window, current, channel.target.tool));
+      channel.message = `${message}\n${recovering ? `Reconnecting (${recovering.attempt}/3)…` : waits ? 'It is tried again when what stood in the way has changed.' : repeats ? 'It will not start until its setup changes.' : 'Automatic recovery paused after repeated failures. Restart this service to try again.'}`;
       this.options.emit(state, { type: 'status', state: 'failed', message: channel.message, issue: channel.issue, server: named(),
         recovery: { retrying: !!recovering, attempt: recovering?.attempt }, documents: [{ id: channel.id, generation: channel.generation }] });
       throw Error(channel.message);
@@ -701,6 +736,33 @@ export class ProjectLanguages {
     window.servers.delete(server);
     for (const edit of this.edits.values()) if (edit.window === window) edit.finish({ applied: false, failureReason: 'Language session closed.' });
   }
+  /** A server's process ended by itself: it crashed, or the system ended it for the memory it used.
+   *
+   * Zed tells nobody. It has no event for it (`LanguageServerRemoved` is sent for a start that
+   * failed and for a server Zed stopped itself); it only fails whatever is asked of that server
+   * from then on with "server shut down" (vendor/zed/crates/lsp/src/lsp.rs). Left at that, the
+   * status stayed "Working" while nothing read the file any more: a mistake typed afterwards was
+   * never marked, and nothing gave the person a reason to restart anything.
+   *
+   * The first such answer is taken as the tool's end, as Setdown's own client takes the end of
+   * the process (`language-manager.ts`): the files say that the tool stopped, and it is started
+   * again, three times in a row at most. vscode-languageclient restarts a server that ended the
+   * same way (client.ts, `DefaultErrorHandler.closed`). */
+  private ended(window: Window, server: number): void {
+    if (!window.servers.has(server)) return;
+    const affected = [...window.files.values()].flatMap(file => [...file.channels.values()].filter(channel => channel.state === 'ready' && channel.server === server).map(channel => ({ file, channel })));
+    this.forget(window, server);
+    if (!affected.length) return;
+    const { target } = affected[0].channel;
+    // The next binding asks Zed to start the server again (`attach`).
+    window.failed.add(target.server);
+    const files = [...new Set(affected.map(({ file }) => file))];
+    const recovering = this.supervisor.schedule(`ended:${this.recoveryKey(window, target.server)}`, () => { for (const file of files) this.rebind(window, file, target.tool); });
+    const message = `${target.toolName} stopped by itself.\n${recovering ? `Reconnecting (${recovering.attempt}/3)…` : 'Automatic recovery paused after repeated failures. Restart this service to try again.'}`;
+    for (const { channel } of affected) { channel.state = 'failed'; channel.message = message; channel.issue = { kind: 'crashed' }; }
+    this.options.emit(window.state, { type: 'status', state: 'failed', message, issue: { kind: 'crashed' }, server: { id: target.tool, name: target.toolName },
+      recovery: { retrying: !!recovering, attempt: recovering?.attempt }, documents: affected.map(({ channel }) => ({ id: channel.id, generation: channel.generation })) });
+  }
   /** The host is gone, and with it every copy and server. The editor binds its documents again. */
   private lost(reason: string, crashed: boolean): void {
     for (const window of this.windows.values()) {
@@ -802,6 +864,7 @@ export class ProjectLanguages {
       return file.channels.get(id) === channel && channel.version === version ? running.items.remember(method, result, origin) : null;
     } catch (error) {
       if (controller.signal.aborted) return method === 'textDocument/willSaveWaitUntil' ? [] : null;
+      if (channel.server !== undefined && serverEnded(error)) this.ended(window, channel.server);
       return languageFailure(error);
     } finally {
       clearTimeout(timer); window.requests.delete(requestId);
@@ -944,9 +1007,11 @@ export class ProjectLanguages {
       if (!params.files.length) continue;
       const send = { workspace: window.workspace, server, method, params };
       if (phase === 'did') { await session.host.request('project.notify', send).catch(() => {}); continue; }
-      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 2000);
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), fileOperationWait);
       const revisions = this.revisions(window);
-      const edit = await session.host.request<WorkspaceEdit | null>('project.request', send, undefined, controller.signal).finally(() => clearTimeout(timer));
+      // As in the own client: a tool that does not answer does not stop the file operation.
+      const edit = await session.host.request<WorkspaceEdit | null>('project.request', send, undefined, controller.signal)
+        .catch(error => { console.warn(`${server} did not answer ${method}; the file operation goes on without it.`, error); return null; }).finally(() => clearTimeout(timer));
       if (!edit) continue;
       editorVersions(edit, revisions);
       const versions = bound.map(({ channel }) => ({ id: channel.id, generation: channel.generation, version: channel.version }));
@@ -959,7 +1024,12 @@ export class ProjectLanguages {
     const window = this.windows.get(windowId), opened = window?.files.get(file), session = await this.session?.catch(() => undefined);
     if (!window || !opened || !session) return;
     const channels = [...opened.channels.values()].filter(channel => !tool || channel.target.tool === tool);
-    for (const channel of channels) this.supervisor.reset(this.recoveryKey(window, channel.target.server));
+    for (const channel of channels) { this.supervisor.reset(this.recoveryKey(window, channel.target.server)); this.supervisor.reset(`ended:${this.recoveryKey(window, channel.target.server)}`); }
+    // Zed keeps a download of its Node.js that failed for as long as the process lives, and says so:
+    // "failure while downloading and/or installing Zed managed Node.js, restart Zed to retry"
+    // (vendor/zed/crates/node_runtime/src/node_runtime.rs). The helper process is that Zed: asking
+    // the same one again fails at once, every time. Another try starts a new one.
+    if (channels.some(channel => channel.state === 'failed' && remembersFailure(channel.message))) { await this.restartHost('Setting up again.'); return; }
     const names = [...new Set(channels.map(channel => channel.target.server))];
     for (const name of names) window.failed.delete(name);
     const waiting = channels.filter(channel => channel.state !== 'ready');

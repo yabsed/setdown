@@ -14,7 +14,9 @@ export type AnalysisContext = {
   issues: { code: string; message: string }[];
   /** What Setdown inferred from the project's files without the tool saying so. Never a status by
    * itself: it is offered beside a symptom the tool reported (`document-presentation.ts`). */
-  hints?: { code: string; message: string }[];
+  hints?: { code: string; message: string;
+    /** The command line that would mend it, and the folder it runs in. The person starts it; nothing runs by itself. */
+    command?: { line: string; cwd: string } }[];
   /** What is in effect while nothing is chosen, in a few words. */
   unselected?: string;
   /** `projectConfiguration` is the project file that decides the level instead of `mode`: the analyzer then ignores the client's choice. */

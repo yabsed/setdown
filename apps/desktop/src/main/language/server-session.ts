@@ -31,7 +31,14 @@ export type SessionHooks = {
 /** `cancellation`: how the tool is told that an answer is no longer wanted, when its extension
  * does not use the protocol's own message for that (`python-cancellation.ts`). `dispose` runs
  * once the process has ended. */
-export type ServerLaunch = { executable: string; args: string[]; env?: NodeJS.ProcessEnv; cancellation?: CancellationStrategy; dispose?(): void };
+export type ServerLaunch = { executable: string; args: string[]; env?: NodeJS.ProcessEnv; cancellation?: CancellationStrategy; dispose?(): void;
+  /** How long the program has to answer its first message; `startWait` when not said. */
+  startWait?: number };
+/** How long a tool has to answer its first message. Zed allows every request two minutes
+ * (`DEFAULT_LSP_REQUEST_TIMEOUT_SECS`, vendor/zed/crates/lsp/src/lsp.rs); vscode-languageclient sets no
+ * limit at all. A Java or Kotlin tool on a busy computer needs more than the twenty seconds this
+ * once was, and was then stopped, started again and reported as broken while nothing was wrong. */
+export const startWait = 120_000;
 const genericProfile: ServerProfile = { name: 'Language', configuration: {}, watches: () => false };
 export function configurationSection(configuration: Record<string, unknown>, section?: string): unknown {
   if (!section) return configuration;
@@ -241,7 +248,7 @@ export class ServerSession {
       rootUri: pathToFileURL(root).href, workspaceFolders: [{ uri: pathToFileURL(root).href, name: root }],
       initializationOptions: profile.initializationOptions,
       capabilities: profile.capabilities ?? clientCapabilities(),
-    }, undefined, 20_000).then(async result => {
+    }, undefined, launch.startWait ?? startWait).then(async result => {
       if (result.capabilities.positionEncoding && result.capabilities.positionEncoding !== 'utf-16')
         throw new Error('The language server must use UTF-16 positions.');
       this.capabilities.base = result.capabilities;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount } from 'svelte';
   import { documentSupport, type DocumentSupportTarget } from './document-support';
   import type { LanguageCatalogEntry } from '../../protocol/language';
@@ -10,7 +11,7 @@
   async function load() {
     if (loading) return; loading = true; error = '';
     try { const value = await documentSupport.current(target)?.inspectProvider(server); if (live && documentSupport.current(target)) entry = value; }
-    catch (reason) { if (live) error = String(reason); }
+    catch (reason) { if (live) error = errorReason(reason); }
     finally { if (live) loading = false; }
   }
   const sessions = $derived(entry?.sessions.filter(session => session.root === entry?.projectRoot) ?? []);
