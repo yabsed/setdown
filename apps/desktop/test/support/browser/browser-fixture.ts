@@ -222,6 +222,26 @@ export async function fixture(document = true, markdown = '# Notes\n\nKeep the r
         <footer>Copyright noise that reader mode must drop.</footer>`);
       return;
     }
+    if (req.url === '/article-chrome') {
+      // Lists of the page stand beside the article at the height of the reading line: a fixed table of
+      // contents before the article, and a column of short items after it that reaches down from the top.
+      const items = (name: string, count: number) => Array.from({ length: count }, (_, i) => `<li>${name} item ${i}</li>`).join('');
+      const paragraphs = Array.from({ length: 40 }, (_, i) => `<p data-marker="${i}">Paragraph ${i}: reading mode should open`
+        + ` where the article was being read, and the lists a page draws beside its article are no part of that place,`
+        + ` however near the reading line they happen to stand.</p>`).join('\n');
+      res.end(`<!doctype html><title>Article beside lists</title>
+        <style>
+          body { margin: 0 } ul { margin: 0; padding: 0; list-style: none }
+          .contents { position: fixed; left: 0; top: 0; width: 180px } .contents li { height: 30px }
+          .latest { position: absolute; right: 0; top: 0; width: 200px } .latest li { height: 22px }
+          main { margin: 0 220px 0 200px } .hero { height: 60vh } footer { height: 200vh }
+        </style>
+        <ul class="contents">${items('Contents', 60)}</ul>
+        <main><div class="hero"></div><article><h1>The Article Beside Lists</h1>${paragraphs}</article></main>
+        <ul class="latest">${items('Latest', 60)}</ul>
+        <footer>Comments noise that reader mode must drop.</footer>`);
+      return;
+    }
     const sentence = 'reading mode should keep the place where the reader stopped, in every tab, every single time.';
     if (req.url === '/tall.svg') {
       res.setHeader('content-type', 'image/svg+xml');

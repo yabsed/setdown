@@ -116,6 +116,20 @@ and native Markdown typography across themes in em of each body size, checks
 scaled font sizes, the fixed reading column at several zoom levels,
 Esc entry, reading-anchor restoration and live-page state preservation.
 
+**Where web Reader opens.** The reading position taken from the live page is a
+block the extracted article keeps (`main/browser/browser-reader.ts`): the
+smallest such block on the golden line, else the nearest one under the line (the
+article starts lower down, as at the top of a page), else the nearest one over it
+(the page is past the article, in comments or a footer). Blocks of the page that
+the article drops never carry the position, however near the line they stand: a
+column of short items beside the article, a fixed table of contents, a category
+strip. Reader has none of them and would open at the block before the missing
+one, which is the article's last block when the list follows the article in the
+page and its first when the list precedes it. Only an article without a marked
+block falls back to any block of the page. The lists case in
+`browser/reader.spec.ts` enters Reader from the top of such a page, from the
+middle of its article and from below it.
+
 Rendered Markdown/Git and web Reader snapshots share the small capability-based
 menu in `core/reading/reading-menu.ts`. Main owns native menu presentation,
 clipboard writes and Google-search/new-tab navigation. A menu belongs to its

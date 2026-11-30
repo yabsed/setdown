@@ -28,24 +28,6 @@ const extraction = `(function () {
     var vh = window.innerHeight || 1;
     var golden = vh * ${GOLDEN_TOP_RATIO};
     var blocks = getBlocks(doc, namu, BLOCKS);
-    var anchor = null, anchorRect = null, below = null;
-    for (var i = 0; i < blocks.length; i++) {
-      var rect = blocks[i].getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) continue;
-      if (rect.top <= golden && rect.bottom > golden) {
-        if (!anchor || rect.height < anchorRect.height) { anchor = blocks[i]; anchorRect = rect; }
-      } else if (!below && rect.top > golden) below = blocks[i];
-    }
-    anchor = anchor || below || doc.body;
-    anchorRect = anchorRect || anchor.getBoundingClientRect();
-    var norm = function (value) { return (value || '').replace(/\\s+/g, ' ').trim(); };
-    var scrollMax = Math.max(1, doc.documentElement.scrollHeight - vh);
-    var anchorInfo = {
-      ordinal: Math.max(0, blocks.indexOf(anchor)),
-      yRatio: Math.max(0, Math.min(1, anchorRect.top / vh)),
-      text: norm(anchor.textContent).slice(0, 80),
-      scrollRatio: Math.max(0, Math.min(1, window.scrollY / scrollMax)),
-    };
     var clone = doc.cloneNode(true);
     var base = clone.querySelector('base');
     if (!base) { base = clone.createElement('base'); clone.head && clone.head.prepend(base); }
@@ -77,6 +59,35 @@ const extraction = `(function () {
     var article = namuRoot ? { title: doc.querySelector('h1')?.textContent || doc.title.replace(/ - 나무위키$/, ''),
       siteName: '나무위키', content: namuRoot.outerHTML, length: namuRoot.textContent.length } : new Readability(clone).parse();
     if (!article || !article.content || (article.length || 0) < (namuRoot ? 80 : 200)) return null;
+    // The reading position is a block the article keeps. A page's own lists also stand at the golden
+    // line (a column beside the article, a fixed table of contents), often shorter than a paragraph, and
+    // the Reader has none of them: it would open at the block before the missing one, which is the
+    // article's last block or its first. Without a block on the line, the nearest one under it is the
+    // place (the article starts lower down), then the nearest one over it (the page is past the article).
+    var kept = null;
+    String(article.content).replace(/data-setdown-block="(\\d+)"/g, function (_, ordinal) { (kept = kept || {})[ordinal] = true; return _; });
+    var place = function (only) {
+      var on = null, onRect = null, under = null, underRect = null, over = null, overRect = null;
+      for (var i = 0; i < blocks.length; i++) {
+        if (only && !only[i]) continue;
+        var rect = blocks[i].getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        if (rect.top <= golden && rect.bottom > golden) { if (!on || rect.height < onRect.height) { on = blocks[i]; onRect = rect; } }
+        else if (rect.top > golden) { if (!under || rect.top < underRect.top) { under = blocks[i]; underRect = rect; } }
+        else if (!over || rect.bottom >= overRect.bottom) { over = blocks[i]; overRect = rect; }
+      }
+      return on || under || over;
+    };
+    var anchor = (kept && place(kept)) || place(null) || doc.body;
+    var anchorRect = anchor.getBoundingClientRect();
+    var norm = function (value) { return (value || '').replace(/\\s+/g, ' ').trim(); };
+    var scrollMax = Math.max(1, doc.documentElement.scrollHeight - vh);
+    var anchorInfo = {
+      ordinal: Math.max(0, blocks.indexOf(anchor)),
+      yRatio: Math.max(0, Math.min(1, anchorRect.top / vh)),
+      text: norm(anchor.textContent).slice(0, 80),
+      scrollRatio: Math.max(0, Math.min(1, window.scrollY / scrollMax)),
+    };
     return {
       title: article.title || doc.title || '',
       byline: article.byline || null,

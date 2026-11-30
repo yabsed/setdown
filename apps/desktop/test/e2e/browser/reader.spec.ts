@@ -345,6 +345,66 @@ test('Esc opens reader mode at the same block and double-click returns to the li
   } finally { await f.dispose(); }
 });
 
+test('reader mode opens at an article block when only lists of the page stand at the reading line', async () => {
+  test.setTimeout(90_000);
+  const f = await fixture(false);
+  try {
+    await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/article-chrome`);
+    await expect(f.page.getByRole('tab', { name: /Article beside lists/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<boolean>(f.app, f.origin,
+      'document.readyState === "complete" && !!document.querySelector("[data-marker=\\"39\\"]")')).toBe(true);
+    const reader = f.page.locator('.web-reader');
+    /** Scroll the live page, then say which list items and which paragraph cross its reading line. */
+    const pageAt = (scroll: string) => evaluatePage<{ lists: string[]; marker: number }>(f.app, f.origin, `(() => {
+      ${scroll};
+      const golden = innerHeight * 0.372, crosses = el => { const rect = el.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; };
+      const paragraph = [...document.querySelectorAll('[data-marker]')].find(crosses);
+      return { lists: [...document.querySelectorAll('li')].filter(crosses).map(el => el.textContent.split(' ')[0]), marker: paragraph ? Number(paragraph.dataset.marker) : -1 };
+    })()`);
+    /** What the Reader shows: its scroll position, the block on its reading line, and whether its last paragraph is in view. */
+    const shown = () => reader.evaluate(el => {
+      const pane = el.getBoundingClientRect(), golden = pane.top + el.clientHeight * 0.372;
+      const blocks = [...el.querySelectorAll<HTMLElement>('[data-setdown-block]')];
+      const hit = blocks.find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      const last = blocks[blocks.length - 1].getBoundingClientRect();
+      return { top: Math.round(el.scrollTop), max: el.scrollHeight - el.clientHeight, line: hit?.textContent?.trim().slice(0, 14) ?? '',
+        lastInView: last.top >= pane.top - 1 && last.top < pane.bottom };
+    });
+    const enter = async () => {
+      await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+      await expect(reader).toBeVisible();
+      await expect(reader).toContainText('Paragraph 39:');
+    };
+    const leave = async () => { await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0); };
+
+    // The top of the page: the article starts under the reading line, and items of both lists cross it.
+    // The Reader has neither list. It opens at the article's start, not at the block before a missing one.
+    let page = await pageAt('scrollTo(0, 0)');
+    expect(page.marker).toBe(-1); expect(new Set(page.lists)).toEqual(new Set(['Contents', 'Latest']));
+    await enter();
+    await expect(reader).not.toContainText('Latest item'); await expect(reader).not.toContainText('Contents item');
+    await expect.poll(async () => (await shown()).top).toBe(0);
+    expect((await shown()).max).toBeGreaterThan(1000);
+    await leave();
+
+    // The middle of the article: a paragraph crosses the line, and so does an item of the fixed list,
+    // which is shorter than the paragraph and comes before the article. The Reader opens at the paragraph.
+    page = await pageAt(`scrollTo(0, document.querySelector('[data-marker="18"]').getBoundingClientRect().top + scrollY - innerHeight * 0.372 + 5)`);
+    expect(page.marker).toBe(18); expect(page.lists).toContain('Contents');
+    await enter();
+    await expect.poll(async () => (await shown()).line).toContain('Paragraph 18:');
+    await leave();
+
+    // Below the article: only the fixed list crosses the line. The Reader opens at the article's end.
+    page = await pageAt('scrollTo(0, document.documentElement.scrollHeight)');
+    expect(page.marker).toBe(-1); expect(page.lists).toEqual(['Contents']);
+    await enter();
+    await expect.poll(async () => (await shown()).lastInView).toBe(true);
+    expect((await shown()).top).toBeGreaterThan(1000);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
 test('reader toolbar and wheel share the live website tab zoom while other Markdown tabs stay independent', async () => {
   const f = await fixture();
   try {
