@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, untrack } from 'svelte';
   import type { DocumentSnapshot } from '../../core/document/document';
   import { normalizePreviewTheme } from '../../core/preview/preview-preferences';
@@ -117,7 +118,7 @@
     if (opening) return;
     opening = true;
     try { await docxSessions.open(tabId); error = ''; }
-    catch (cause) { if (!dead && !docxSessions.get(tabId)) error = cause instanceof Error ? cause.message : String(cause); }
+    catch (cause) { if (!dead && !docxSessions.get(tabId)) error = errorReason(cause); }
     finally { opening = false; }
     void sync();
   }

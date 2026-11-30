@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount } from 'svelte';
   import DOMPurify from 'dompurify';
   import type { AppActions } from '../ports/ui-actions';
@@ -122,7 +123,7 @@
     let reported = '';
     const themeFailed = (reason: unknown) => {
       console.error('[web-reader] theme was not applied', reason);
-      browser.error = reported = `Reader theme could not be loaded: ${reason instanceof Error ? reason.message : String(reason)}`;
+      browser.error = reported = `Reader theme could not be loaded: ${errorReason(reason)}`;
       // A theme applied earlier still styles the article; only a never-themed one is hidden.
       if (readyTheme || unthemed) return;
       unthemed = true;

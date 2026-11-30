@@ -333,3 +333,74 @@ test('immutable history ignores live document edits, saves and closes', async ()
   await flush();
   assert.equal(project.gitDiff?.modifiedText, 'after');
 });
+
+/** Counts what is asked of the main process, and lets a test answer in its place. */
+function requests(f: ReturnType<typeof fixture>, answer?: (count: number) => Promise<GitDiffPreviewResult> | undefined) {
+  const prepare = f.desktop.prepareGitDiffPreview.bind(f.desktop);
+  const seen = { count: 0 };
+  f.desktop.prepareGitDiffPreview = (id, diff, theme) => { seen.count += 1; return answer?.(seen.count) ?? prepare(id, diff, theme); };
+  return seen;
+}
+const discardBoth = (f: ReturnType<typeof fixture>) => {
+  // Memory reclamation gives up both readers of a review and announces each.
+  for (const side of ['a', 'b']) f.controller.previewMessage({ tabId: `git-diff:review:${side}`, message: { type: 'marktex:discarded' } });
+};
+
+test('readers given up while the review is off screen are rebuilt when it is shown again, not before', async () => {
+  vi.useFakeTimers();
+  const f = fixture(), seen = requests(f);
+  await f.activate();
+  assert.equal(seen.count, 1);
+  f.controller.deactivateDiff();
+  discardBoth(f); await flush();
+  assert.equal(seen.count, 1, 'the two notices must not rebuild what was just given up');
+  // Neither an edit in the file's own tab nor a Git refresh warms it while it stays off screen.
+  f.edit('edited elsewhere'); await vi.advanceTimersByTimeAsync(500);
+  f.desktop.getGitDiff = async () => ({ ...f.tab.diff!, originalText: 'another base' });
+  await f.controller.refreshOpenDiffs(); await flush();
+  assert.equal(seen.count, 1);
+  assert.equal(project.error, '');
+  await f.activate();
+  assert.equal(seen.count, 2, 'returning prepares the current text once');
+  assert.ok(f.tab.previewId, 'and the review is ready again');
+});
+
+test('readers lost while the review is on screen are prepared again at once', async () => {
+  const f = fixture(), seen = requests(f);
+  await f.activate();
+  discardBoth(f); await flush();
+  // One request per notice; the main process lets only the later one work on the page.
+  assert.equal(seen.count, 3);
+  assert.ok(f.tab.previewId);
+  assert.equal(f.tab.previewLoading, false);
+  assert.equal(project.error, '');
+});
+
+test('a preparation whose hidden page was taken is repeated without a word', async () => {
+  const taken: GitDiffPreviewResult = { revision: 0, url: null, themeId: 'paper', supported: false, interrupted: true };
+  const f = fixture(), seen = requests(f, count => count === 1 ? Promise.resolve(taken) : undefined);
+  await f.activate();
+  assert.equal(seen.count, 2);
+  assert.ok(f.tab.previewId, 'the repeated request made the review ready');
+  assert.equal(project.error, '');
+});
+
+test('a page that keeps being taken is reported in plain words, and the request is not repeated forever', async () => {
+  const taken: GitDiffPreviewResult = { revision: 0, url: null, themeId: 'paper', supported: false, interrupted: true };
+  const f = fixture(), seen = requests(f, () => Promise.resolve(taken));
+  await f.activate(); await flush(); await flush();
+  assert.equal(seen.count, 3);
+  assert.equal(project.error, 'The rendered comparison could not be prepared. View source or switch to rendered view to retry.');
+  assert.equal(f.tab.previewLoading, false);
+  assert.equal(f.tab.previewDirty, true, 'showing the rendered view asks again');
+  project.error = '';
+  f.controller.layoutDiff(bounds); f.controller.showRendered(); await flush(); await flush();
+  assert.equal(seen.count, 6, 'a person asking again gets the same number of attempts');
+});
+
+test('a failed preparation is reported without the wrapping of the request that carried it', async () => {
+  const f = fixture();
+  requests(f, () => Promise.reject(Error("Error invoking remote method 'project:git-diff-preview': Error: The comparison worker stopped.")));
+  await f.activate();
+  assert.equal(project.error, 'The comparison worker stopped.');
+});

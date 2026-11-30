@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../../core/ui/error-reason';
   import { APP_FONT_FAMILY } from '../../../core/theme/typography';
   import { onTextZoom, textZoomOptions } from "../../editor/text-zoom";
   import { onMarkdownWordWrap, sourceWordWrap } from '../../editor/markdown-word-wrap';
@@ -361,7 +362,7 @@
     error = '';
     if (api) {
       try { applySnapshots(api, snapshots, activeId, line, visible); loading = false; }
-      catch (cause) { loading = false; error = cause instanceof Error ? cause.message : String(cause); }
+      catch (cause) { loading = false; error = errorReason(cause); }
       return;
     }
     loading = true;
@@ -371,7 +372,7 @@
       applySnapshots(monaco, snapshots, activeId, line, visible);
       loading = false;
     } catch (cause) {
-      if (current === request) { loading = false; error = cause instanceof Error ? cause.message : String(cause); }
+      if (current === request) { loading = false; error = errorReason(cause); }
     }
   }
 

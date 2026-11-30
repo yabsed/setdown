@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { DocumentSnapshot } from '../../core/document/document';
 import type { SaveResult } from '../../protocol/desktop-api';
 import type { DesktopPort } from '../ports/desktop-port';
@@ -54,7 +55,7 @@ export async function saveLargeText(port: Port, request: Parameters<Port['largeT
     }
     if (open) await send();
   } catch (error) {
-    await port.largeText.finish(id, error instanceof Error ? error.message : String(error)).catch(() => {});
+    await port.largeText.finish(id, errorReason(error)).catch(() => {});
     throw error;
   }
   return port.largeText.finish(id);

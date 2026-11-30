@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import { project } from '../project-state.svelte';
 import { SourceControlController, type SourceControlOptions } from './source-control-controller';
 import { GitDiffViewportPort } from './git-diff-viewport';
@@ -148,7 +149,7 @@ export class ReviewWorkspaceController {
       if (workspace.groups.focusedId === focused && workspace.activeId === active) await this.options.activate(id);
       else if (workspace.groups.focusedId !== groupId) { group.activeId = id; this.options.render(); this.sync(); }
     } catch (error) {
-      project.error = error instanceof Error ? error.message : String(error);
+      project.error = errorReason(error);
       if (workspace.find(id)) { workspace.remove(id); this.entries.get(id)?.controller.dispose(); this.entries.delete(id); reviewViews.entries = [...this.entries.values()]; }
     } finally {
       if (content && !workspace.find(id)) workspace.documentStore.release(content.id, id);

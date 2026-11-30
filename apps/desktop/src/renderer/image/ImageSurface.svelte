@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { imageSessions } from './image-edit-sessions';
   import { onMount, tick, untrack, flushSync } from 'svelte';
   import { ContentZoomInput } from '../../core/wheel-zoom';
@@ -125,7 +126,7 @@
         if (dead) return;
         width = image.naturalWidth; height = image.naturalHeight; src = url;
         await layout();
-      } catch (cause) { if (!dead) error = cause instanceof Error ? cause.message : String(cause); }
+      } catch (cause) { if (!dead) error = errorReason(cause); }
     })();
     return () => { dead = true; tabZoom.dispose(); host.removeEventListener('wheel', wheel); observer.disconnect(); if (url) URL.revokeObjectURL(url); };
   });

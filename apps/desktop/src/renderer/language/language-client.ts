@@ -351,7 +351,7 @@ export class LanguageClient {
     const model = editor.getModel(), binding = model && this.bindings.get(model), run = toolCommands[id];
     if (!binding || !run || this.toolFor(model) !== toolCommandList.find(command => command.id === id)?.tool) return false;
     const context = this.commandContext(binding, editor);
-    try { await run(context); } catch (error) { context.message(String(error instanceof Error ? error.message : error)); }
+    try { await run(context); } catch (error) { context.message(errorReason(error)); }
     return true;
   }
   /** A command a tool named in a code lens, a completion or a code action. The ones the tool
@@ -362,7 +362,7 @@ export class LanguageClient {
       ?? this.api.editor.getEditors().find(editor => editor.getModel() === binding.model);
     const own = binding.tool && clientCommandHandlers[binding.tool]?.[command.command];
     if (own && editor) { const context = this.commandContext(binding, editor as M.editor.IStandaloneCodeEditor);
-      try { await own(context, Array.isArray(command.arguments) ? command.arguments : []); } catch (error) { context.message(String(error instanceof Error ? error.message : error)); }
+      try { await own(context, Array.isArray(command.arguments) ? command.arguments : []); } catch (error) { context.message(errorReason(error)); }
       return; }
     if (['editor.action.triggerSuggest', 'editor.action.triggerParameterHints'].includes(command.command)) { editor?.trigger('setdown.language', command.command, {}); return; }
     await this.request(binding.model, 'workspace/executeCommand', command, noCancellation);
@@ -463,7 +463,7 @@ export class LanguageClient {
     try {
       return id === 'go' ? goEnvironment(await this.request(model, 'setdown/go.versions', {}, noCancellation, true))
         : yamlEnvironment(await this.request(model, 'yaml/get/all/jsonSchemas', {}, noCancellation, true));
-    } catch (error) { return { ...row, value: '', choices: [], refusal: String(error instanceof Error ? error.message : error).slice(0, 500) }; }
+    } catch (error) { return { ...row, value: '', choices: [], refusal: errorReason(error).slice(0, 500) }; }
   }
   /** Makes the choice. The answer is what to tell the person, or `false` when the row is not this tool's. */
   async chooseToolEnvironment(model: M.editor.ITextModel, id: string, choice: string): Promise<string | undefined | false> {
@@ -482,7 +482,7 @@ export class LanguageClient {
     const model = editor.getModel(), binding = model && this.bindings.get(model);
     if (!model || !binding || binding.failed || binding.state !== 'ready') return [];
     const command = this.commandContext(binding, editor), version = model.getVersionId(), versions = this.snapshot();
-    const report = (error: unknown) => command.message(String(error instanceof Error ? error.message : error));
+    const report = (error: unknown) => command.message(errorReason(error));
     return hereProbes({ capabilities: binding.capabilities, tool: binding.tool, position: command.position, selection: command.selection, uri: binding.uri ?? '',
       readOnly: editor.getOption(this.api.editor.EditorOption.readOnly), diagnostics: binding.diagnostics, environment: binding.analysis?.context.kind,
       // A tool that refuses a question at this position has simply answered no.

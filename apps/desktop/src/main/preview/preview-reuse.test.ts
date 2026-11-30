@@ -96,10 +96,13 @@ test('unsupported content does not replace the last valid page', async () => {
   assert.deepEqual([...f.urls], before);
   assert.equal(f.calls.filter((call) => call.kind === 'load').length, 1);
 });
+// A page taken during preparation is not a failure of the content: nothing is installed and the
+// window is told so, instead of being handed an error to show.
+const interrupted = { revision: 0, url: null, themeId: 'paper', supported: false, interrupted: true };
 test('closed view during rendering cannot install results', async () => {
   const f = fixture();
   const work = f.run(); f.close();
-  await assert.rejects(work, /closed or transferred/);
+  assert.deepEqual(await work, interrupted);
   assert.equal(f.calls.filter((call) => call.kind === 'load').length, 0);
 });
 test('installation failure rejects without claiming readiness', async () => {
@@ -156,7 +159,11 @@ test('failed reset cannot be promoted and a close during retry cannot install', 
   await assert.rejects(f.run(), /installation failed/);
   assert.equal(f.calls.filter((call) => call.kind === 'prepare').length, 0);
   f.acknowledge(async () => { f.close(); throw new Error('closed'); });
-  await assert.rejects(f.run(), /closed/);
+  f.calls.length = 0;
+  assert.deepEqual(await f.run(), interrupted);
+  // The patch was sent before the view closed; the same-page reset that follows a failed patch was not.
+  assert.equal(f.calls.filter((call) => call.kind === 'send').length, 1);
+  assert.equal(f.calls.filter((call) => call.kind === 'prepare').length, 0);
 });
 
 test('standby is seeded before the first edit without a second Markdown render', async () => {

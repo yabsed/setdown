@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { DesktopPort } from '../ports/desktop-port';
 import { pasteTarget, replaceSelection, stillCurrent,
   type EditingContext, type InsertionTarget } from './markdown-editing-target';
@@ -32,7 +33,7 @@ export function installEditorImagePaste(context: Context): () => void {
       target.editor.setPosition(target.model.getPositionAt(start + result.markdown.length));
       target.editor.focus();
     } catch (error) {
-      if (!disposed) window.alert(`Could not paste the image.\n${error instanceof Error ? error.message : String(error)}`);
+      if (!disposed) window.alert(`Could not paste the image.\n${errorReason(error)}`);
     } finally { busy = false; }
   }
 

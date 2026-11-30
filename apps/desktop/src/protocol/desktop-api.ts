@@ -202,7 +202,11 @@ export type GitDiff = {
   hunks: GitDiffHunk[];
 };
 
-export type GitDiffPreviewResult = RenderResult & { supported: boolean };
+/**
+ * `interrupted`: the hidden page was taken while it was being prepared, so nothing was installed.
+ * The content is not at fault; the same request can be made again.
+ */
+export type GitDiffPreviewResult = RenderResult & { supported: boolean; interrupted?: true };
 
 export type TabStateSummary = {
   revision?: number;

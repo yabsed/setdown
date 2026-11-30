@@ -92,6 +92,26 @@ returns after eviction are allowed to take preparation time. Unacknowledged shel
 contexts are protected. `preview-presentation.test.ts` and `browser/memory.spec.ts`
 cover protection and cold recovery.
 
+A Git review whose readers were given up while it was off screen stays cold until
+it is shown again. Both of its readers are discarded together and each announces
+it; neither notice, a later edit of the file in its own tab, nor a Git refresh
+rebuilds them in the background, which would undo the reclamation every time the
+idle period ends. A review on screen is still prepared again at once.
+
+One preparation at a time works on a hidden Git reader, and the latest request
+for it wins (`PreviewRenderer.prepareDiff`). Two navigations of one page abort
+each other and a result checked against a page another request is replacing is
+rejected, so a request that finds its page taken starts when the earlier one has
+stopped; a request alone on its page starts in the same turn, with no added
+round trip. A preparation whose page was taken (a later request, a navigation, a
+promotion to the screen, its removal) installs nothing and answers
+`interrupted` instead of failing: the content is not at fault. The window
+repeats it without a message, at most twice in a row, and then reports a failure
+in plain words. Failure text shown anywhere in the window passes through
+`core/ui/error-reason.ts`, which removes the wrapping a rejected request carries.
+`preview-fragment-rendering.test.ts`, `source-control-controller.test.ts`,
+`error-reason.test.ts` and `browser/memory.spec.ts` cover these.
+
 The app retains at most two spare native readers in normal conditions and none
 under pressure. Main's HTML RAM cache is limited to 32 MiB, with private disk
 backing in the profile's `preview-cache` (not a potentially RAM-backed `/tmp`).

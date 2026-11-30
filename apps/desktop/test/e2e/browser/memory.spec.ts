@@ -35,9 +35,38 @@ test('both inactive Git reader buffers are discarded and restore the edited work
     await new Promise(resolve => setTimeout(resolve, 31_000));
     await f.page.evaluate(() => window.marktex.reclaimMemory!());
     await expect.poll(() => f.app.evaluate(({ webContents }, ids) => ids.some(id => !!webContents.fromId(id)), old)).toBe(false);
+    // What was given up stays given up while the review is in the background: its two
+    // discard notices must not rebuild the readers, race each other, or report a failure.
+    await new Promise(resolve => setTimeout(resolve, 3_000));
+    expect(await ids()).toEqual([]);
+    await expect(f.page.locator('.project-error')).toHaveCount(0);
     await f.page.locator('.git-diff-tab').click();
     await expect.poll(() => previews(f.app).evaluate('document.body.innerText')).toContain('retained Git edit');
     expect((await ids()).some(id => old.includes(id))).toBe(false);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('two requests for one hidden Git reader: the later one is installed and neither fails', async () => {
+  const f = await fixture();
+  try {
+    // The two discard notices of one review used to start two preparations of the same hidden
+    // page. Each navigated it, so both were aborted or found the page "changed during preparation".
+    const answers = await f.page.evaluate(async file => {
+      const id = 'git-diff:overlapping-requests:a', theme = (await window.marktex.getTheme()).id;
+      const diff = (text: string) => ({ path: 'notes.md', filePath: file, staged: false, originalText: '# Base\n', modifiedText: text,
+        originalLabel: 'INDEX', modifiedLabel: 'WORKTREE', hunks: [], patch: '' });
+      const settled = (request: Promise<unknown>) => request.then(value => ({ value }), error => ({ error: String(error) }));
+      return Promise.all([settled(window.marktex.prepareGitDiffPreview(id, diff('# First request\n'), theme)),
+        settled(window.marktex.prepareGitDiffPreview(id, diff('# Second request\n'), theme))]);
+    }, path.join(f.root, 'notes.md'));
+    expect(answers[0]).toEqual({ value: expect.objectContaining({ supported: false, interrupted: true }) });
+    expect(answers[1]).toEqual({ value: expect.objectContaining({ supported: true }) });
+    const url = (answers[1] as { value: { url: string } }).value.url;
+    const text = await f.app.evaluate(({ webContents }, url) =>
+      webContents.getAllWebContents().find(contents => contents.getURL() === url)?.executeJavaScript('document.body.innerText'), url);
+    expect(text).toContain('Second request');
+    expect(text).not.toContain('First request');
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });

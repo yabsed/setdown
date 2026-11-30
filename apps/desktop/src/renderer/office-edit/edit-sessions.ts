@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { DiskVersion } from '../../core/document/document';
 import type { DocumentContent as DocumentTab } from '../../core/workspace/document-store';
 import type { DocumentContentOwner } from '../ports/document-content';
@@ -91,7 +92,7 @@ export abstract class EditSessions<Engine extends EditEngine, Source, Runtime> i
     return task;
   }
   history(id: string, action: 'undo' | 'redo') { this.get(id)?.engine.run(action === 'undo' ? 'history.undo' : 'history.redo'); }
-  fail(id: string, error: unknown) { const session = this.get(id); if (session) { session.error = error instanceof Error ? error.message : String(error); this.notify(); } }
+  fail(id: string, error: unknown) { const session = this.get(id); if (session) { session.error = errorReason(error); this.notify(); } }
   /** The edited document as a complete package, for recovery snapshots. */
   async backup(id: string): Promise<Uint8Array> {
     const session = this.get(id);
@@ -147,7 +148,7 @@ export abstract class EditSessions<Engine extends EditEngine, Source, Runtime> i
       // Edits committed while the file was being written stay unsaved.
       if (result.document && !result.canceled && this.entries.get(tab.id) === session) { session.savedEdits = edits; session.path = result.document.path; }
       return result;
-    } catch (error) { session.error = error instanceof Error ? error.message : String(error); throw error; }
+    } catch (error) { session.error = errorReason(error); throw error; }
     finally { session.busy = false; this.notify(); }
   }
 }

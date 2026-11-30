@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import type { ProjectSearchDocument, ProjectSearchResult } from '../../../protocol/desktop-api';
 import type { DesktopPort } from '../../ports/desktop-port';
 import { project, rememberProjectState } from '../project-state.svelte';
@@ -69,7 +70,7 @@ export class SearchController {
           location: { path: result.path, line: result.line, column: result.column } })), query, group, limitHit || skipped > 0);
       }
     } catch (error) {
-      if (current()) project.error = error instanceof Error ? error.message : String(error);
+      if (current()) project.error = errorReason(error);
     } finally { if (current()) project.searching = false; }
   }
 }

@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type * as L from 'vscode-languageserver-protocol';
 import type { LanguageAnswer, LanguageMethod } from '../../protocol/language';
 import type { ToolFamily } from '../../protocol/language-tools';
@@ -227,7 +228,7 @@ export const toolCommands: Record<string, ToolCommand> = {
   'rust-analyzer.ssr': async c => {
     const where = { position: c.position, selections: c.selections };
     const query = await c.ask({ title: 'Structural Search Replace', value: '() ==>> ()', prompt: 'Enter request, for example \'Foo($a) ==>> Foo::new($a)\'',
-      validate: async value => { try { await c.request('experimental/ssr', { query: value, parseOnly: true, ...where }, true); return undefined; } catch (error) { return String(error instanceof Error ? error.message : error); } } });
+      validate: async value => { try { await c.request('experimental/ssr', { query: value, parseOnly: true, ...where }, true); return undefined; } catch (error) { return errorReason(error); } } });
     if (!query) return;
     const edit = await c.request<L.WorkspaceEdit>('experimental/ssr', { query, parseOnly: false, ...where });
     if (edit) await c.workspaceEdit(edit);

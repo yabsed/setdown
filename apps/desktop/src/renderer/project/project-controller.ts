@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { GitHistorySelection } from '../../protocol/git-history';
 import type {
   DocumentSnapshot, GitRemoteAction, GitRequest, PreviewBounds, PreviewMessage, ProjectEntryKind,
@@ -226,7 +227,7 @@ export class ProjectController {
   private clearFolderRefresh(): void {
     window.clearTimeout(this.changeTimer); this.changeTimer = undefined; this.changedPaths.clear(); this.fullRefresh = false;
   }
-  private fail(error: unknown): void { project.error = error instanceof Error ? error.message : String(error); }
+  private fail(error: unknown): void { project.error = errorReason(error); }
   private async refreshChangedProject(paths?: string[]): Promise<void> {
     await this.explorer.refresh(paths);
     if (project.searchQuery.trim()) this.searcher.contextChanged();

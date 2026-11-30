@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import { PreviewRenderCoordinator } from '../../core/preview/preview-render-coordinator';
 import { hasMarkdownPreview } from '../../core/document/document-capabilities';
 import { clampAnchor, type BandLine, type ViewportAnchor } from '../../core/preview/viewport-anchor';
@@ -89,7 +90,7 @@ export class PreviewSession {
       return true;
     } catch (error) {
       if (epoch !== this.epoch) return false;
-      this.error = { revision: targetRevision, message: error instanceof Error ? error.message : String(error) };
+      this.error = { revision: targetRevision, message: errorReason(error) };
       return false;
     }
   }

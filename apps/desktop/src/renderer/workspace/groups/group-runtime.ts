@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import type { WorkspaceState } from '../../../core/workspace/workspace-state';
 import type { PreviewBounds, PreviewLayoutGuide } from '../../../protocol/desktop-api';
 import type { MonacoEditor } from '../../adapters/monaco-editor';
@@ -43,7 +44,7 @@ export function createGroupRuntime(options: {
         }).catch(error => {
           if (tab.previewGeneration !== generation) return;
           failedPreparations.set(tab.id, preparationKey);
-          tab.previewFailure = error instanceof Error ? error.message : 'Could not prepare this preview.';
+          tab.previewFailure = error instanceof Error ? errorReason(error) : 'Could not prepare this preview.';
           options.changed();
         }).finally(() => {
           preparing.delete(tab.id); reader.syncView();

@@ -25,6 +25,13 @@ type Options = {
   workerPath: string;
 };
 
+/**
+ * The hidden page was taken while it was being prepared: a later request for the same page, a
+ * navigation, a promotion to the screen, or its removal. Nothing was installed and nothing is wrong
+ * with the content, so the window is told to prepare again instead of being given a failure.
+ */
+class ReviewPreparationInterrupted extends Error {}
+
 export class PreviewRenderer {
   private worker: Electron.UtilityProcess | null = null;
   private lastUsed = Date.now();
@@ -45,6 +52,8 @@ export class PreviewRenderer {
   private readonly reviews: ReviewRenderClient;
   private readonly reviewPages = new WeakMap<Electron.WebContents, { url: string; revision: number; pageKey: string }>();
   private readonly reviewSeeds = new WeakMap<Electron.WebContents, Promise<void>>();
+  private readonly reviewRequests = new Map<string, symbol>();
+  private readonly reviewTasks = new Map<string, Promise<GitDiffPreviewResult>>();
   private readonly baselines = new ReviewBaselineCache<string>();
   private baselineEpoch = 0;
   private readonly waiters = new Map<number, {
@@ -136,11 +145,29 @@ export class PreviewRenderer {
   async prepareDiff(state: WindowState, tabId: string, diff: GitDiff,
     requestedTheme: PreviewThemeId, senderId: number): Promise<GitDiffPreviewResult> {
     const release = this.options.previews.hold(tabId);
-    try { return await this.prepareDiffHeld(state, tabId, diff, requestedTheme, senderId); }
-    finally { release(); }
+    // One preparation at a time works on a hidden page, and the latest request wins. Two
+    // navigations of one page abort each other, and a result checked against a page that another
+    // request is replacing is rejected as changed. A request that finds the page free starts at
+    // once, in this same turn; one that finds it taken starts when the earlier one has stopped.
+    const request = Symbol('review-preparation');
+    this.reviewRequests.set(tabId, request);
+    const run = () => this.prepareDiffHeld(state, tabId, diff, requestedTheme, senderId,
+      () => this.reviewRequests.get(tabId) === request);
+    const earlier = this.reviewTasks.get(tabId);
+    const task = earlier ? earlier.then(run, run) : run();
+    this.reviewTasks.set(tabId, task);
+    try { return await task; }
+    catch (error) {
+      if (!(error instanceof ReviewPreparationInterrupted)) throw error;
+      return { revision: 0, url: null, themeId: normalizePreviewTheme(requestedTheme), supported: false, interrupted: true };
+    } finally {
+      release();
+      if (this.reviewTasks.get(tabId) === task) { this.reviewTasks.delete(tabId); this.reviewRequests.delete(tabId); }
+    }
   }
   private async prepareDiffHeld(state: WindowState, tabId: string, diff: GitDiff,
-    requestedTheme: PreviewThemeId, senderId: number): Promise<GitDiffPreviewResult> {
+    requestedTheme: PreviewThemeId, senderId: number, latest: () => boolean): Promise<GitDiffPreviewResult> {
+    if (!latest()) throw new ReviewPreparationInterrupted('A later request prepares this Git preview.');
     const previews = this.options.previews;
     const preview = previews.views.get(tabId);
     const themeId = normalizePreviewTheme(requestedTheme);
@@ -153,7 +180,10 @@ export class PreviewRenderer {
     const contents = preview.view.webContents;
     const owned = () => previews.views.get(tabId) === preview
       && preview.ownerWebContentsId === senderId && !contents.isDestroyed();
-    const check = () => { if (!owned()) throw new Error('The Git preview was closed or transferred.'); };
+    const check = () => {
+      if (!owned()) throw new ReviewPreparationInterrupted('The Git preview was closed or transferred.');
+      if (!latest()) throw new ReviewPreparationInterrupted('A later request prepares this Git preview.');
+    };
     // Join an optional initial standby load rather than racing it with an edit.
     const seed = this.reviewSeeds.get(contents);
     if (seed) { await seed; check(); }
@@ -172,7 +202,7 @@ export class PreviewRenderer {
     const checkPreparation = () => {
       check();
       if (contents.getURL() !== currentUrl || this.reviewPages.get(contents) !== page
-        || preview.view.getVisible()) throw new Error('The Git preview changed during preparation.');
+        || preview.view.getVisible()) throw new ReviewPreparationInterrupted('The Git preview changed during preparation.');
     };
     try {
       const cached = this.baselines.get(cacheId, diff.originalText, context);
@@ -242,7 +272,7 @@ export class PreviewRenderer {
         await previews.loadURL(preview.view, url, senderId);
         check();
         if (contents.getURL() !== url || this.reviewPages.get(contents) !== page || preview.view.getVisible()) {
-          throw new Error('The Git preview changed during preparation.');
+          throw new ReviewPreparationInterrupted('The Git preview changed during preparation.');
         }
         previews.markTheme(contents, themeId);
         setImmediate(() => previews.ensureSpare(senderId));

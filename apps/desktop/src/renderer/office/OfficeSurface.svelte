@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, untrack } from 'svelte';
   import type { DocumentSnapshot } from '../../core/document/document';
   import { officeFamily } from '../../core/document/document-profile';
@@ -80,7 +81,7 @@
           onstate: state => { if (!dead) { ready = state.ready; error = state.error ?? ''; } },
           onposition: position => { if (!dead) remember(position); } });
         if (dead) mounted.destroy(); else viewer = mounted;
-      } catch (cause) { if (!dead) error = cause instanceof Error ? cause.message : String(cause); }
+      } catch (cause) { if (!dead) error = errorReason(cause); }
     })();
     return () => { dead = true; themes.disconnect(); window.removeEventListener('setdown:office-find', find); mounted?.destroy(); };
   });

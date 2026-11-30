@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { OfficeFamily } from '../../core/document/document-profile';
 
 /** What the hidden export window's preload exposes; the shell window has no such bridge. */
@@ -35,5 +36,5 @@ export async function startOfficeExport(bridge: OfficeExportBridge): Promise<voi
     // A shell sheet linked while the document was rendering was copied in under this mark.
     for (const style of document.querySelectorAll('style[data-viewer-inlined-stylesheet]')) style.remove();
     bridge.finish();
-  } catch (error) { bridge.finish(error instanceof Error ? error.message : String(error) || 'The document could not be prepared.'); }
+  } catch (error) { bridge.finish(errorReason(error) || 'The document could not be prepared.'); }
 }

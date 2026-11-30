@@ -66,6 +66,10 @@ export class SourceControlController {
   }, 32, 120);
   private readonly preparedPreviews = new Map<string, { diff: GitDiff; revision: number; themeId: PreviewThemeId }>();
   private readonly previewGenerations = new WeakMap<GitDiffTabState, number>();
+  /** Reviews whose readers were given up while off screen. They are prepared again when shown, not before. */
+  private readonly coldTabs = new WeakSet<GitDiffTabState>();
+  /** How many preparations of a tab in a row found their hidden page taken. */
+  private readonly interruptions = new WeakMap<GitDiffTabState, number>();
   private readonly presentation: ReviewPresentation;
   private primeFrame: number | null = null;
   private refreshRequested = false;
@@ -191,7 +195,7 @@ export class SourceControlController {
         tab = this.state.gitDiffTabs.find((candidate) => candidate.history && JSON.stringify(candidate.history) === key);
         if (!tab) { this.state.gitDiffTabs.push(created); tab = this.state.gitDiffTabs.at(-1)!; }
       } catch (error) {
-        if (current()) this.state.error = error instanceof Error ? error.message : String(error);
+        if (current()) this.state.error = failureMessage(error);
         return;
       }
     }
@@ -308,12 +312,16 @@ export class SourceControlController {
       for (const id of this.previewIds(tab)) this.preparedPreviews.delete(id);
       tab.previewId = null; tab.pendingPreviewId = null; tab.previewLoading = false; tab.previewDirty = true;
       this.checkpoints.cancel(tab.id);
+      const shown = this.state.gitDiffActive && this.activeTab()?.id === tab.id;
+      // Both readers of a review are given up together and each sends this notice. Rebuilding
+      // them for a review nobody is looking at would undo the reclamation, twice at once.
+      if (!shown) this.coldTabs.add(tab);
       if (this.activeTab()?.id === tab.id) {
         this.presentation.cancel(); this.copyPreviewState(tab);
         if (message.retry === false) {
           this.showSource(this.readingState(tab).source);
           this.state.error = `${String(message.failure)} View source or switch to rendered view to retry.`;
-        } else this.schedulePreview(tab, 0);
+        } else if (shown) this.schedulePreview(tab, 0);
       }
       return true;
     }
@@ -486,6 +494,7 @@ export class SourceControlController {
 
   private activateTabState(tab: GitDiffTabState): void {
     this.rememberActiveTab();
+    this.coldTabs.delete(tab);
     if (tab.diff && !tab.staged) {
       const effective = this.effectiveDiff(tab.diff);
       if (effective.modifiedText !== tab.diff.modifiedText) {
@@ -557,7 +566,7 @@ export class SourceControlController {
       }
       if (this.renderable(diff) && (tab.previewDirty || !tab.previewId)) this.schedulePreview(tab, 0);
     } catch (error) {
-      if (this.isCurrentLoad(tab, generation)) this.state.error = error instanceof Error ? error.message : String(error);
+      if (this.isCurrentLoad(tab, generation)) this.state.error = failureMessage(error);
     } finally {
       if (this.isCurrentLoad(tab, generation)) {
         tab.loading = false;
@@ -759,6 +768,7 @@ export class SourceControlController {
 
   private async preparePreview(tab: GitDiffTabState): Promise<void> {
     if (!this.tabExists(tab) || tab.previewLoading || (!tab.previewDirty && this.latestPreview(tab))) return;
+    if (this.coldTabs.has(tab)) return;
     const current = tab.diff;
     if (!current || !this.renderable(current)) return;
     const generation = this.previewGenerations.get(tab);
@@ -789,9 +799,16 @@ export class SourceControlController {
       tab.pendingPreviewId = null;
       tab.previewLoading = false;
       const latest = this.latestDiff(tab);
+      const interrupted = rendered.interrupted ? (this.interruptions.get(tab) ?? 0) + 1 : 0;
+      if (interrupted) this.interruptions.set(tab, interrupted); else this.interruptions.delete(tab);
       if (!latest || !sameReviewContent(latest, diff) || requestedTheme !== this.themeId
         || rendered.themeId !== requestedTheme) {
         // An obsolete failure/unsupported result cannot cancel a newer Escape.
+        tab.previewDirty = true;
+      } else if (interrupted) {
+        // The hidden page was taken while it was prepared. This content is not at fault, so it
+        // is prepared again without a word; a page that keeps being taken is a failure like any other.
+        if (interrupted > 2) throw new Error('The rendered comparison could not be prepared. View source or switch to rendered view to retry.');
         tab.previewDirty = true;
       } else if (!rendered.supported) {
         this.options.desktop.destroyPreview(candidateId);
@@ -814,6 +831,7 @@ export class SourceControlController {
       if (tab.previewDirty) this.schedulePreview(tab, 0);
     } catch (error) {
       if (!currentGeneration()) return;
+      this.interruptions.delete(tab);
       this.options.desktop.destroyPreview(candidateId);
       this.preparedPreviews.delete(candidateId);
       if (this.tabExists(tab)) {
@@ -824,7 +842,7 @@ export class SourceControlController {
         const superseded = !!latest && (!sameReviewContent(latest, diff) || requestedTheme !== this.themeId);
         if (this.activeTab()?.id === tab.id) {
           this.copyPreviewState(tab);
-          if (!superseded) this.state.error = error instanceof Error ? error.message : String(error);
+          if (!superseded) this.state.error = failureMessage(error);
         }
         // Never spin on the same failing input. Only a genuinely newer request
         // gets the immediate retry; current failures still require user retry.

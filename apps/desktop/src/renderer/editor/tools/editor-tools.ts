@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import { keys } from '../../shell/shortcut-hint';
 import type * as Monaco from 'monaco-editor';
 import { CopyStore } from '../../../core/editor/copy-store';
@@ -192,7 +193,7 @@ export class EditorTools {
       if (known.has(id)) await this.registry.execute(id, context);
       else { this.valid(context, false); const action = context.editor?.getAction(id); if (!action?.isSupported()) throw Error('This action is no longer available.'); await action.run(); }
       recordRecentCommand(id);
-    } catch (error) { await explain('Command could not run', [error instanceof Error ? error.message : String(error)]); }
+    } catch (error) { await explain('Command could not run', [errorReason(error)]); }
   }
   private valid(context: CommandContext, editing = true): void {
     if (isComposingInput()) throw Error('Text composition is in progress.');

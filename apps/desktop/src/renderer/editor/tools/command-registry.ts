@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import type * as Monaco from 'monaco-editor';
 import { isComposingInput } from '../composition-guard';
 import { captureCommandInputs, type CommandInputs } from './editor-panel';
@@ -35,7 +36,7 @@ export class EditorCommandRegistry {
       this.history.push({ id, title: command.title, time: Date.now(), inputs: captured.inputs }); if (this.history.length > 100) this.history.shift();
       return true;
     } catch (error) {
-      this.messages.push({ time: Date.now(), command: command.title, message: error instanceof Error ? error.message : String(error) });
+      this.messages.push({ time: Date.now(), command: command.title, message: errorReason(error) });
       if (this.messages.length > 100) this.messages.shift();
       throw error;
     }

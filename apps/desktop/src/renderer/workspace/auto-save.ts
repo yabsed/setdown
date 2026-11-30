@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import type { DocumentSnapshot } from '../../protocol/desktop-api';
 import type { DocumentContent as WorkspaceTab } from '../../core/workspace/document-store';
 import type { DesktopPort } from '../ports/desktop-port';
@@ -97,7 +98,7 @@ export class AutoSaveController {
       await acceptSaved(tab, result.document);
       await saved(result.document);
     } catch (error) {
-      this.options.failed?.(tab, `Auto save failed: ${error instanceof Error ? error.message : String(error)}`);
+      this.options.failed?.(tab, `Auto save failed: ${errorReason(error)}`);
     }
   }
 }

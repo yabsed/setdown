@@ -1,3 +1,4 @@
+import { errorReason } from '../../../core/ui/error-reason';
 import type { PreparationPosition, PrimeReviewCommand, RuntimePreparationCommand } from '../../../protocol/preview-preparation';
 import type { PreviewBounds } from '../../../protocol/desktop-api';
 
@@ -43,7 +44,7 @@ export class ReviewPresentation {
       } satisfies RuntimePreparationCommand);
     } catch (error) {
       this.cancel();
-      if (accept()) fail(error instanceof Error ? error.message : String(error));
+      if (accept()) fail(errorReason(error));
     }
   }
 

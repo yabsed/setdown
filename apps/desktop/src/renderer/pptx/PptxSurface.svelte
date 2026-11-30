@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorReason } from '../../core/ui/error-reason';
   import { onMount, tick, untrack } from 'svelte';
   import type { DocumentSnapshot } from '../../core/document/document';
   import type { OfficeReadingPosition, ReadingPosition } from '../../core/reading/reading-position';
@@ -109,7 +110,7 @@
     if (opening) return;
     opening = true;
     try { await pptxSessions.open(tabId); error = ''; }
-    catch (cause) { if (!dead && !pptxSessions.get(tabId)) error = cause instanceof Error ? cause.message : String(cause); }
+    catch (cause) { if (!dead && !pptxSessions.get(tabId)) error = errorReason(cause); }
     finally { opening = false; }
     void sync();
   }

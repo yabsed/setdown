@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import { TabZoom } from '../editor/tab-zoom';
 import { ContentZoomInput } from '../../core/wheel-zoom';
 import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport, AnnotationMode,
@@ -184,7 +185,7 @@ export class PdfRuntime {
         if (this.options.active()) this.resume();
       });
       this.observer.observe(container);
-    } catch (error) { if (!this.dead) this.options.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { if (!this.dead) this.options.error(errorReason(error)); }
   }
   suspend(): void { this.suspended = true; }
   resume(): void {

@@ -29,7 +29,7 @@
   async function loadToolRows() {
     for (const row of documentSupport.current(target)?.toolEnvironments ?? []) {
       try { const found = await documentSupport.current(target)?.toolEnvironment(row.id); if (found) toolRows = { ...toolRows, [row.id]: found }; }
-      catch (reason) { toolRows = { ...toolRows, [row.id]: { ...row, value: '', choices: [], refusal: String(reason instanceof Error ? reason.message : reason) } }; }
+      catch (reason) { toolRows = { ...toolRows, [row.id]: { ...row, value: '', choices: [], refusal: errorReason(reason) } }; }
     }
   }
   $effect(() => { if (toolRowIds) void loadToolRows(); });
@@ -37,7 +37,7 @@
     if (toolBusy) return;
     toolBusy = true; toolNote = ''; error = '';
     try { toolNote = await documentSupport.current(target)?.chooseToolEnvironment(id, choice) ?? ''; await loadToolRows(); }
-    catch (reason) { error = String(reason instanceof Error ? reason.message : reason); }
+    catch (reason) { error = errorReason(reason); }
     finally { toolBusy = false; }
   }
   /** A command of the tool that acts on the project. Its answer, when it has one, is a document

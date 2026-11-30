@@ -1,3 +1,4 @@
+import { errorReason } from '../../core/ui/error-reason';
 import { createMarkdownLink, createMarkdownTable, preferredEol } from '../../core/markdown/markdown-insertions';
 import { emptyTable, insertion, type TableDraft } from './insertion-state.svelte';
 import type { DesktopPort } from '../ports/desktop-port';
@@ -120,7 +121,7 @@ export function createEditorInsertions(context: Context) {
         safeUrl(insertion.linkDestination) ?? insertion.linkDestination, insertion.linkTitle);
       closeLink();
     } catch (error) {
-      insertion.linkError = error instanceof Error ? error.message : String(error);
+      insertion.linkError = errorReason(error);
     }
   }
   async function pickLinkFile() {
@@ -152,7 +153,7 @@ export function createEditorInsertions(context: Context) {
       insertion.linkDestination = result.destination;
       if (!insertion.linkLabel && result.label) insertion.linkLabel = result.label;
     } catch (error) {
-      if (!disposed && linkTarget === target) insertion.linkError = error instanceof Error ? error.message : String(error);
+      if (!disposed && linkTarget === target) insertion.linkError = errorReason(error);
     }
   }
 
