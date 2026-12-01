@@ -24,7 +24,7 @@ import { BrowserFavicons } from './browser-favicons';
 import { declaredIcons } from '../../core/browser/favicon';
 import { BrowserDownloads } from './browser-downloads';
 import { BrowserPdf } from './browser-pdf';
-import { extractReaderArticle, restoreReaderAnchor } from './browser-reader';
+import { extractReaderArticle, holdReaderAnchor, restoreReaderAnchor } from './browser-reader';
 import { readReaderAnchor, type ReaderAnchor } from '../../core/browser/reader-article';
 import { asksEachTime, BrowserPermissions, pageOnly } from './browser-permissions';
 import { BrowserDialogs } from './browser-dialogs';
@@ -1591,7 +1591,15 @@ export class BrowserManager {
     });
     channels.handle('browser:reader-restore', async (state, id: string, anchor: ReaderAnchor) => {
       const entry = this.owned(state.webContentsId, id), valid = readReaderAnchor(anchor);
-      return valid ? restoreReaderAnchor(entry.contents, valid) : false;
+      if (!valid) return false;
+      const restored = await restoreReaderAnchor(entry.contents, valid);
+      // The renderer shows the page next. A conversation page needs the place confirmed then.
+      if (restored) void holdReaderAnchor(entry.contents, valid, () => {
+        if (!this.live(entry) || !entry.view.getVisible()) return null;
+        const { width, height } = entry.view.getBounds();
+        return width > 0 && height > 0 ? { x: Math.round(width / 2), y: Math.round(height / 2) } : null;
+      }).catch(() => {});
+      return restored;
     });
     channels.handle('browser:command', async (state, id: string, command: BrowserCommand) => {
       if (this.dormant.get(id) === state.webContentsId) {

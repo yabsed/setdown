@@ -288,6 +288,58 @@ Extraction mutates a clone only. Extraction and live-page
 restoration share the same block coordinate system; absent semantic structure
 falls back to Readability. This does not bypass an unavailable or blocked page.
 
+**Conversation pages.** A chat with an assistant is a sequence of turns, not one
+article. Readability keeps one candidate and the siblings that score like it: of
+a ChatGPT conversation it kept a single turn (the longest answer, or even a
+prompt), so Reader showed that turn whatever answer the page was showing.
+`core/browser/conversation-reader.ts` is the extraction adapter for
+`chatgpt.com` (`CONVERSATION_HOSTS`): the article is every turn the page holds,
+in page order, under the page's own speaker headings. Real pages inspected on
+2026-12-01 come from two front ends (one address gets either, from visit to
+visit), and both are read:
+
+- signed in and some shared links: `section[data-testid="conversation-turn-N"]`
+  in slots, eight to ten wrappers between a turn and its text, inside a pane
+  that scrolls while the page does not. Only the turns near the view are in
+  the document; the rest are empty slots that hold a height. Reader cannot
+  show those and says where they are ("2 messages here are not loaded on the
+  page.").
+- signed out and most shared links: `ol[data-conversation-transcript] >
+  li[data-message-role]` in a page that scrolls. The speaker heading has only an
+  `aria-label`.
+
+The adapter removes controls, hidden parts, sign-in and advertising cards, and
+keeps a button that holds content (a choice card with its heading and text, a
+picture that opens). The page writes bold, italic and inline code as styled
+spans and shows a prompt's line breaks through `white-space`; the extraction
+asks the live page's style and marks the copy, so Reader gets `strong`, `em`,
+`code` and `br`. Classes, styles, per-word spans and comment marks are dropped,
+which keeps a long conversation well inside the 5 MB a snapshot may be: on the
+pages measured, five loaded turns with 130,000 characters of text went from
+1 MB of markup to 0.2 MB, and a three-answer chat from 251 KB to 7 KB. A
+text-only `div` is a position block on these hosts, as on Namu, so a prompt
+carries the reading position too. A page of the host without turns falls back
+to Readability.
+
+Leaving Reader scrolls the block to its place in whatever scrolls: the page
+first, then the panes around the block from the outermost in
+(`restoration` in `main/browser/browser-reader.ts`), so a page that does not
+scroll itself returns to the place as well. A conversation page that has not
+been scrolled by its reader keeps its own place by its last message and undoes
+a place set by script about a second later (measured on the signed-out front
+end). Once
+the page is shown again, `holdReaderAnchor` sends it a real wheel turned
+sideways by one pixel and sets the place once more; this runs on conversation
+hosts only. The wheel must not scroll the page: a vertical pixel satisfied the
+page too, but on the signed-in front end the page then sometimes ended one
+pixel from where it stood before Reader, and `canScroll: false` scrolls by a
+whole page. `core/browser/conversation-reader.test.ts` covers the article of
+both front ends, and the conversation case in `browser/reader.spec.ts` enters
+Reader from the third answer of a page whose second answer is the longest,
+returns to the first answer in the pane and later to the third, and checks on
+both front ends that the place is still held after the page's own correction
+would have run and that the only wheel the page heard moved nothing vertically.
+
 The three reading-capability scenarios in `test/e2e/browser/*.spec.ts` exercise native
 right-click input and clipboard/Google commands, local Markdown PDF, visible
 Reader search without hidden-page find, the absence of reading-surface buttons,
