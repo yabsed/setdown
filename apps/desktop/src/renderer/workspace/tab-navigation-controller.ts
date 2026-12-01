@@ -89,7 +89,12 @@ export class TabNavigationController {
     void task.then(cleanup, cleanup);
     return task;
   };
-  navigateLocation = (id: string, input: string, historyIndex?: number, selection?: string[]): Promise<boolean> => {
+  /**
+   * `inPlace`: the tab shows another resource of the same visit, as a picture viewer stepping through a
+   * folder does. The step takes the place of the current history entry instead of adding one, so Back still
+   * leaves the folder's pictures in one move, and a preview tab stays a preview tab.
+   */
+  navigateLocation = (id: string, input: string, historyIndex?: number, selection?: string[], inPlace = false): Promise<boolean> => {
     const { desktop, workspace } = this.options;
     const request = Symbol();
     this.navigationRequests.set(id, request);
@@ -224,11 +229,12 @@ export class TabNavigationController {
         replacement.navigation = navigation;
         if (historyIndex === undefined) {
           const visit = this.visit(replacement);
-          if (visit) recordVisit(navigation, visit);
+          if (visit && inPlace && navigation.index >= 0) navigation.entries[navigation.index] = visit;
+          else if (visit) recordVisit(navigation, visit);
         } else navigation.index = historyIndex;
         if (isDocumentTab(replacement) && sharedTextDocument(replacement.document)) workspace.documentStore.attach(replacement);
         workspace.tabs[index] = replacement;
-        if (historyIndex === undefined) workspace.groups.pin(id);
+        if (historyIndex === undefined && !inPlace) workspace.groups.pin(id);
         if (isDocumentTab(replacement)) this.options.restoreDocumentTab(replacement);
         this.options.render();
         if (active) await this.options.activate(id, 'document', true);

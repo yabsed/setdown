@@ -1,4 +1,5 @@
 import { installImageEditIpc } from '../documents/image-edit-ipc';
+import { installImageViewIpc } from '../documents/image-view-ipc';
 import { installOfficeEditIpc } from '../documents/office-edit-ipc';
 import { installEditorToolsIpc } from '../editor/editor-tools-ipc';
 import { installNotebookIpc } from '../notebook/notebook-ipc';
@@ -72,6 +73,7 @@ export function installIpc(options: Options): void {
   installEditorToolsIpc(options.channels);
   installNotebookIpc(options.channels, options.browsers);
   installImageEditIpc(options.channels, options.documents);
+  installImageViewIpc(options.channels, options.projects.files, options.projects.clipboard);
   installOfficeEditIpc(options.channels, options.documents);
   const { channels, documents, previews, projects, renderer, themes, transfers, autoSave, markdownWordWrap } = options;
   channels.handle('browser:reader-export', (state, id: string, format: unknown) => {

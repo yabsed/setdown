@@ -4,7 +4,7 @@
  * the same keys are written the same way wherever they are named.
  */
 export function shortcutLabel(accelerator: string, mac = false): string {
-  return accelerator.replace(/CmdOrCtrl|CommandOrControl/g, mac ? '⌘' : 'Ctrl').replace(/\+Plus$/, '++');
+  return accelerator.replace(/CmdOrCtrl|CommandOrControl/g, mac ? '⌘' : 'Ctrl').replace(/(^|\+)Plus$/, '$1+');
 }
 
 /** A tooltip: what the control does, then the keys that do the same. */

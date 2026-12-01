@@ -9,8 +9,9 @@ export type PdfReadingPosition = {
   kind: 'pdf'; page: number; left: number; top: number;
   zoom: number | 'page-width' | 'page-fit' | 'auto'; rotation: number;
 };
+/** `mirror`: the picture is flipped left to right before `rotation` turns it (core/image/image-orientation.ts). */
 export type ImageReadingPosition = {
-  kind: 'image'; zoom: number | 'fit' | 'fit-width'; rotation: number; centerX: number; centerY: number;
+  kind: 'image'; zoom: number | 'fit' | 'fill' | 'fit-width'; rotation: number; mirror?: boolean; centerX: number; centerY: number;
 };
 export type VideoReadingPosition = {
   kind: 'video'; time: number;
@@ -37,7 +38,8 @@ export function validReadingRecord(value: unknown): value is ReadingRecord {
     && Number.isFinite(p.left) && p.left >= 0 && p.left <= 1
     && (p.sheet === undefined || (Number.isInteger(p.sheet) && p.sheet >= 0 && p.sheet <= 100_000));
   if (p.kind === 'image') return [0, 90, 180, 270].includes(p.rotation)
-    && (p.zoom === 'fit' || p.zoom === 'fit-width' || (typeof p.zoom === 'number' && Number.isFinite(p.zoom) && p.zoom >= .1 && p.zoom <= 10))
+    && (p.mirror === undefined || typeof p.mirror === 'boolean')
+    && (p.zoom === 'fit' || p.zoom === 'fill' || p.zoom === 'fit-width' || (typeof p.zoom === 'number' && Number.isFinite(p.zoom) && p.zoom >= .1 && p.zoom <= 10))
     && Number.isFinite(p.centerX) && p.centerX >= 0 && p.centerX <= 1
     && Number.isFinite(p.centerY) && p.centerY >= 0 && p.centerY <= 1;
   if (p.kind === 'pdf') return Number.isInteger(p.page) && p.page >= 1 && p.page <= 1_000_000

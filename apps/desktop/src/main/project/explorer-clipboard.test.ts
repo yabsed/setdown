@@ -48,6 +48,26 @@ test('a copy names its files for other applications; a Cut offers them only as a
   expect(memory.items[0].types).toContain(raw('text/uri-list'));
   expect(memory.items[0].types).not.toContain(raw('x-special/gnome-copied-files'));
 });
+test('a copied picture offers its pixels beside the file and no path as text; a turned picture offers pixels alone', async () => {
+  const store = new ExplorerClipboardStore(), raw = (format: string) => `electron application/osclipboard;format="${format}"`;
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const bytes = async (format: string) => new Uint8Array(await (await memory.items[0].getType(format)).arrayBuffer());
+  await store.write(['/photos/a b.jpg'], false, { png });
+  expect(await bytes('image/png')).toEqual(png);
+  expect((await memory.items[0].getType('image/png')).type).toBe('image/png');
+  expect(memory.items[0].types).not.toContain('text/plain');
+  expect(memory.items[0].types).not.toContain('image/svg+xml');
+  expect(await (await memory.items[0].getType(raw('text/uri-list'))).text()).toBe('file:///photos/a%20b.jpg');
+  expect(await (await memory.items[0].getType(raw('x-special/gnome-copied-files'))).text()).toBe('copy\nfile:///photos/a%20b.jpg');
+  // Setdown's own Paste still takes the file: its name and format survive.
+  expect(await store.read()).toEqual({ paths: ['/photos/a b.jpg'], cut: false });
+  await store.write(['/art/logo.svg'], false, { png, svg: '<svg/>' });
+  expect(await (await memory.items[0].getType('image/svg+xml')).text()).toBe('<svg/>');
+  await store.writePicture({ png });
+  expect(memory.items[0].types).toEqual(['image/png']);
+  expect(await store.read()).toEqual({ paths: [], cut: false, image: true });
+  expect((await store.image())?.bytes).toEqual(png);
+});
 test('only committed moves consume Cut and another copy of the same paths has a different identity', async () => {
   const store = new ExplorerClipboardStore(); await store.write(['/a', '/b'], true);
   const first = (await store.snapshot())!;

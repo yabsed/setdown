@@ -16,7 +16,10 @@ export function webPdfMedia(tab: WorkspaceTab, positions: Record<string, PdfRead
 /** The surface of a Word document or a presentation shows a workspace-owned editing session, which follows saves and
  * reloads itself; remounting it for a new disk version would drop the caret and repaint every page on each save. */
 export const mediaKey = (tab: Pick<MediaInput, 'id' | 'document' | 'remote'>): string =>
-  JSON.stringify([tab.id, tab.document.kind, tab.document.path, officeEditorOf(tab.document) ?? tab.document.diskVersion, tab.remote]);
+  // The picture viewer steps through a folder inside one tab and reloads a changed file in place: its
+  // surface belongs to the tab, and keeps its zoom mode, full screen and slideshow across pictures.
+  tab.document.kind === 'image' ? JSON.stringify([tab.id, 'image'])
+    : JSON.stringify([tab.id, tab.document.kind, tab.document.path, officeEditorOf(tab.document) ?? tab.document.diskVersion, tab.remote]);
 
 /** Keep only visited, current-version surfaces. Eviction unmounts their resources. */
 export class MediaCache {
@@ -27,9 +30,12 @@ export class MediaCache {
   sync(tabs: readonly MediaInput[], activeId: string | null, visibleIds: string[] = []): MediaTab[] {
     const previous = this.entries;
     const current = new Map(tabs.filter((tab) => tab.document.kind).map((tab) => [tab.id, tab]));
-    this.entries = this.entries.filter((entry) => {
+    this.entries = this.entries.flatMap((entry) => {
       const tab = current.get(entry.id);
-      return tab && mediaKey(tab) === entry.key;
+      if (!tab || mediaKey(tab) !== entry.key) return [];
+      // The picture viewer is handed the tab's new picture (or new version), with that picture's own saved position.
+      return tab.document.kind !== 'image' || entry.document === tab.document ? [entry]
+        : [{ ...entry, document: tab.document, position: tab.readingPosition }];
     });
     for (const id of new Set([...visibleIds, ...(activeId ? [activeId] : [])])) {
       const active = current.get(id);

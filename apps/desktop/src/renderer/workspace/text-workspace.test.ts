@@ -609,6 +609,32 @@ test('Explorer preview replacement retains its file history and Back keeps the p
   assert.equal(f.workspace.activeDocument!.document.path, '/project/second.txt');
 });
 
+test('a step in place takes over the current history entry and keeps a preview tab a preview tab', async () => {
+  const f = fixture();
+  await f.controller.show(snapshot('/project/keep.txt'));
+  await previewOpen(f.controller, snapshot('/album/before.txt'));
+  const id = f.workspace.activeId!;
+  await previewOpen(f.controller, snapshot('/album/a.txt'));
+  // A picture viewer stepping through its folder: each step replaces the tab's file, not its history.
+  assert.equal(await f.controller.navigateLocation(id, '/album/b.txt', undefined, undefined, true), true);
+  assert.equal(await f.controller.navigateLocation(id, '/album/c.txt', undefined, undefined, true), true);
+  assert.equal(f.workspace.activeDocument!.document.path, '/album/c.txt');
+  assert.equal(f.workspace.activeId, id);
+  assert.equal(f.workspace.groups.focused.previewId, id);
+  assert.equal(f.controller.canGoForward(id), false);
+  // Back leaves the folder's pictures in one move, and Forward returns to the last one shown.
+  await f.controller.navigateHistory(id, -1);
+  assert.equal(f.workspace.activeDocument!.document.path, '/album/before.txt');
+  await f.controller.navigateHistory(id, 1);
+  assert.equal(f.workspace.activeDocument!.document.path, '/album/c.txt');
+  assert.equal(f.controller.canGoForward(id), false);
+  // An address typed into the tab is a visit of its own, and makes the tab the user's.
+  assert.equal(await f.controller.navigateLocation(id, '/album/d.txt'), true);
+  assert.equal(f.workspace.groups.focused.previewId, null);
+  await f.controller.navigateHistory(id, -1);
+  assert.equal(f.workspace.activeDocument!.document.path, '/album/c.txt');
+});
+
 test('file and web history round-trips restore native history and preserve file reading positions', async () => {
   const f = fixture();
   await f.controller.show(snapshot('/project/start.txt'));

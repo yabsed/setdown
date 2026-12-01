@@ -3,8 +3,10 @@ import path from 'node:path';
 import type { WebContents } from 'electron';
 import { readReaderSnapshot, type ReaderAnchor, type ReaderSnapshot } from '../../core/browser/reader-article';
 import { namuArticleRoot, readerBlocks, removeNamuSvg } from '../../core/browser/namu-reader';
-import { CONVERSATION_HOSTS, conversationArticleRoot, conversationGaps, conversationTurns, isConversationHost, markConversationInline, READER_LINES } from '../../core/browser/conversation-reader';
+import { CONVERSATION_HOSTS, conversationArticleRoot, conversationExchange, conversationMisses, conversationPieces, conversationSpeakers, conversationTurns, isConversationHost, stampConversation } from '../../core/browser/conversation-reader';
+import { conversationMessages, loadConversation, locateMessages } from '../../core/browser/conversation-data';
 import { carryMath } from '../../core/browser/reader-math';
+import { fillConversation } from './conversation-markdown';
 import { GOLDEN_TOP_RATIO } from '../../core/preview/viewport-anchor';
 
 /** Block-level candidates that can carry a reading position. The ordinal of an
@@ -25,32 +27,69 @@ function readabilitySource(): Promise<string> {
   return library;
 }
 
-const extraction = `(function () {
+const extraction = `(async function () {
   try {
     var BLOCKS = ${JSON.stringify(BLOCKS)};
     var doc = document;
     var namu = ${NAMU};
-    // A conversation is read turn by turn (core/browser/conversation-reader.ts); none on the host's other pages.
-    var turns = !namu && ${CONVERSATION} ? (${conversationTurns.toString()})(doc) : [];
     var leaf = namu || ${CONVERSATION};
     var getBlocks = ${readerBlocks.toString()};
     var vh = window.innerHeight || 1;
     var golden = vh * ${GOLDEN_TOP_RATIO};
+    // Of a conversation Reader shows the turns the page shows (core/browser/conversation-reader.ts);
+    // the host's other pages have no turns.
+    var exchange = [], roles, stored, placed, pieces = false;
+    // The conversation as ChatGPT stores it: asked for at most once, and only where the page's own markup
+    // does not say enough (core/browser/conversation-data.ts). It may not take longer than a reader waits.
+    var conversation = function () {
+      stored = stored || Promise.race([(${loadConversation.toString()})(), new Promise(function (done) { setTimeout(done, 4000, null); })])
+        .then(function (data) { return (${conversationMessages.toString()})(data); }).catch(function () { return []; });
+      return stored;
+    };
+    var locate = ${locateMessages.toString()};
+    if (!namu && ${CONVERSATION}) try {
+      var turnsBy = ${conversationTurns.toString()}, speakers = ${conversationSpeakers.toString()};
+      var shown = ${conversationExchange.toString()}, misses = ${conversationMisses.toString()};
+      var turns = [];
+      // One way of finding the turns is taken when it accounts for the text on the reading line.
+      var take = function (list, who) {
+        if (!list.length || misses(list, golden)) return false;
+        var part = shown(list, vh, who);
+        if (!part.length) return false;
+        turns = list; roles = who; exchange = part;
+        return true;
+      };
+      var named = turnsBy(doc, 'names'), spoken = [], located = [], told = new Map();
+      var found = take(named, speakers(named));
+      if (!found) { spoken = turnsBy(doc, 'headings'); found = take(spoken, speakers(spoken)); }
+      if (!found) {
+        var known = await conversation();
+        placed = known.length ? locate(doc, known) : [];
+        placed.forEach(function (turn, index) { if (turn && !told.has(turn)) { told.set(turn, known[index].role); located.push(turn); } });
+        found = take(located, told);
+      }
+      // A conversation's address, and nothing says what its turns are: the pieces of what the window shows.
+      if (!found && /^\\/(?:share|c|g)\\//.test(location.pathname)) {
+        var parts = (${conversationPieces.toString()})(doc, vh), part = parts.length ? shown(parts, vh) : [];
+        if (part.length) { turns = parts; roles = new Map(); exchange = part; pieces = found = true; }
+      }
+      // The reading line stands on something no way accounts for: what the page's own turns give.
+      if (!found) {
+        var first = named.length ? named : spoken.length ? spoken : located;
+        turns = first; roles = first === located ? told : speakers(first); exchange = shown(first, vh, roles);
+      }
+    } catch (_) { exchange = []; }
     var blocks = getBlocks(doc, leaf, BLOCKS);
     var clone = doc.cloneNode(true);
+    // The copy has no style to ask. What the page shows of those turns is written on it from the page,
+    // while the copy still holds the same elements in the same order.
+    if (exchange.length) try { (${stampConversation.toString()})(doc, clone, exchange, roles, pieces); } catch (_) {}
     var base = clone.querySelector('base');
     if (!base) { base = clone.createElement('base'); clone.head && clone.head.prepend(base); }
     if (base) base.setAttribute('href', doc.baseURI);
     var copies = getBlocks(clone, leaf, BLOCKS);
     copies.forEach(function (el, index) {
       el.setAttribute('data-setdown-block', String(index));
-    });
-    // The copy has no style to ask. What a turn shows by style alone is marked from the page, before the copy
-    // changes: text set apart as bold, italic or code, and a block whose line breaks the page shows.
-    if (turns.length) try { (${markConversationInline.toString()})(doc, clone); } catch (_) {}
-    if (turns.length) blocks.forEach(function (el, index) {
-      if (copies[index] && el.tagName !== 'PRE' && el.textContent.indexOf('\\n') >= 0 && !el.closest('pre')
-        && turns.some(function (turn) { return turn.contains(el); }) && /pre|break-spaces/.test(getComputedStyle(el).whiteSpace)) copies[index].setAttribute(${JSON.stringify(READER_LINES)}, '');
     });
     // One copy of each formula, as its TeX or its MathML, before either extraction path reads the text.
     // MathJax 3 keeps the TeX only in its own list of what it drew; the stamped blocks are not touched.
@@ -68,7 +107,33 @@ const extraction = `(function () {
     // snapshots agree, while the live page and its block ordinals stay intact.
     if (namu) (${removeNamuSvg.toString()})(clone);
     var namuRoot = namu ? (${namuArticleRoot.toString()})(clone) : null;
-    var talkRoot = turns.length ? (${conversationArticleRoot.toString()})(clone, (${conversationGaps.toString()})(turns)) : null;
+    var talkRoot = exchange.length ? (${conversationArticleRoot.toString()})(clone) : null;
+    // A turn that is on the screen and has no body in the copy (drawn where a copy does not reach) gets the
+    // text ChatGPT stores for it: the message after the one its question draws, or before the one its answer draws.
+    var fills = [];
+    if (talkRoot && talkRoot.children.length === exchange.length) try {
+      var bare = function (node) { return ((node && node.textContent) || '').replace(/[\s\u00a0]/g, '').length; };
+      var hollow = [];
+      Array.prototype.forEach.call(talkRoot.children, function (section, index) {
+        var heading = section.firstElementChild && /^H[1-6]$/.test(section.firstElementChild.tagName) ? section.firstElementChild : null;
+        if (bare(section) - bare(heading) < 2 && !section.querySelector('img,picture,svg,canvas,video,table,pre,math,[data-setdown-math]')) hollow.push(index);
+      });
+      if (hollow.length) {
+        var texts = await conversation();
+        placed = placed || (texts.length ? locate(doc, texts) : []);
+        var messageOf = function (turn) { return turn ? placed.findIndex(function (el) { return !!el && (el === turn || turn.contains(el) || el.contains(turn)); }) : -1; };
+        hollow.forEach(function (index) {
+          var own = messageOf(exchange[index]), before = messageOf(exchange[index - 1]), after = messageOf(exchange[index + 1]);
+          var at = own >= 0 ? own : before >= 0 ? before + 1 : after >= 0 ? after - 1 : -1;
+          // Nothing around it is found by text either (one-word prompts): a page that holds every message holds them in order.
+          if (at < 0 && turns && turns.length === texts.length) at = turns.indexOf(exchange[index]);
+          if (!texts[at] || (own < 0 && placed[at] && placed[at] !== exchange[index])) return;
+          var slot = clone.createElement('div');
+          slot.setAttribute('data-setdown-fill', String(fills.length));
+          talkRoot.children[index].append(slot); fills.push(texts[at].text + (texts[at].sources ? '\\n\\n' + texts[at].sources.trim() : ''));
+        });
+      }
+    } catch (_) {}
     var ownRoot = namuRoot || talkRoot;
     if (ownRoot) ownRoot.querySelectorAll('a[href],img').forEach(function (el) {
       var key = el.tagName === 'IMG' ? 'src' : 'href'; var value = el.getAttribute(key);
@@ -116,6 +181,8 @@ const extraction = `(function () {
       siteName: article.siteName || null,
       content: article.content,
       anchor: anchorInfo,
+      turns: exchange.length,
+      fills: fills,
     };
   } catch (error) { return null; }
 })()`;
@@ -133,10 +200,14 @@ function restoration(anchor: ReaderAnchor): string {
         el = blocks.find(function (b) { return norm(b.textContent).indexOf(wanted) === 0; })
           || blocks.find(function (b) { return norm(b.textContent).indexOf(wanted) >= 0; }) || el;
       }
+      // A page that keeps its window from scrolling (an application: one of its panes scrolls) can still be
+      // scrolled by a script, where something of it reaches below the window. Its reader could not scroll it back.
+      var rootFlow = getComputedStyle(document.documentElement).overflowY;
+      var held = /hidden|clip/.test(rootFlow === 'visible' && document.body ? getComputedStyle(document.body).overflowY : rootFlow);
       if (el) {
         var place = target.yRatio * vh;
         var top = el.getBoundingClientRect().top + window.scrollY - place;
-        window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+        if (!held) window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
         // An application's page does not scroll itself: one of its panes does (a conversation, a mail).
         // The panes around the block take the distance the page could not, the outermost first.
         var panes = [];
@@ -151,7 +222,7 @@ function restoration(anchor: ReaderAnchor): string {
         return true;
       }
       var max = Math.max(0, document.documentElement.scrollHeight - vh);
-      window.scrollTo(0, target.scrollRatio * max);
+      if (!held) window.scrollTo(0, target.scrollRatio * max);
       return false;
     } catch (error) { return false; }
   })(${JSON.stringify(anchor)})`;
@@ -164,13 +235,41 @@ function bounded<T>(task: Promise<T>, fallback: T, timeout = 10_000): Promise<T>
   ]);
 }
 
+/**
+ * `SETDOWN_READER_DUMP=<directory>`: keep what Reader read and what it made of it, for a page that Reader
+ * shows wrongly and that cannot be opened elsewhere (a signed-in session). Three files per extraction: the
+ * page's main part as markup, the article, and what the markup alone does not tell (how each heading and
+ * each turn is drawn). Nothing is written without the variable.
+ */
+const describePage = `(function () {
+  var main = document.querySelector('main, [role="main"]') || document.body;
+  var words = function (el) { return (el.textContent || '').replace(/\\s+/g, ' ').trim(); };
+  var drawn = function (el) { var s = getComputedStyle(el), r = el.getBoundingClientRect();
+    return { tag: el.tagName.toLowerCase(), text: words(el).slice(0, 40), chars: words(el).length, shown: (el.innerText || '').replace(/\\s/g, '').length, label: el.getAttribute('aria-label'),
+      position: s.position, overflow: s.overflow, width: s.width, height: s.height, display: s.display, visibility: s.visibility, top: Math.round(r.top), box: Math.round(r.width) + 'x' + Math.round(r.height),
+      names: Array.prototype.map.call(el.attributes, function (a) { return a.name; }).join(' ') }; };
+  return { url: location.href, view: innerWidth + 'x' + innerHeight, markup: main.outerHTML,
+    headings: Array.prototype.map.call(main.querySelectorAll('h1,h2,h3,h4,h5,h6'), drawn).slice(0, 400),
+    named: Array.prototype.map.call(document.querySelectorAll('[data-testid^="conversation-turn-"], [data-message-role], [data-message-author-role], [data-turn]'), drawn).slice(0, 400) };
+})()`;
+async function dumpReaderPage(directory: string, contents: WebContents, raw: unknown): Promise<void> {
+  const seen = await bounded<Record<string, unknown> | null>(contents.mainFrame.executeJavaScript(describePage) as Promise<Record<string, unknown> | null>, null, 5_000);
+  const name = path.join(directory, `reader-${new Date().toISOString().replace(/[:.]/g, '-')}`), made = (raw ?? {}) as Record<string, unknown>;
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(`${name}-page.html`, typeof seen?.markup === 'string' ? seen.markup : '');
+  await fs.writeFile(`${name}-article.html`, typeof made.content === 'string' ? made.content : '');
+  await fs.writeFile(`${name}-facts.json`, JSON.stringify({ ...seen, markup: undefined, article: raw ? { ...made, content: undefined } : null }, null, 1));
+}
+
 /** Run Readability over a clone of the live page. The page itself is not
  * mutated, navigated, or reloaded; returning from reader mode is instant. */
 export async function extractReaderArticle(contents: WebContents): Promise<ReaderSnapshot | null> {
   const source = await readabilitySource().catch(() => null);
   if (!source || contents.isDestroyed()) return null;
   const url = contents.getURL();
-  const raw = await bounded(contents.mainFrame.executeJavaScript(`${source}\n;${extraction}`), null);
+  const raw = await bounded<Record<string, unknown> | null>(contents.mainFrame.executeJavaScript(`${source}\n;${extraction}`) as Promise<Record<string, unknown> | null>, null);
+  if (raw && typeof raw.content === 'string') raw.content = fillConversation(raw.content, raw.fills);
+  if (process.env.SETDOWN_READER_DUMP && !contents.isDestroyed()) await dumpReaderPage(process.env.SETDOWN_READER_DUMP, contents, raw).catch(() => {});
   return readReaderSnapshot(raw, url);
 }
 

@@ -141,7 +141,7 @@ export function thumbnailCandidates(file: string, cache = process.env.XDG_CACHE_
   return ['large', 'x-large', 'normal', 'xx-large'].map(size => path.join(cache, 'thumbnails', size, name));
 }
 
-const IMAGE = /\.(png|jpe?g|webp|gif|avif|tiff?|svg|bmp|heic)$/i;
+const IMAGE = /\.(a?png|jpe?g|jfif|webp|gif|avif|tiff?|svg|bmp|heic)$/i;
 const thumbnails = new Map<string, string | null>();
 let active = 0;
 const waiting: (() => void)[] = [];

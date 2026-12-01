@@ -1,6 +1,6 @@
 declare module 'markdown-it' {
   export default class MarkdownIt {
-    constructor(options?: { html?: boolean });
+    constructor(options?: { html?: boolean; linkify?: boolean });
     render(source: string, env?: object): string;
     parse(source: string, env: object): unknown[];
     helpers: {

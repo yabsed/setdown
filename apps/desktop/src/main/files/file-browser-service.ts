@@ -9,7 +9,7 @@ import { listVolumes } from './desktop-integration';
 import { FileSearch } from './file-search';
 import type { ProjectEntryKind } from '../../protocol/desktop-api';
 import { canonicalPath, isInside } from '../documents/file-system';
-import type { ExplorerClipboardStore } from '../project/explorer-clipboard';
+import type { ClipboardPicture, ExplorerClipboardStore } from '../project/explorer-clipboard';
 import { ExplorerService } from '../project/explorer-service';
 import { ensureMissing, moveExclusive } from '../project/file-transfer';
 import type { ProjectPaths } from '../project/project-paths';
@@ -225,14 +225,14 @@ export class FileBrowserService {
     return 'move';
   }
 
-  async setClipboard(paths: string[], cut: boolean) {
+  async setClipboard(paths: string[], cut: boolean, picture?: ClipboardPicture) {
     if (!Array.isArray(paths) || !paths.length || paths.length > 10000) throw new Error('Select files or folders first.');
     const entries = [...new Set(paths.map(candidate => this.paths.entry(undefined, candidate)))];
     for (const entry of entries) {
       if (entry === path.parse(entry).root) throw new Error('A filesystem root cannot be copied or moved.');
       await fs.lstat(entry);
     }
-    return this.options.clipboard.write(entries, cut === true);
+    return this.options.clipboard.write(entries, cut === true, picture);
   }
   paste = (state: WindowState, target: string, conflict?: ExplorerTransfer['conflict']) => this.options.clipboard.paste(this.operations, state, target, conflict);
 

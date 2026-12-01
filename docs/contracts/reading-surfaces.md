@@ -293,38 +293,87 @@ article. Readability keeps one candidate and the siblings that score like it: of
 a ChatGPT conversation it kept a single turn (the longest answer, or even a
 prompt), so Reader showed that turn whatever answer the page was showing.
 `core/browser/conversation-reader.ts` is the extraction adapter for
-`chatgpt.com` (`CONVERSATION_HOSTS`): the article is every turn the page holds,
-in page order, under the page's own speaker headings. Real pages inspected on
-2026-12-01 come from two front ends (one address gets either, from visit to
-visit), and both are read:
+`chatgpt.com` (`CONVERSATION_HOSTS`). Reader shows what the page shows:
 
-- signed in and some shared links: `section[data-testid="conversation-turn-N"]`
-  in slots, eight to ten wrappers between a turn and its text, inside a pane
-  that scrolls while the page does not. Only the turns near the view are in
-  the document; the rest are empty slots that hold a height. Reader cannot
-  show those and says where they are ("2 messages here are not loaded on the
-  page.").
-- signed out and most shared links: `ol[data-conversation-transcript] >
-  li[data-message-role]` in a page that scrolls. The speaker heading has only an
-  `aria-label`.
+- **Which turns.** Every turn of which the window shows at least a line, found by
+  hit testing down the conversation's column, so what stands under the page's
+  header or message box does not count. An answer comes with the question before
+  it and a question with its answer. A window often holds the end of one answer,
+  the next question and the start of its answer; Reader then has both exchanges
+  and opens at the block on the reading line. Turns outside the window are not
+  in the article, whether the page has loaded them or not. (The first design put
+  the whole conversation in the article; a turn was then lost wherever the
+  adapter misjudged its markup, and the reader could not tell.)
+- **What a turn is.** ChatGPT serves several front ends and changes them often.
+  Asked in this order: the markup names seen on real pages on 2026-12-01
+  (`section[data-testid="conversation-turn-N"]` in a pane that scrolls, and
+  `ol[data-conversation-transcript] > li[data-message-role]` in a page that
+  scrolls); then the heading before each turn that says who speaks and that only
+  a screen reader gets, which every front end seen has; then the conversation
+  ChatGPT itself stores (below), whose messages are looked for on the page by
+  their text alone; then, on a conversation's address (`/c/`, `/share/`, `/g/`),
+  the pieces of what the window shows (`conversationPieces`): the largest
+  element down the middle of the page that holds no box to type in, cut at the
+  first level where several elements with something to read stand one after
+  another. Those are the turns where the page keeps them in one list, and
+  otherwise the whole conversation in one piece, with every speaker heading it
+  holds and without the marks of a list the page does not draw. Readability is
+  left for pages of the host that are no conversation.
+- **Each way is held to the window** (`conversationMisses`): turns that leave
+  out the text on the reading line, while that text stands among them, are some
+  of the page's turns and not all, and the next way is asked. A page that names
+  only its questions would otherwise show a question for the answer in view.
+  (Recorded 2026-12-01: a signed-in page none of whose names matched fell back
+  to Readability, and Reader held the first answer while the page stood on the
+  third. The installed build reproduces it on the same page with its names
+  removed.)
+- **Who speaks**, where no attribute says so: the two kinds of speaker heading
+  (`conversationSpeakers`). The one that holds the assistant's name is the
+  assistant's; where that does not tell them apart, the one whose turns say more.
+- **What belongs to a turn** is decided by what the page shows, asked of the
+  live page's style and written on the copy (`stampConversation`): parts that are
+  not rendered or are clipped to a pixel go, and bold, italic and inline code,
+  which the page writes as styled spans, become `strong`, `em` and `code`; a
+  prompt's typed line breaks become `br`. Controls and decorations are dropped
+  only while they are a small part of the turn, so a turn written inside
+  pressable elements is kept as text. A button that holds content stays (a
+  choice card, a picture that opens); the name of a source inside a line stays
+  in that line as `cite`. Short cells the page draws side by side on one line
+  are one line (the name of a chart's bar and its value, joined by ` · `): in a
+  copy without the layout each would be a paragraph. Until the signed-out front end has drawn an answer it
+  holds it as markup in a `noscript` element: that markup is the answer.
+- **The stored conversation** (`core/browser/conversation-data.ts`; how it is
+  fetched and which records are messages follow pionxzh/chatgpt-exporter, MIT).
+  It is asked of the page's own origin, with the session's own token, at most
+  once per page state, and only in two cases: no turn was found by name or
+  heading, or a turn on the screen has no body in the copy (drawn where a copy
+  does not reach). In the first case its messages give the turns and who speaks;
+  the markup still comes from the page, so tables, formulas and cards stay as
+  drawn. In the second the turn's body is rendered from the Markdown ChatGPT
+  stores (`main/browser/conversation-markdown.ts`), with the answer's sources as
+  a list of links. A conversation runs to megabytes (2.7 MB for 28 messages
+  measured), which is why it is not asked for on every entry; the request may
+  take four seconds at most. One that could not be read is not asked for again
+  for a minute, or until the page changes.
 
-The adapter removes controls, hidden parts, sign-in and advertising cards, and
-keeps a button that holds content (a choice card with its heading and text, a
-picture that opens). The page writes bold, italic and inline code as styled
-spans and shows a prompt's line breaks through `white-space`; the extraction
-asks the live page's style and marks the copy, so Reader gets `strong`, `em`,
-`code` and `br`. Classes, styles, per-word spans and comment marks are dropped,
-which keeps a long conversation well inside the 5 MB a snapshot may be: on the
-pages measured, five loaded turns with 130,000 characters of text went from
-1 MB of markup to 0.2 MB, and a three-answer chat from 251 KB to 7 KB. A
-text-only `div` is a position block on these hosts, as on Namu, so a prompt
-carries the reading position too. A page of the host without turns falls back
-to Readability.
+Classes, styles, per-word spans and comment marks are dropped. A text-only `div`
+is a position block on these hosts, as on Namu, so a prompt carries the reading
+position too.
 
 Leaving Reader scrolls the block to its place in whatever scrolls: the page
 first, then the panes around the block from the outermost in
 (`restoration` in `main/browser/browser-reader.ts`), so a page that does not
-scroll itself returns to the place as well. A conversation page that has not
+scroll itself returns to the place as well. A page whose window is kept from
+scrolling (`overflow: hidden` on the root) is not scrolled by script either,
+though something of it may reach below the window: its reader could not scroll
+it back.
+
+Reader remembers a new place only once its reader has scrolled. A scroll that
+follows a change of the article's height before that (a picture that learns its
+size, a font that arrives) is the layout's: Reader sets its place again, and
+leaving returns the page to where it stood. Taken for the reader's scrolling,
+it returned a page that stood at its end to an earlier paragraph (measured on a
+real conversation, 267 pixels). A conversation page that has not
 been scrolled by its reader keeps its own place by its last message and undoes
 a place set by script about a second later (measured on the signed-out front
 end). Once
@@ -333,12 +382,28 @@ sideways by one pixel and sets the place once more; this runs on conversation
 hosts only. The wheel must not scroll the page: a vertical pixel satisfied the
 page too, but on the signed-in front end the page then sometimes ended one
 pixel from where it stood before Reader, and `canScroll: false` scrolls by a
-whole page. `core/browser/conversation-reader.test.ts` covers the article of
-both front ends, and the conversation case in `browser/reader.spec.ts` enters
-Reader from the third answer of a page whose second answer is the longest,
-returns to the first answer in the pane and later to the third, and checks on
-both front ends that the place is still held after the page's own correction
-would have run and that the only wheel the page heard moved nothing vertically.
+whole page.
+
+`core/browser/conversation-reader.test.ts` covers the article of each front end
+(named, named otherwise, and without names), `conversation-data.test.ts` the
+stored conversation and finding its messages on a page whose markup says
+nothing. In `browser/reader.spec.ts` the conversation case enters Reader from
+the third answer of a page whose second answer is the longest and expects the
+third exchange alone, enters again where the window holds two answers and
+expects both, returns to a paragraph in the pane each time, and checks on both
+front ends that the place is still held after the page's own correction would
+have run and that the only wheel the page heard moved nothing vertically. The
+case after it serves a page without names or speaker headings and a page whose
+last answer is drawn inside a closed shadow root, and expects the right
+exchange, the requests made (one per page state) and the answer's text. The
+third case is the recording's: a page with names this code does not know is
+entered from its third, first and second answer and must show that answer each
+time; then a page that names only its questions, a page with no name, no
+heading and no stored conversation, and one whose turns are items of a list
+beside a notice, which must hold what the window shows and ask the site no
+more than once. On the first of these a chart's bars must each be one line; on
+the last the article is made taller above the place before leaving, and the
+page must still return to the paragraph it stood on.
 
 The three reading-capability scenarios in `test/e2e/browser/*.spec.ts` exercise native
 right-click input and clipboard/Google commands, local Markdown PDF, visible

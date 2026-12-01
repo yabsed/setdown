@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { mkdtemp, mkdir, open, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_IMAGE_BYTES, readImageBytes, readImageMetadata } from './image-file';
+import { MAX_IMAGE_BYTES, readImageBytes, readImageFile, readImageMetadata } from './image-file';
 import { IMAGE_EXTENSIONS, documentProfile, documentSurface, isOpenableDocument, imageMimeType } from '../../core/document/document-profile';
 import { applyTextRevision, isDirty } from '../../core/document/document-state';
 import { prepareDocumentSave } from '../../core/document/document-save';
@@ -32,6 +32,11 @@ it('reads exact-version regular images with a size bound and rejects text writes
     expect(() => prepareDocumentSave(document, '', file)).toThrow('read-only');
     await writeFile(file, source + ' ');
     await expect(readImageBytes(file, loaded.diskVersion)).rejects.toThrow('changed');
+    // A picture beside the open one is read as it is now, and says which version that was.
+    const sibling = await readImageFile(file);
+    expect(Buffer.from(sibling.bytes).toString()).toBe(source + ' ');
+    expect(Buffer.from(await readImageBytes(file, sibling.diskVersion)).toString()).toBe(source + ' ');
+    await expect(readImageFile(path.join(root, 'notes.txt'))).rejects.toThrow('Unsupported');
     const directory = path.join(root, 'directory.png'); await mkdir(directory);
     await expect(readImageMetadata(directory)).rejects.toThrow('regular');
     const huge = path.join(root, 'huge.png');

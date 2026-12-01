@@ -19,21 +19,30 @@ export async function readImageMetadata(file: string) {
   await handle.close();
   return { kind: 'image' as const, text: '', diskVersion };
 }
+/** One version of the file, whole: a read that the file changed under is refused instead of returned torn. */
+async function readWhole(handle: fs.FileHandle, diskVersion: DiskVersion): Promise<Uint8Array> {
+  const bytes = Buffer.alloc(diskVersion.size);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+    if (!bytesRead) throw new Error('The image changed while reading.');
+    offset += bytesRead;
+  }
+  const after = await handle.stat();
+  if (after.size !== diskVersion.size || after.mtimeMs !== diskVersion.mtimeMs)
+    throw new Error('The image changed while reading.');
+  return bytes;
+}
 export async function readImageBytes(file: string, version: DiskVersion): Promise<Uint8Array> {
   const { handle, diskVersion } = await openImage(file);
   try {
     if (!version || version.size !== diskVersion.size || version.mtimeMs !== diskVersion.mtimeMs)
       throw new Error('The image changed. Reload it to read the latest version.');
-    const bytes = Buffer.alloc(diskVersion.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
-      if (!bytesRead) throw new Error('The image changed while reading.');
-      offset += bytesRead;
-    }
-    const after = await handle.stat();
-    if (after.size !== diskVersion.size || after.mtimeMs !== diskVersion.mtimeMs)
-      throw new Error('The image changed while reading.');
-    return bytes;
+    return await readWhole(handle, diskVersion);
   } finally { await handle.close(); }
+}
+/** The file as it is now, with the version read: for a picture nobody has opened yet, so no version is known to ask for. */
+export async function readImageFile(file: string): Promise<{ bytes: Uint8Array; diskVersion: DiskVersion }> {
+  const { handle, diskVersion } = await openImage(file);
+  try { return { bytes: await readWhole(handle, diskVersion), diskVersion }; } finally { await handle.close(); }
 }

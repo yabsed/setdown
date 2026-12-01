@@ -115,8 +115,11 @@ import type { AppActions } from './ports/ui-actions';
       {:catch error}{#if active}<div role="alert">Could not load the Office viewer: {String(error)}</div>{/if}{/await}
     {:else}
       {#await import('./image/ImageSurface.svelte') then module}
+        <!-- An image tab keeps one cache entry across pictures; this reader loads once, so it is mounted anew for each picture and each version of it. -->
+        {#key JSON.stringify([tab.document.path, tab.document.diskVersion])}
         <module.default tabId={tab.id} document={tab.document} initialPosition={tab.position} {active}
           focused={group?.id === view.focusedGroupId} onfocus={() => { if (view.focusedGroupId !== group?.id) actions.activateTab(tab.id); }} {desktop} onposition={(position) => mediaPosition(tab.id, position)} />
+        {/key}
       {:catch error}{#if active}<div role="alert">Could not load the image reader: {String(error)}</div>{/if}{/await}
     {/if}
     </div>

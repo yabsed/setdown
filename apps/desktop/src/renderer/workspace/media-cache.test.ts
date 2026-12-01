@@ -91,3 +91,26 @@ it('keeps an editable Word surface across its own saves, while read-only Office 
   tabs[0].document = { ...tabs[0].document, officeEditor: undefined };
   expect(cache.sync(tabs, 'word').find(entry => entry.id === 'word')).not.toBe(renamed);
 });
+
+it('keeps a picture viewer across the pictures and versions its tab shows, handing it each one with its own position', () => {
+  const picture = tab('viewer'), other = tab('other'), cache = new MediaCache();
+  picture.document = { ...picture.document, kind: 'image', path: '/album/a.png' };
+  other.document = { ...other.document, kind: 'image', path: '/album/z.png' };
+  const tabs = [picture, other];
+  const first = cache.sync(tabs, 'viewer')[0];
+  expect(cache.sync(tabs, 'viewer')[0]).toBe(first);
+  // Stepping to the next picture of the folder replaces the tab's document under the same tab.
+  picture.document = { ...picture.document, path: '/album/b.png', diskVersion: { size: 7, mtimeMs: 9 } };
+  picture.readingPosition = { kind: 'image', zoom: 'fit', rotation: 90, centerX: .5, centerY: .5 };
+  const stepped = cache.sync(tabs, 'viewer')[0];
+  expect(stepped.key).toBe(first.key);
+  expect(stepped).toMatchObject({ id: 'viewer', document: { path: '/album/b.png' }, position: { rotation: 90 } });
+  expect(cache.sync(tabs, 'viewer')[0]).toBe(stepped);
+  // The same picture changed on disk: the viewer reloads it where it stands.
+  picture.document = { ...picture.document, diskVersion: { size: 8, mtimeMs: 10 } };
+  expect(cache.sync(tabs, 'viewer')[0]).toMatchObject({ key: first.key, document: { diskVersion: { size: 8 } } });
+  // Another tab's viewer is its own surface, and a tab that turns into another kind gets a new one.
+  expect(cache.sync(tabs, 'other').map(entry => entry.key)).toEqual([first.key, JSON.stringify(['other', 'image'])]);
+  picture.document = { ...picture.document, kind: 'pdf', path: '/album/b.pdf' };
+  expect(cache.sync(tabs, 'viewer').find(entry => entry.id === 'viewer')!.key).not.toBe(first.key);
+});

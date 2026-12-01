@@ -292,7 +292,7 @@ export class TabController {
   canGoForward = (id: string): boolean => this.navigation.canGoForward(id);
   webNavigated = (id: string): void => this.navigation.webNavigated(id);
   navigateHistory = (id: string, direction: -1 | 1): Promise<boolean> => this.navigation.navigateHistory(id, direction);
-  navigateLocation = (id: string, input: string, historyIndex?: number, selection?: string[]): Promise<boolean> => this.navigation.navigateLocation(id, input, historyIndex, selection);
+  navigateLocation = (id: string, input: string, historyIndex?: number, selection?: string[], inPlace = false): Promise<boolean> => this.navigation.navigateLocation(id, input, historyIndex, selection, inPlace);
   transferable = (tab: WorkspaceTab): TransferableTab => {
     if (tab.kind === 'diff') throw Error('Git review tabs can be moved between groups in this window. Cross-window transfer is not supported.');
     if (tab.kind === 'terminal') return { kind: 'terminal', id: tab.id, sessionId: tab.sessionId ?? tab.id,

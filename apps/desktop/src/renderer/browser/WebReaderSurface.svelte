@@ -52,7 +52,7 @@
     const range = document.createRange(); range.selectNodeContents(content);
     const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
   }
-  let appliedTop = -1, userScrolled = false, linkTimer: ReturnType<typeof setTimeout> | undefined;
+  let appliedTop = -1, appliedHeight = -1, userScrolled = false, linkTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Article HTML is untrusted page content rendered in the shell: strip
   // anything interactive or styled by the page (the shell CSP is the second
@@ -121,7 +121,7 @@
     container.scrollTop = Math.max(0, anchorTop(position) + (position.offset ?? 0));
     // Until images and the theme arrive the article can be shorter than this place. Record what
     // the browser applied, so its scroll event is not taken for the user's and a later settle retries.
-    appliedTop = container.scrollTop;
+    appliedTop = container.scrollTop; appliedHeight = container.scrollHeight;
   }
 
   onMount(() => {
@@ -258,7 +258,13 @@
     if (!container?.isConnected) return;
     // Only the user's scrolling is a new place to remember. Until then the echo of positionAt was
     // measured in whatever layout had loaded so far, and must not replace the place it is restoring.
-    if (!userScrolled && appliedTop >= 0 && Math.abs(container.scrollTop - appliedTop) <= 2) return;
+    if (!userScrolled && appliedTop >= 0) {
+      if (Math.abs(container.scrollTop - appliedTop) <= 2) return;
+      // The article has changed its height since the place was set (a picture learned its size, a font
+      // arrived) and the browser moved the scroll with it. That is the layout's scrolling, not the reader's:
+      // taken for the reader's, leaving would return the page to whatever block the new layout put on the line.
+      if (container.scrollHeight !== appliedHeight) { positionAt(browser.readerPositions[tabId] ?? snapshot.anchor); return; }
+    }
     userScrolled = true;
     publishFrame ||= requestAnimationFrame(publishPosition);
   }

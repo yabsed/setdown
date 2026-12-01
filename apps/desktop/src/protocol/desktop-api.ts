@@ -357,6 +357,23 @@ export type MarkTexApi = {
   docxEdit: import('./docx-edit').DocxEditApi;
   pptxEdit: import('./pptx-edit').PptxEditApi;
   readImageBytes(path: string, version: DiskVersion): Promise<Uint8Array>;
+  /** A picture in the folder of `open`, a picture this window shows: its bytes as they are now, with their version. */
+  readSiblingImage(open: string, sibling: string): Promise<{ bytes: Uint8Array; diskVersion: DiskVersion }>;
+  /**
+   * Put an open picture on the clipboard as the viewer shows it: its pixels, and the file as well while it is
+   * not turned or flipped. 'needs-pixels': main cannot decode the format; call again with the viewer's own PNG.
+   */
+  copyImage(path: string, view: import('../core/image/image-orientation').Orientation, png?: Uint8Array): Promise<'copied' | 'needs-pixels'>;
+  /**
+   * Show the picture viewer's context menu at a point in this window (CSS pixels), above live web pages.
+   * Resolves with the chosen command; Copy Path has then already written `path`.
+   */
+  showImageMenu(context: import('../core/image/image-menu').ImageMenuContext, path: string,
+    point: { x: number; y: number }): Promise<import('../core/image/image-menu').ImageMenuCommand | null>;
+  /** Take the window full screen for the picture viewer, or give it back. Resolves with the mode now in force. */
+  setImageFullScreen(on: boolean): Promise<boolean>;
+  /** The window left full screen by other means while the viewer had it. */
+  onImageFullScreenLeft(listener: () => void): () => void;
   readOfficeBytes(path: string, version: DiskVersion): Promise<Uint8Array>;
   mediaUrl(path: string): string;
   terminal: import('./terminal').TerminalApi;

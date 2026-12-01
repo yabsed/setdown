@@ -11,6 +11,11 @@ import type { ExplorerService } from './explorer-service';
 const FORMAT = 'web application/x-setdown-file-selection';
 /** A format written under its own name, as another application reads it. */
 const raw = (format: string) => `electron application/osclipboard;format="${format}"`;
+/** A picture's pixels as PNG; a vector drawing also keeps its source, for programs that paste it as a drawing. */
+export type ClipboardPicture = { png: Uint8Array; svg?: string };
+const pictureFormats = (picture: ClipboardPicture): Record<string, Blob> => ({
+  'image/png': new Blob([new Uint8Array(picture.png)], { type: 'image/png' }),
+  ...(picture.svg ? { 'image/svg+xml': new Blob([picture.svg], { type: 'image/svg+xml' }) } : {}) });
 export class ExplorerClipboardStore {
   private value: (ExplorerClipboard & { token: string }) | null = null;
   /** What Paste would use now. Image data is reported by its formats only; nothing is decoded here. */
@@ -83,15 +88,26 @@ export class ExplorerClipboardStore {
     }
     return paths.length ? { paths: [...new Set(paths)], cut: false, external: true, token: 'external' } : null;
   }
-  async write(paths: string[], cut: boolean): Promise<ExplorerClipboard> {
+  /**
+   * `picture`: the file is a picture and its pixels go on the clipboard beside the file, so one copy pastes
+   * into a file manager as the file and into an editor or a chat as the picture (Gwenview copies both the same
+   * way). The path as text is then left out: a target that takes text first would paste a path, not the picture.
+   */
+  async write(paths: string[], cut: boolean, picture?: ClipboardPicture): Promise<ExplorerClipboard> {
     const value = { paths: [...paths], cut, token: randomUUID() }, uris = paths.map(file => pathToFileURL(file).href);
-    await clipboard.write([new ClipboardItem({ [FORMAT]: new Blob([value.token]), 'text/plain': paths.join('\n'),
+    await clipboard.write([new ClipboardItem({ [FORMAT]: new Blob([value.token]),
+      ...(picture ? pictureFormats(picture) : { 'text/plain': paths.join('\n') }),
       [raw('text/uri-list')]: new Blob([uris.join('\r\n')]),
       // The format GTK file managers use for copied files, beside the URI list that GNOME Files also pastes
       // from. Only a copy is offered in it: a Cut stays this window's to finish, and pastes elsewhere as a copy.
       ...(cut ? {} : { [raw('x-special/gnome-copied-files')]: new Blob([`copy\n${uris.join('\n')}`]) }) })]);
     this.value = value;
     return { paths: [...paths], cut };
+  }
+  /** Pixels alone: a picture copied as the viewer shows it, turned or flipped, is no longer the file on disk. */
+  async writePicture(picture: ClipboardPicture): Promise<void> {
+    await clipboard.write([new ClipboardItem(pictureFormats(picture))]);
+    this.value = null;
   }
   async clear(token = this.value?.token): Promise<void> {
     const current = await this.snapshot();

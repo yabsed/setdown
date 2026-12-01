@@ -1,5 +1,5 @@
 /**
- * ChatGPT conversation pages as its two front ends write them, reduced from real pages (2026-12-01) to
+ * ChatGPT conversation pages as its front ends write them, reduced from real pages (2026-12-01) to
  * what web Reader depends on: where a turn is, how deep its text sits, what is a control and what is
  * content, and which pane scrolls. Shared by core/browser/conversation-reader.test.ts and
  * e2e/browser/reader.spec.ts.
@@ -33,7 +33,7 @@ function answerBody(answer: number): string {
   if (answer === 1) {
     paragraphs.splice(1, 0, `<p class="w6 text" data-d-component="text">The <span data-d-component="text" data-d-inline="" class="strong-run">${CONVERSATION.bold}</span>`
       + ` decides when to grow, and <span data-d-component="text" data-d-inline="" class="code-run">resize()</span> does it.</p>`);
-    paragraphs.splice(4, 0, `<div class="divider" data-d-component="divider" style="--divider-size:1px"></div>`
+    paragraphs.splice(4, 0, `<div class="divider" data-d-component="divider" aria-hidden="true" style="--divider-size:1px"></div>`
       + `<div class="box" data-d-component="box"><button type="button" data-d-component="pressable"><div class="box" data-d-component="row"><div class="box"><h3 data-d-component="title">A</h3></div>`
       + `<div class="box"><p data-d-component="text">${CONVERSATION.card}</p></div></div></button></div>`
       + `<div class="code"><span data-message-content-controls=""><button type="button" aria-label="복사"><svg aria-hidden="true"><use href="#copy"></use></svg></button></span>`
@@ -80,6 +80,19 @@ export function signedInConversation(unloaded = 2): string {
     <div class="composer"><form><textarea placeholder="ChatGPT에게 메시지를 쓰세요"></textarea></form><p>Message composer note</p></div></div></div></div></main></div>${WHEELS}</body></html>`;
 }
 
+/** The speaker labels a signed-in session showed on 2026-12-01, in markup that Reader's selectors did not match. */
+export const UNNAMED = { you: '내가 한 말:', assistant: 'ChatGPT 답변:' };
+
+/**
+ * A front end whose names this code has not seen: the signed-in structure without the attributes that name a
+ * turn, and with other speaker labels. What is left is what every front end has: a heading before each turn
+ * that only a screen reader gets, and the message's author inside it.
+ */
+export function unnamedConversation(): string {
+  return signedInConversation(0).replace(/ data-testid="conversation-turn-\d+"/g, '').replace(/ data-turn="[a-z]+"/g, '').replace(/ data-turn-id(?:-container)?="[^"]*"/g, '')
+    .replaceAll(CONVERSATION.you, UNNAMED.you).replaceAll(CONVERSATION.assistant, UNNAMED.assistant);
+}
+
 /** The signed-out front end: turns are list items, the page itself scrolls, and the speaker heading has only an
  * aria-label. The page keeps itself at its last message until real wheel input arrives, and undoes any place a
  * script sets in the meantime. */
@@ -111,4 +124,73 @@ export function signedOutConversation(): string {
         end();
       })();
     </script></body></html>`;
+}
+
+/**
+ * A front end of which nothing is known: no attribute names a turn or its speaker, and no heading says who
+ * speaks. Only the text is left, and the conversation ChatGPT stores (`storedConversation`).
+ */
+export function anonymousConversation(frontEnd: 'signed-in' | 'signed-out', unloaded = 0): string {
+  if (frontEnd === 'signed-out') {
+    return signedOutConversation().replace(/ data-message-role="[a-z]+"/g, '').replace(' data-conversation-transcript=""', '')
+      .replace(/<h4 class="x3" data-message-attribution="" aria-label="[^"]*"><\/h4>/g, '');
+  }
+  return signedInConversation(unloaded).replace(/ data-testid="conversation-turn-\d+"/g, '').replace(/ data-turn="[a-z]+"/g, '').replace(/ data-turn-id(?:-container)?="[^"]*"/g, '')
+    .replace(/ data-message-author-role="[a-z]+"/g, '').replace(/<h4 class="sr-only select-none">[^<]*<\/h4>/g, '');
+}
+
+/** The Markdown ChatGPT stores for an answer of the fixture. */
+export function answerMarkdown(answer: number): string {
+  const paragraphs = Array.from({ length: CONVERSATION.lengths[answer - 1] }, (_, index) => paragraphText(answer, index));
+  if (answer === 1) {
+    paragraphs.splice(1, 0, `The **${CONVERSATION.bold}** decides when to grow, and \`resize()\` does it.`);
+    paragraphs.splice(4, 0, '---', `### A\n\n${CONVERSATION.card}`, `\`\`\`python\n${CONVERSATION.code}\n\`\`\``);
+  }
+  return `## Heading of answer ${answer}\n\n${paragraphs.join('\n\n')}`;
+}
+
+/** What an answer of the stored conversation names as its source. */
+export const SOURCE = { title: 'Hash table', url: 'https://example.org/hash-table', attribution: 'Example' };
+
+/**
+ * The fixture's conversation as ChatGPT stores it: a tree of records in which the messages a reader sees
+ * are the smaller part. Around them: a hidden system record, an answer the reader had regenerated (off the
+ * shown branch), what the assistant says to a tool and the tool's reply, thoughts, a preamble shown only
+ * while thinking. The first answer is an interactive document with its Markdown beside it and a source
+ * marker in the text; the second was continued and is two records. `earlier` exchanges precede the fixture's.
+ */
+export function storedConversation(prompts: readonly string[] = CONVERSATION.prompts, earlier = 0): unknown {
+  type Stored = { id: string; message: unknown; parent: string | null; children: string[] };
+  const mapping: Record<string, Stored> = { root: { id: 'root', message: null, parent: null, children: [] } };
+  let last = 'root';
+  const add = (id: string, role: string, content: object, extra: object = {}) => {
+    mapping[id] = { id, parent: last, children: [], message: { id, author: { role }, recipient: 'all', channel: role === 'assistant' ? 'final' : null, content, metadata: {}, ...extra } };
+    mapping[last].children.push(id); last = id;
+  };
+  const text = (value: string) => ({ content_type: 'text', parts: [value] });
+  add('system', 'system', text(''), { metadata: { is_visually_hidden_from_conversation: true } });
+  for (let index = 0; index < earlier; index++) {
+    add(`early-user-${index}`, 'user', text(`Earlier question ${index}, which the page has not loaded.`));
+    add(`early-assistant-${index}`, 'assistant', text(`Earlier answer ${index}: the page keeps only the turns near the view, and this one is far above it.`));
+  }
+  prompts.forEach((prompt, index) => {
+    const answer = index + 1, markdown = answerMarkdown(answer);
+    add(`user-${answer}`, 'user', text(prompt));
+    if (answer === 1) { const fork = last; add('abandoned', 'assistant', text('An abandoned answer that the reader had regenerated.')); last = fork; }
+    add(`context-${answer}`, 'assistant', { content_type: 'model_editable_context', model_set_context: '' });
+    add(`search-${answer}`, 'assistant', text('search("hash tables")'), { recipient: 'web.run', channel: 'commentary' });
+    add(`tool-${answer}`, 'tool', text('Search results the reader never sees.'));
+    add(`thoughts-${answer}`, 'assistant', { content_type: 'thoughts', thoughts: [{ summary: 'Thinking', content: 'A thought the reader never sees.' }] });
+    add(`preamble-${answer}`, 'assistant', text('Looking this up.'), { metadata: { is_thinking_preamble_message: true } });
+    if (answer === 1) {
+      const marked = markdown.replace('\n\n---', ' \uE200cite\uE202turn0search1\uE202turn0news2\uE201\n\n---');
+      add('assistant-1', 'assistant', text('<box><Title>Heading</Title>{DIL.useState(0)}</box>'), { metadata: { model_dil_v2: { code: 'x', fallbackMarkdown: marked },
+        content_references: [{ type: 'hidden', matched_text: '' }, { type: 'sources_footnote', matched_text: ' ', sources: [SOURCE, SOURCE] }] } });
+    } else if (answer === 2) {
+      const cut = markdown.indexOf('buckets', 400);
+      add('assistant-2a', 'assistant', text(markdown.slice(0, cut)));
+      add('assistant-2b', 'assistant', text(markdown.slice(cut)));
+    } else add(`assistant-${answer}`, 'assistant', text(markdown));
+  });
+  return { title: CONVERSATION.title, mapping, current_node: last };
 }

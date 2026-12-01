@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { fixture, evaluatePage, captureNativeMenus, chooseNativeMenu, findOverlay, MATH_ARTICLE } from '../../support/browser/browser-fixture';
-import { CONVERSATION, paragraphText, signedInConversation, signedOutConversation } from '../../support/browser/conversation-fixture';
+import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, storedConversation, UNNAMED, unnamedConversation } from '../../support/browser/conversation-fixture';
 import { THEME_IDS } from '../../../src/core/theme/theme-catalog';
 import { previews } from '../../support/preview/preview-view';
 import { nativeInput } from '../../support/electron/native-input';
@@ -244,7 +244,7 @@ test('Namu reader extracts hashed div layouts, keeps tables and anchors and rest
   } finally { await f.dispose(); }
 });
 
-test('a ChatGPT conversation is read whole: Reader opens at the answer on the reading line and returns to it', async () => {
+test('a ChatGPT conversation: Reader shows the turns the page shows, opens at the block on the reading line and returns to it', async () => {
   test.setTimeout(120_000);
   const f = await fixture(false);
   try {
@@ -252,22 +252,20 @@ test('a ChatGPT conversation is read whole: Reader opens at the answer on the re
     await f.app.context().route('https://chatgpt.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
       body: new URL(route.request().url()).pathname.startsWith('/share/') ? signedOutConversation() : signedInConversation(2) }));
     const reader = f.page.locator('.web-reader');
-    const speakers = [CONVERSATION.you, CONVERSATION.assistant, CONVERSATION.you, CONVERSATION.assistant, CONVERSATION.you, CONVERSATION.assistant];
-    /** The whole conversation: each turn under the page's speaker heading, none of the page's controls. */
-    const whole = async () => {
+    const paragraphsOf = (answer: number) => `Answer ${answer} paragraph`;
+    /** The turns Reader shows, each under the page's speaker heading, with nothing of the others and none of the page's controls. */
+    const shows = async (answers: number[]) => {
       await expect(reader).toBeVisible();
       await expect(reader.locator('h1').first()).toContainText(CONVERSATION.title);
-      await expect(reader.locator('h4')).toHaveText(speakers);
-      for (const [index, length] of CONVERSATION.lengths.entries()) {
-        await expect(reader).toContainText(paragraphText(index + 1, 0)); await expect(reader).toContainText(paragraphText(index + 1, length - 1));
+      await expect(reader.locator('h4')).toHaveText(answers.flatMap(() => [CONVERSATION.you, CONVERSATION.assistant]));
+      for (const answer of [1, 2, 3]) {
+        if (!answers.includes(answer)) { await expect(reader).not.toContainText(paragraphsOf(answer)); await expect(reader).not.toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]); continue; }
+        await expect(reader).toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]);
+        await expect(reader).toContainText(paragraphText(answer, 0)); await expect(reader).toContainText(paragraphText(answer, CONVERSATION.lengths[answer - 1] - 1));
       }
-      for (const prompt of CONVERSATION.prompts) await expect(reader).toContainText(prompt.split('\n')[0]);
       for (const noise of CONVERSATION.noise) await expect(reader).not.toContainText(noise);
+      await expect(reader).not.toContainText('not loaded');
       await expect(reader.locator('button, svg')).toHaveCount(0);
-      await expect(reader.locator('strong', { hasText: CONVERSATION.bold })).toHaveCount(1);
-      await expect(reader.locator('p', { hasText: 'First question' }).locator('br')).toHaveCount(1);
-      await expect(reader.locator('p', { hasText: CONVERSATION.card })).toHaveCount(1);
-      await expect(reader.locator('pre code')).toHaveText(CONVERSATION.code);
     };
     /** The paragraph on Reader's reading line. */
     const readerLine = () => reader.evaluate(el => {
@@ -275,15 +273,17 @@ test('a ChatGPT conversation is read whole: Reader opens at the answer on the re
       const hit = [...el.querySelectorAll('[data-setdown-block]')].find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
       return hit?.textContent?.trim().slice(0, 22) ?? '';
     });
-    /** Bring a paragraph of the first answer into Reader's view and double-click it; where it stood in the pane. */
-    const leaveAtFirstAnswer = async () => {
-      const target = reader.locator('[data-setdown-block]', { hasText: 'Answer 1 paragraph 6:' }).first();
+    /** Bring a paragraph into Reader's view and double-click it; where it stood in the pane. */
+    const leaveAt = async (paragraph: string) => {
+      const target = reader.locator('[data-setdown-block]', { hasText: paragraph }).first();
       await target.scrollIntoViewIfNeeded();
       const ratio = await target.evaluate(el => { const pane = el.closest('.web-reader')!.getBoundingClientRect(); return (el.getBoundingClientRect().top - pane.top) / pane.height; });
       await target.dblclick(); await expect(reader).toHaveCount(0);
       return ratio;
     };
-    const pageRatio = (url: string) => evaluatePage<number>(f.app, url, `document.querySelector('[data-marker="1-6"]').getBoundingClientRect().top / innerHeight`);
+    const pageRatio = (url: string, marker: string) => evaluatePage<number>(f.app, url, `document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top / innerHeight`);
+    /** Each wheel the page heard: [vertical distance, came from the reader's wheel]. */
+    const heard = (url: string) => evaluatePage<[number, boolean][]>(f.app, url, 'window.wheels.map(wheel => [Math.abs(wheel.y), wheel.trusted])');
 
     // Signed in: turns deep inside a pane that scrolls, the earliest two not loaded. The second answer is the
     // longest, and Readability alone kept only that one, whatever answer the page showed.
@@ -291,43 +291,45 @@ test('a ChatGPT conversation is read whole: Reader opens at the answer on the re
     await f.page.evaluate(url => window.marktex.openLink(url), signedIn);
     await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
     await expect.poll(() => evaluatePage<number>(f.app, signedIn, 'document.readyState === "complete" ? document.querySelectorAll("[data-testid^=conversation-turn-]").length : 0')).toBe(6);
-    const before = await evaluatePage<{ marker: string; pane: number; page: number }>(f.app, signedIn, `(() => {
+    /** Scroll the pane until a paragraph stands on the page's reading line; what the window then shows. */
+    const stand = (marker: string) => evaluatePage<{ marker: string; pane: number; page: number; turns: number[] }>(f.app, signedIn, `(() => {
       const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
-      pane.scrollTop += document.querySelector('[data-marker="3-5"]').getBoundingClientRect().top - golden + 5;
+      pane.scrollTop += document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top - golden + 5;
       const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
-      return { marker: hit ? hit.dataset.marker : '', pane: pane.scrollTop, page: scrollY };
+      const turns = [...document.querySelectorAll('[data-testid^=conversation-turn-]')].map((turn, index) => { const rect = turn.getBoundingClientRect(); return rect.bottom > 40 && rect.top < innerHeight - 40 ? index : -1; });
+      return { marker: hit ? hit.dataset.marker : '', pane: pane.scrollTop, page: scrollY, turns: turns.filter(index => index >= 0) };
     })()`);
-    expect(before.marker).toBe('3-5'); expect(before.pane).toBeGreaterThan(1000); expect(before.page).toBe(0);
+    // The window shows the third answer alone: Reader shows it with its question, and nothing of the longer second answer.
+    let before = await stand('3-5');
+    expect(before).toMatchObject({ marker: '3-5', page: 0, turns: [5] }); expect(before.pane).toBeGreaterThan(1000);
     await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
-    await whole();
-    await expect(reader.locator('p', { hasText: 'not loaded' })).toHaveText('2 messages here are not loaded on the page.');
+    await shows([3]);
     await expect.poll(readerLine).toContain('Answer 3 paragraph 5:');
-    // Back at a paragraph of the first answer: the pane takes the place, since the page cannot scroll.
-    let ratio = await leaveAtFirstAnswer();
-    await expect.poll(async () => Math.abs(await pageRatio(signedIn) - ratio)).toBeLessThan(0.02);
+    // Back at another paragraph of that answer: the pane takes the place, since the page cannot scroll.
+    let ratio = await leaveAt('Answer 3 paragraph 9:');
+    await expect.poll(async () => Math.abs(await pageRatio(signedIn, '3-9') - ratio)).toBeLessThan(0.02);
     expect(await evaluatePage<number[]>(f.app, signedIn, '[scrollY, document.querySelector(".pane").scrollTop]')).toEqual([0, expect.any(Number)]);
-    expect(await evaluatePage<number>(f.app, signedIn, 'document.querySelector(".pane").scrollTop')).toBeLessThan(before.pane - 1000);
-    // The place stays once the page is shown again: what tells a conversation page that its reader scrolled
-    // must not scroll it. A second visit returns to another answer from a page that has heard that already.
+    // The place stays once the page is shown again: what tells a conversation page that its reader scrolled must not scroll it.
     await f.page.waitForTimeout(1200);
-    expect(Math.abs(await pageRatio(signedIn) - ratio)).toBeLessThan(0.02);
-    // Each wheel the page heard: [vertical distance, came from the reader's wheel].
-    const heard = (url: string) => evaluatePage<[number, boolean][]>(f.app, url, 'window.wheels.map(wheel => [Math.abs(wheel.y), wheel.trusted])');
+    expect(Math.abs(await pageRatio(signedIn, '3-9') - ratio)).toBeLessThan(0.02);
     expect(await heard(signedIn)).toEqual([[0, true]]);
-    const onPageLine = await evaluatePage<string>(f.app, signedIn, `(() => { const golden = innerHeight * 0.372;
-      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
-      return hit ? hit.textContent.trim().slice(0, 22) : ''; })()`);
-    expect(onPageLine).toMatch(/^Answer 1 paragraph \d+:/);
+
+    // The window shows the end of the first answer, the second question and the start of its answer: Reader shows
+    // both exchanges and opens at the block on the reading line, whichever of them is being read.
+    before = await stand('2-0');
+    expect(before).toMatchObject({ marker: '2-0', turns: [1, 2, 3] });
     await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
-    await expect.poll(readerLine).toBe(onPageLine);
-    const third = reader.locator('[data-setdown-block]', { hasText: 'Answer 3 paragraph 4:' }).first();
-    await third.scrollIntoViewIfNeeded();
-    const thirdRatio = await third.evaluate(el => { const pane = el.closest('.web-reader')!.getBoundingClientRect(); return (el.getBoundingClientRect().top - pane.top) / pane.height; });
-    await third.dblclick(); await expect(reader).toHaveCount(0);
-    const thirdOnPage = () => evaluatePage<number>(f.app, signedIn, `document.querySelector('[data-marker="3-4"]').getBoundingClientRect().top / innerHeight`);
-    await expect.poll(async () => Math.abs(await thirdOnPage() - thirdRatio)).toBeLessThan(0.02);
+    await shows([1, 2]);
+    await expect(reader.locator('strong', { hasText: CONVERSATION.bold })).toHaveCount(1);
+    await expect(reader.locator('p', { hasText: 'First question' }).locator('br')).toHaveCount(1);
+    await expect(reader.locator('p', { hasText: CONVERSATION.card })).toHaveCount(1);
+    await expect(reader.locator('pre code')).toHaveText(CONVERSATION.code);
+    await expect.poll(readerLine).toContain('Answer 2 paragraph 0:');
+    ratio = await leaveAt('Answer 1 paragraph 6:');
+    await expect.poll(async () => Math.abs(await pageRatio(signedIn, '1-6') - ratio)).toBeLessThan(0.02);
+    expect(await evaluatePage<number>(f.app, signedIn, 'document.querySelector(".pane").scrollTop')).toBeLessThan(before.pane - 200);
     await f.page.waitForTimeout(1200);
-    expect(Math.abs(await thirdOnPage() - thirdRatio)).toBeLessThan(0.02);
+    expect(Math.abs(await pageRatio(signedIn, '1-6') - ratio)).toBeLessThan(0.02);
     expect(await heard(signedIn)).toEqual([[0, true], [0, true]]);
 
     // Signed out: turns are list items of a page that scrolls and holds itself at its last message.
@@ -337,16 +339,224 @@ test('a ChatGPT conversation is read whole: Reader opens at the answer on the re
     // The tab's page exists a moment after the link is opened.
     await expect.poll(() => evaluatePage<boolean>(f.app, signedOut, atEnd).catch(() => false)).toBe(true);
     await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
-    await whole();
-    await expect(reader).not.toContainText('not loaded');
-    await expect.poll(() => reader.evaluate(el => el.scrollTop > 1000 && el.scrollHeight - el.clientHeight - el.scrollTop < el.clientHeight)).toBe(true);
+    await shows([3]);
+    // The page stood at the end of its last answer, and so does Reader.
+    await expect.poll(() => reader.locator('p', { hasText: 'Answer 3 paragraph 11:' }).evaluate(el => {
+      const pane = el.closest('.web-reader')!.getBoundingClientRect(), rect = el.getBoundingClientRect();
+      return rect.bottom > pane.top && rect.top < pane.bottom;
+    })).toBe(true);
     // The page undoes a place set by script a quarter of a second later, until it hears its reader's wheel.
-    ratio = await leaveAtFirstAnswer();
-    await expect.poll(async () => Math.abs(await pageRatio(signedOut) - ratio)).toBeLessThan(0.02);
+    ratio = await leaveAt('Answer 3 paragraph 2:');
+    await expect.poll(async () => Math.abs(await pageRatio(signedOut, '3-2') - ratio)).toBeLessThan(0.02);
     await f.page.waitForTimeout(1200);
-    expect(Math.abs(await pageRatio(signedOut) - ratio)).toBeLessThan(0.02);
+    expect(Math.abs(await pageRatio(signedOut, '3-2') - ratio)).toBeLessThan(0.02);
     expect(await evaluatePage<boolean>(f.app, signedOut, atEnd)).toBe(false);
     expect(await heard(signedOut)).toEqual([[0, true]]);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a ChatGPT conversation whose markup says nothing is read through the conversation ChatGPT stores', async () => {
+  test.setTimeout(120_000);
+  const f = await fixture(false);
+  try {
+    const own = '11111111-2222-4333-8444-555555555555', shared = '66666666-7777-4888-8999-aaaaaaaaaaaa', asked: string[] = [];
+    // On the shared page the last answer is drawn inside a closed shadow root: on the screen, and in no copy of the document.
+    const hollow = signedOutConversation().replace('</body>', `<script>(() => { const body = document.querySelector('#assistant-3 [data-assistant-markdown-root]'), host = document.createElement('div');
+      body.replaceWith(host); host.attachShadow({ mode: 'closed' }).append(body); })();</script></body>`);
+    await f.app.context().route('https://chatgpt.com/**', route => {
+      const request = route.request(), path = new URL(request.url()).pathname, json = (body: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) asked.push(`${path} ${request.headers().authorization ?? ''}`.trim());
+      if (path === '/api/auth/session') return json(request.headers().referer?.includes('/share/') ? {} : { accessToken: 'fixture-token' });
+      if (path === `/backend-api/conversation/${own}`) return request.headers().authorization === 'Bearer fixture-token' ? json(storedConversation()) : route.fulfill({ status: 401, body: '' });
+      if (path === `/backend-api/share/${shared}`) return json(storedConversation());
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) return route.fulfill({ status: 404, body: '' });
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: path.startsWith('/share/') ? hollow : anonymousConversation('signed-in') });
+    });
+    const reader = f.page.locator('.web-reader');
+
+    // No attribute names a turn and no heading says who speaks: the stored messages are found on the page by their text.
+    const page = `https://chatgpt.com/c/${own}`;
+    await f.page.evaluate(url => window.marktex.openLink(url), page);
+    await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<number>(f.app, page, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    expect(await evaluatePage<number>(f.app, page, 'document.querySelectorAll("[data-testid^=conversation-turn-], [data-message-author-role], h4").length')).toBe(0);
+    const marker = await evaluatePage<string>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
+      pane.scrollTop += document.querySelector('[data-marker="3-5"]').getBoundingClientRect().top - golden + 5;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : '';
+    })()`);
+    expect(marker).toBe('3-5');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await expect(reader).toBeVisible();
+    await expect(reader.locator('h4')).toHaveText(['You said:', 'ChatGPT said:']);
+    await expect(reader).toContainText(CONVERSATION.prompts[2]); await expect(reader).toContainText(paragraphText(3, 0)); await expect(reader).toContainText(paragraphText(3, 11));
+    await expect(reader).not.toContainText('Answer 2 paragraph'); await expect(reader).not.toContainText('Answer 1 paragraph');
+    for (const noise of CONVERSATION.noise) await expect(reader).not.toContainText(noise);
+    await expect.poll(() => reader.evaluate(el => {
+      const golden = el.getBoundingClientRect().top + el.clientHeight * 0.372;
+      const hit = [...el.querySelectorAll('[data-setdown-block]')].find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit?.textContent?.trim().slice(0, 22) ?? '';
+    })).toContain('Answer 3 paragraph 5:');
+    expect(asked).toEqual(['/api/auth/session', `/backend-api/conversation/${own} Bearer fixture-token`]);
+    // Entering again asks nothing: the page has not changed.
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await expect(reader).toContainText(paragraphText(3, 11));
+    expect(asked).toHaveLength(2);
+
+    // A turn on the screen that no copy can read is given the text ChatGPT stores for it, rendered from its Markdown.
+    const share = `https://chatgpt.com/share/${shared}`;
+    await f.page.evaluate(url => window.marktex.openLink(url), share);
+    await expect.poll(() => evaluatePage<boolean>(f.app, share, 'scrollY > 500 && Math.abs(scrollY + innerHeight - document.documentElement.scrollHeight) < 2').catch(() => false)).toBe(true);
+    expect(await evaluatePage<string>(f.app, share, 'document.querySelector("#assistant-3").textContent')).not.toContain('Answer 3 paragraph');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await expect(reader).toBeVisible();
+    await expect(reader.locator('h4')).toHaveText([CONVERSATION.you, CONVERSATION.assistant]);
+    await expect(reader).toContainText(CONVERSATION.prompts[2]);
+    await expect(reader.locator('h2')).toHaveText('Heading of answer 3');
+    await expect(reader.locator('p', { hasText: 'Answer 3 paragraph' })).toHaveCount(CONVERSATION.lengths[2]);
+    await expect(reader).not.toContainText('Answer 2 paragraph');
+    expect(asked.slice(2)).toEqual(['/api/auth/session', `/backend-api/share/${shared}`]);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a ChatGPT conversation is read from what the window shows when its markup names nothing this code knows, a part of it, or nothing at all', async () => {
+  test.setTimeout(180_000);
+  const f = await fixture(false);
+  try {
+    const unnamed = '0a0a0a0a-1111-4222-8333-444444444444', partial = '0b0b0b0b-1111-4222-8333-444444444444';
+    const blind = '0c0c0c0c-1111-4222-8333-444444444444', listed = '0d0d0d0d-1111-4222-8333-444444444444', asked: string[] = [];
+    const pages: Record<string, string> = {
+      // The recording of 2026-12-01: a signed-in page none of whose names this code knew. Readability kept its longest answer.
+      // Its third answer holds a chart: each bar a row with its name at one end and its value at the other.
+      [`/share/${unnamed}`]: unnamedConversation().replace('Heading of answer 3</h2>', `Heading of answer 3</h2><div style="width: 420px">`
+        + `<div style="display: flex; justify-content: space-between"><div>Load factor</div><div>0.75</div></div><div style="height: 6px; background: #ccc"><div style="height: 6px; width: 75%; background: #36c"></div></div>`
+        + `<div style="display: flex; justify-content: space-between"><div>Buckets in use</div><div>12 of 16</div></div><div style="height: 6px; background: #ccc"></div></div>`),
+      // Only the questions carry a name this code knows.
+      [`/c/${partial}`]: signedInConversation(0).replace(/ data-testid="conversation-turn-\d+" data-turn="assistant"/g, ''),
+      // No name, no heading, and no stored conversation to read.
+      [`/c/${blind}`]: anonymousConversation('signed-in'),
+      // The same, where the turns are items of a list that stands beside a notice of the page.
+      [`/share/${listed}`]: anonymousConversation('signed-out').replace('<ol class="x9"', '<div class="notice">Notice of the shared page.</div><ol class="x9"'),
+    };
+    await f.app.context().route('https://chatgpt.com/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/auth/session') { asked.push(path); return route.fulfill({ contentType: 'application/json', body: '{}' }); }
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) { asked.push(path); return route.fulfill({ status: 404, body: '' }); }
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[path] ?? '<!doctype html><title>None</title>' });
+    });
+    const reader = f.page.locator('.web-reader');
+    const readerLine = () => reader.evaluate(el => {
+      const golden = el.getBoundingClientRect().top + el.clientHeight * 0.372;
+      const hit = [...el.querySelectorAll('[data-setdown-block]')].find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit?.textContent?.trim().slice(0, 22) ?? '';
+    });
+    const open = async (url: string) => {
+      await f.page.evaluate(address => window.marktex.openLink(address), url);
+      await expect.poll(() => evaluatePage<number>(f.app, url, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    };
+    /** Scroll the page's pane until a paragraph stands on the reading line. */
+    const stand = async (url: string, marker: string) => expect(await evaluatePage<string>(f.app, url, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
+      pane.scrollTop += document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top - golden + 5;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : '';
+    })()`)).toBe(marker);
+    const enter = async () => { await f.page.getByRole('button', { name: 'Enter reader mode' }).click(); await expect(reader).toBeVisible(); };
+    const leave = async () => { await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0); };
+    /** Reader holds these answers whole, each with its question, and nothing of the others. */
+    const holds = async (answers: number[], questions = true) => {
+      for (const answer of [1, 2, 3]) {
+        if (!answers.includes(answer)) { await expect(reader).not.toContainText(`Answer ${answer} paragraph`); continue; }
+        await expect(reader).toContainText(paragraphText(answer, 0)); await expect(reader).toContainText(paragraphText(answer, CONVERSATION.lengths[answer - 1] - 1));
+        if (questions) await expect(reader).toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]);
+      }
+      for (const noise of CONVERSATION.noise) await expect(reader).not.toContainText(noise);
+    };
+
+    // Names this code does not know, and a heading before each turn: every answer is shown where the window stands on
+    // it, the first and the third as well as the second, which is the longest.
+    let url = `https://chatgpt.com/share/${unnamed}`;
+    await open(url);
+    expect(await evaluatePage<number>(f.app, url, 'document.querySelectorAll("[data-testid^=conversation-turn-], [data-conversation-transcript]").length')).toBe(0);
+    for (const answer of [3, 1, 2]) {
+      await stand(url, `${answer}-5`);
+      await enter();
+      await expect(reader.locator('h4')).toHaveText([UNNAMED.you, UNNAMED.assistant]);
+      await holds([answer]);
+      await expect.poll(readerLine).toContain(`Answer ${answer} paragraph 5:`);
+      // A bar of the chart is one line, as the page draws it.
+      if (answer === 3) await expect(reader.locator('p').filter({ hasText: /^(Load factor · 0\.75|Buckets in use · 12 of 16)$/ })).toHaveCount(2);
+      await leave();
+    }
+    expect(asked).toEqual([]);
+
+    // Questions named and answers not: the window stands on an answer, which the named turns leave out.
+    url = `https://chatgpt.com/c/${partial}`;
+    await open(url);
+    expect(await evaluatePage<number>(f.app, url, 'document.querySelectorAll("[data-testid^=conversation-turn-]").length')).toBe(3);
+    await stand(url, '3-5');
+    await enter();
+    await expect(reader.locator('h4')).toHaveText([CONVERSATION.you, CONVERSATION.assistant]);
+    await holds([3]);
+    await expect.poll(readerLine).toContain('Answer 3 paragraph 5:');
+    await leave();
+    expect(asked).toEqual([]);
+
+    // Nothing named and nothing stored: the piece of the page the window stands on, which is that answer.
+    url = `https://chatgpt.com/c/${blind}`;
+    await open(url);
+    expect(await evaluatePage<number>(f.app, url, 'document.querySelectorAll("[data-testid^=conversation-turn-], [data-message-author-role], h4").length')).toBe(0);
+    await stand(url, '3-5');
+    await enter();
+    await expect(reader.locator('h4')).toHaveCount(0);
+    await holds([3], false);
+    await expect.poll(readerLine).toContain('Answer 3 paragraph 5:');
+    await leave();
+    expect(asked).toEqual(['/api/auth/session']);
+    await stand(url, '1-5');
+    await enter();
+    await holds([1], false);
+    await expect.poll(readerLine).toContain('Answer 1 paragraph 5:');
+    await leave();
+
+    // The same where the turns cannot be told from the page around them: the whole conversation, at the place the
+    // window shows, and its list of turns not drawn as a numbered list.
+    url = `https://chatgpt.com/share/${listed}`;
+    await f.page.evaluate(address => window.marktex.openLink(address), url);
+    await expect.poll(() => evaluatePage<boolean>(f.app, url, 'scrollY > 500 && Math.abs(scrollY + innerHeight - document.documentElement.scrollHeight) < 2').catch(() => false)).toBe(true);
+    const line = await evaluatePage<string>(f.app, url, `(() => { const golden = innerHeight * 0.372;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.textContent.trim().slice(0, 22) : ''; })()`);
+    expect(line).toContain('Answer 3 paragraph');
+    await enter();
+    await holds([1, 2, 3]);
+    await expect(reader).not.toContainText('Notice of the shared page.');
+    await expect(reader.locator('li', { hasText: 'Answer 3 paragraph 0:' })).toHaveCount(0);
+    // The page stands at its end, with its message box below the last answer; Reader ends with the answer. The
+    // paragraph on the page's reading line is in Reader's window, on its reading line or as near as its end allows.
+    await expect.poll(() => reader.evaluate((el, wanted) => {
+      const box = el.getBoundingClientRect(), golden = box.top + el.clientHeight * 0.372;
+      const block = [...el.querySelectorAll('[data-setdown-block]')].find(candidate => candidate.textContent?.trim().startsWith(wanted));
+      if (!block) return 'absent';
+      const rect = block.getBoundingClientRect();
+      if (rect.top <= golden && rect.bottom > golden) return 'on the line';
+      return rect.top >= box.top && rect.bottom <= box.bottom && rect.top > golden && el.scrollTop >= el.scrollHeight - el.clientHeight - 1 ? 'below the line, at the end' : 'elsewhere';
+    }, line)).toMatch(/^on the line$|^below the line, at the end$/);
+    // The article grows above the place (a picture that learns its size late) and the browser moves the scroll with
+    // it. Nobody scrolled: leaving returns to the paragraph the page stood on, not to the one Reader's line is on now.
+    const scrolledTo = await reader.evaluate(el => el.scrollTop);
+    await reader.evaluate(el => { const spacer = document.createElement('div'); spacer.style.height = '140px'; el.querySelector('[data-setdown-block]')!.before(spacer); });
+    await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBeGreaterThan(scrolledTo + 100);
+    await f.page.waitForTimeout(300);
+    await leave();
+    expect(await evaluatePage<string>(f.app, url, `(() => { const golden = innerHeight * 0.372;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.textContent.trim().slice(0, 22) : ''; })()`)).toBe(line);
+    expect(asked.slice(1)).toEqual(['/api/auth/session', `/backend-api/share/${listed}`]);
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });
