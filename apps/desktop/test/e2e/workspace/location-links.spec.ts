@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,8 +43,13 @@ const difference = (app: TestApplication, first: Buffer, second: Buffer) => app.
 }, [first.toString('base64'), second.toString('base64')]);
 const menuViews = (app: TestApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children
   .filter(view => view.getVisible() && (view as WebContentsView).webContents.getURL().includes('menu-overlay=1')).length);
+/** Opens a folder name's menu. It opens at the name, in the native menu layer. */
+const openMenu = async (app: TestApplication, name: Locator) => { await name.click({ button: 'right' }); await expect.poll(() => menuViews(app)).toBe(1); };
+const choose = async (app: TestApplication, name: Locator, label: string) => {
+  await openMenu(app, name); await chooseNativeMenu(app, [label]); await expect.poll(() => menuViews(app)).toBe(0);
+};
 
-test('each folder in a file address is a link that takes the tab to that folder', async () => {
+test('each folder in a file address has a menu that takes the tab to that folder', async () => {
   const { root, home, alpha, file, app, page } = await launch();
   try {
     // The address reads as it always did; the folders above the file are links and the file is not.
@@ -62,11 +67,13 @@ test('each folder in a file address is a link that takes the tab to that folder'
     expect(await difference(app, linked, plain)).toBeLessThan(96);
     await link(page, 'alpha').hover();
     await expect(link(page, 'alpha')).toHaveCSS('text-decoration-line', 'underline');
-    await expect(link(page, 'alpha')).toHaveCSS('cursor', 'pointer');
+    // A folder name is text to click for editing, like the rest of the address; the underline marks whose menu it is.
+    await expect(link(page, 'alpha')).toHaveCSS('cursor', 'text');
+    await expect(link(page, 'alpha')).toHaveAttribute('title', alpha);
     await bar(page).screenshot({ path: test.info().outputPath('hovered-link.png') });
 
-    // The file's folder opens in the same tab with the file selected, and the file is one step Back.
-    await link(page, 'alpha').click();
+    // Open in the menu takes the tab to the file's folder with the file selected, and the file is one step Back.
+    await choose(app, link(page, 'alpha'), 'Open');
     await expect(page.getByRole('tab', { name: /alpha/ })).toHaveAttribute('aria-selected', 'true');
     await expect(tabs(page)).toHaveCount(1);
     await expect.poll(() => labels(page)).toEqual(['notes', 'build.txt', 'data.csv']);
@@ -80,14 +87,14 @@ test('each folder in a file address is a link that takes the tab to that folder'
     await expect(address(page)).toHaveValue(`file://${file}`);
 
     // A folder further up selects the folder the way led through.
-    await link(page, 'home').click();
+    await choose(app, link(page, 'home'), 'Open');
     await expect.poll(() => labels(page)).toEqual(['Projects']);
     await expect.poll(() => selected(page)).toEqual(['Projects']);
     await expect(address(page)).toHaveValue(`file://${home}`);
     await page.keyboard.press('Enter');
     await expect.poll(() => labels(page)).toEqual(['alpha']);
     // The slash after the scheme is the filesystem root.
-    await links(page).first().click();
+    await choose(app, links(page).first(), 'Open');
     await expect(address(page)).toHaveValue('file:///');
     await expect.poll(() => selected(page)).toEqual([root.split('/').filter(Boolean)[0]]);
     await expect(links(page)).toHaveCount(0);
@@ -110,11 +117,11 @@ test('a folder link opens a new tab from a middle click, a Ctrl click or its men
     await page.getByRole('tab', { name: /build\.txt/ }).click();
     await expect(address(page)).toHaveValue(`file://${file}`);
 
-    // The menu opens at the link, in the native menu layer, and leaves the file's tab as it is.
-    const open = async (name: string) => { await link(page, name).click({ button: 'right' }); await expect.poll(() => menuViews(app)).toBe(1); };
+    // The menu leaves the file's tab as it is until a row is chosen.
+    const open = (name: string) => openMenu(app, link(page, name));
     await open('home');
     const menu = app.windows().find(window => window.url().includes('menu-overlay=1'))!;
-    await expect(menu.getByRole('menuitem')).toHaveText(['Open in New Tab', 'Open to the Side', 'Copy Path']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Open', 'Open in New Tab', 'Open to the Side', 'Copy Path']);
     await menu.screenshot({ path: test.info().outputPath('link-menu.png') });
     await chooseNativeMenu(app, ['Copy Path']);
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(home);
@@ -133,10 +140,29 @@ test('a folder link opens a new tab from a middle click, a Ctrl click or its men
   } finally { await disposeApplication(app); await rm(root, { recursive: true, force: true }); }
 });
 
-test('the address is still edited by clicking it anywhere but on a link', async () => {
+test('the address is edited by clicking it anywhere, a folder name included', async () => {
   const { root, alpha, file, app, page } = await launch();
   try {
     await expect(links(page)).not.toHaveCount(0);
+    // A click on a folder name goes nowhere. It selects the whole address for editing, as a first click on the field does.
+    const whole = () => address(page).evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
+    for (const name of ['alpha', 'home']) {
+      await link(page, name).click();
+      await expect(address(page)).toBeFocused();
+      expect(await whole()).toEqual([0, `file://${file}`.length]);
+      await expect(bar(page).locator('.location-links')).toHaveCount(0);
+      await expect(address(page)).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+      await expect(address(page)).toHaveValue(`file://${file}`);
+      await expect(tabs(page)).toHaveText(['build.txt']);
+      // A second click places the caret where it lands, and what is typed there edits the address.
+      const box = (await address(page).boundingBox())!;
+      await page.mouse.click(box.x + box.width - 40, box.y + box.height / 2);
+      expect(await whole()).toEqual([`file://${file}`.length, `file://${file}`.length]);
+      await address(page).press('Escape');
+      await expect(address(page)).not.toBeFocused();
+      await expect(address(page)).toHaveValue(`file://${file}`);
+      await expect(links(page)).not.toHaveCount(0);
+    }
     // The file's own name is text, as is everything after the address.
     const name = await ownName(page);
     await page.mouse.click(name.x, name.y);

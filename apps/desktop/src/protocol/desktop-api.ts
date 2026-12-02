@@ -42,7 +42,7 @@ export type PickLinkTargetResult = {
 };
 
 /** What the menu of a folder name in the address bar can do with that folder. */
-export type LocationLinkCommand = 'open-tab' | 'open-side' | 'copy-path';
+export type LocationLinkCommand = 'open' | 'open-tab' | 'open-side' | 'copy-path';
 
 export type ProjectFolder = { path: string; name: string };
 

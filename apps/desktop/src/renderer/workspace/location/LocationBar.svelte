@@ -42,8 +42,8 @@ import type { AppActions } from '../../ports/ui-actions';
   let panelEdit = $state(0);
   let error = $state('');
   let selectOnClick = false;
-  // A file's address stays the text it is, and each folder in it is a link to that folder: a file tab
-  // reaches the folders above it as a folder tab's path bar does. Editing shows the plain field again.
+  // A file's address stays the text it is, and each folder in it has a menu that goes to that folder: a file
+  // tab reaches the folders above it as a folder tab's path bar does. Editing shows the plain field again.
   const filePath = $derived(review ? review.filePath : tab && tab.kind !== 'web' && tab.kind !== 'terminal' && !tab.isUntitled ? tab.path : '');
   const parts = $derived(filePath ? fileLocationParts(filePath) : []);
   const folders = $derived(parts.flatMap(part => part.path === undefined ? [] : [part.path]));
@@ -57,7 +57,7 @@ import type { AppActions } from '../../ports/ui-actions';
   }
   // The wheel turns over the field beneath as often as over a link, so the field listens for both.
   function wheel(event: WheelEvent) { if (links && scrollSideways(links, event)) scrolled(); }
-  // It first shows its end: the name of the file and the folders nearest to it, which is also text to click for editing.
+  // It first shows its end: the name of the file and the folders nearest to it.
   $effect(() => { void parts; void placement; if (links) { links.scrollLeft = links.scrollWidth; scrolled(); } });
   /** Empties the field and leaves the caret in it, wherever the keyboard was. */
   function clear() { editing = true; draft = ''; input?.focus(); search(); }
@@ -165,17 +165,25 @@ import type { AppActions } from '../../ports/ui-actions';
     error = '';
     void actions.openFolder(folder, { groupId, newTab: true, side, selection: cameFrom(folder) }).catch(reason => { error = String(reason); });
   };
-  /** A link as a browser treats one: a click goes there, a middle or Ctrl/Cmd click opens a tab. */
+  const newTab = (event: MouseEvent) => event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey));
+  /** A folder name is the address's own text: pressing it edits the whole address, as the first click anywhere
+   *  else in the field does. A click meant to open a tab leaves the field as it is. */
+  function press(event: MouseEvent) {
+    event.preventDefault();
+    if (event.button !== 0 || newTab(event)) return;
+    editing = true; input?.focus(); input?.select(); search();
+  }
+  /** A middle or Ctrl/Cmd click opens the folder in a tab, as on a browser link. Going there in this tab is in the menu. */
   function follow(event: MouseEvent, folder: string) {
     event.preventDefault();
-    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) openFolder(folder);
-    else if (event.button === 0) void go(fileLocation(folder), cameFrom(folder));
+    if (newTab(event)) openFolder(folder);
   }
   async function linkMenu(event: MouseEvent, folder: string) {
     event.preventDefault();
     try {
       const command = await actions.showLocationLinkMenu(folder, { x: event.clientX, y: event.clientY });
-      if (command === 'open-tab' || command === 'open-side') openFolder(folder, command === 'open-side');
+      if (command === 'open') await go(fileLocation(folder), cameFrom(folder));
+      else if (command === 'open-tab' || command === 'open-side') openFolder(folder, command === 'open-side');
     } catch (reason) { error = String(reason); }
   }
   function blur() { editing = false; panelMode = null; suggestions = []; forget(); void tick().then(measure); }
@@ -296,9 +304,9 @@ import type { AppActions } from '../../ports/ui-actions';
         }
       }} />
     {#if linked}
-      <!-- Only the links take the pointer: a click anywhere else lands on the field beneath and edits the address. -->
-      <div bind:this={links} class="location-links" class:cut-start={cut.start} class:cut-end={cut.end}>{#each parts as part}{#if part.path === undefined}{part.text}{:else}{@const folder = part.path}<a href={fileLocation(folder)} title={`Go to ${folder}`} tabindex="-1" draggable="false"
-        onmousedown={event => event.preventDefault()} onclick={event => follow(event, folder)} onauxclick={event => follow(event, folder)}
+      <!-- Only the folder names take the pointer, for their menu: a click on one edits the address as a click anywhere else does. -->
+      <div bind:this={links} class="location-links" class:cut-start={cut.start} class:cut-end={cut.end}>{#each parts as part}{#if part.path === undefined}{part.text}{:else}{@const folder = part.path}<a href={fileLocation(folder)} title={folder} tabindex="-1" draggable="false"
+        onmousedown={press} onclick={event => follow(event, folder)} onauxclick={event => follow(event, folder)}
         oncontextmenu={event => void linkMenu(event, folder)}>{part.text}</a>{/if}{/each}</div>
     {/if}
     <button class="location-clear" type="button" aria-label="Clear address" title="Clear address" hidden={!draft}
@@ -427,7 +435,8 @@ import type { AppActions } from '../../ports/ui-actions';
     mask-image: linear-gradient(to right, transparent, #000 var(--cut-start), #000 calc(100% - var(--cut-end)), transparent); }
   .location-links.cut-start { --cut-start: 18px; }
   .location-links.cut-end { --cut-end: 18px; }
-  .location-links a { color: inherit; text-decoration: none; cursor: pointer; pointer-events: auto; }
+  .location-links a { color: inherit; text-decoration: none; cursor: text; pointer-events: auto; }
+  /* The underline marks the folder its menu, or a middle click, acts on. */
   .location-links a:hover { text-decoration: underline; }
   .location-clear { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; min-width: 19px; width: 19px; height: 19px; padding: 0; border-radius: 50%; color: var(--app-muted-text); }
   .location-clear[hidden] { display: none; }
