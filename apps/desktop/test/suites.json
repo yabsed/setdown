@@ -12,6 +12,8 @@
       "src/core/browser/reader-article.test.ts",
       "src/core/browser/conversation-reader.test.ts",
       "src/core/browser/reader-export.test.ts",
+      "src/core/browser/reader-figure.test.ts",
+      "src/main/browser/browser-reader.test.ts",
       "src/core/browser/web-store.test.ts",
       "src/core/browser/user-agent.test.ts",
       "src/core/browser/web-launch.test.ts",
@@ -131,6 +133,10 @@
       "src/renderer/workspace/media-cache.test.ts",
       "src/renderer/workspace/text-workspace.test.ts",
       "src/core/image/image-recipe.test.ts",
+      "src/core/image/image-ops.test.ts",
+      "src/core/image/image-selection.test.ts",
+      "src/core/image/image-keys.test.ts",
+      "src/core/image/image-zoom.test.ts",
       "src/main/documents/image-save.test.ts",
       "src/renderer/image/image-edit-sessions.test.ts",
       "src/renderer/language/builtin-diagnostics.test.ts",
@@ -306,6 +312,9 @@
       "previewContract": true
     },
     "media/image-reader.spec.ts": {
+      "previewContract": true
+    },
+    "media/image-viewer.spec.ts": {
       "previewContract": true
     },
     "media/file-copy.spec.ts": {

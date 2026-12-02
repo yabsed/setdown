@@ -24,7 +24,7 @@ import { BrowserFavicons } from './browser-favicons';
 import { declaredIcons } from '../../core/browser/favicon';
 import { BrowserDownloads } from './browser-downloads';
 import { BrowserPdf } from './browser-pdf';
-import { extractReaderArticle, holdReaderAnchor, restoreReaderAnchor } from './browser-reader';
+import { extractReaderArticle, holdReaderAnchor, prepareConversation, restoreReaderAnchor } from './browser-reader';
 import { readReaderAnchor, type ReaderAnchor } from '../../core/browser/reader-article';
 import { asksEachTime, BrowserPermissions, pageOnly } from './browser-permissions';
 import { BrowserDialogs } from './browser-dialogs';
@@ -922,6 +922,8 @@ export class BrowserManager {
       const document = entry.document, url = wc.getURL();
       if (!this.live(entry) || !isWebURL(url)) return;
       this.askIcons(entry);
+      // A conversation page is made ready for Reader before its key is pressed (browser-reader.ts).
+      void prepareConversation(wc).catch(() => {});
       void wc.executeJavaScriptInIsolatedWorld(991, [{ code: 'document.contentType' }]).then(type => {
         if (type === 'application/pdf' && this.live(entry) && entry.document === document && entry.page.url === url && !entry.pdf) this.openPdf(entry);
       }).catch(() => {});

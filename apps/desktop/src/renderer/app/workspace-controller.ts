@@ -2,6 +2,8 @@ import { visibleTabs } from '../../core/workspace/tab-clusters';
 import { fileLocation } from '../../core/document/file-location';
 import { parentFolder } from '../../core/files/folder-presentation';
 import { imageSessions } from '../image/image-edit-sessions';
+import { copyShownImage, panShownImage, stepImageZoom } from '../image/image-viewer-state.svelte';
+import { UPRIGHT } from '../../core/image/image-orientation';
 import { docxSessions } from '../docx/docx-sessions';
 import { pptxSessions } from '../pptx/pptx-sessions';
 import { officeEditSessions } from '../office-edit/office-editors';
@@ -108,7 +110,9 @@ export function startWorkspace(desktop: DesktopPort) {
           editor.editor.focus();
         }
       },
-    changeZoom: (steps, scope, tabId) => desktop.changeZoom(steps, scope, tabId),
+    // A picture viewer zooms from the scale its picture is seen at, which for a fitted picture is not the tab's zoom.
+    changeZoom: (steps, scope, tabId) => { if (scope !== 'text' || !stepImageZoom(tabId, steps)) desktop.changeZoom(steps, scope, tabId); },
+    imageNavigate: (tabId, path) => tabs.navigateLocation(tabId, fileLocation(path), undefined, undefined, true),
     focusLocationContent: groupId => {
       const id = workspace.groups.groups.find(group => group.id === groupId)?.activeId;
       const tab = id ? workspace.find(id) : null;
@@ -118,6 +122,7 @@ export function startWorkspace(desktop: DesktopPort) {
       }
       if (tab.kind === 'web' && !browser.readers[tab.id]) { void desktop.browser.command(tab.id, 'focus'); return; }
       if (isDocumentTab(tab) && tab.surface === 'editor') { editor.editor?.focus(); return; }
+      if (isDocumentTab(tab) && tab.document.kind === 'image') { document.querySelector<HTMLElement>(`[data-media-tab="${tab.id}"] .image-viewport`)?.focus({ preventScroll: true }); return; }
       if (tab.kind === 'terminal') { window.dispatchEvent(new CustomEvent('setdown:focus-terminal', { detail: tab.id })); return; }
       if (isDocumentTab(tab) && tab.surface === 'viewer' && hasMarkdownPreview(tab.document)) reader.send(tab.id, { command: 'marktex:focus-preview' });
       else document.querySelector<HTMLElement>(`.editor-group[data-group-id="${groupId}"] .inputarea, .editor-group[data-group-id="${groupId}"] .xterm-helper-textarea`)?.focus();
@@ -436,9 +441,22 @@ export function startWorkspace(desktop: DesktopPort) {
     pickerClosing: (tabId, requestId) => picker.closing(tabId, requestId) });
   const picker = createPickerController({ desktop, workspace, tabs, projectFolder: () => project.folder?.path ?? null });
   const stopFileCommands = installFileCommandTarget(desktop.explorer, () => project.open && project.visible);
-  /** The file or folder itself goes on the clipboard, as from a folder tab: wherever it is on the filesystem. */
-  const copyFile = (path: string) => desktop.files.setClipboard([path], false);
-  const stopTabFileCopy = installTabFileCopy({ tab: () => project.gitDiffActive ? null : workspace.active, copy: copyFile,
+  /**
+   * The file or folder itself goes on the clipboard, as from a folder tab: wherever it is on the filesystem.
+   * A picture open in a tab takes its pixels along, so the same copy also pastes into a document or a chat.
+   * Where main cannot decode the format, or cannot read the file, the file alone goes, as it always did.
+   */
+  const copyFile = async (path: string): Promise<unknown> => {
+    const picture = workspace.documents.some(tab => tab.document.kind === 'image' && !tab.document.isUntitled && tab.document.path === path);
+    if (picture && await desktop.copyImage(path, UPRIGHT).catch(() => 'needs-pixels' as const) === 'copied') return;
+    return desktop.files.setClipboard([path], false);
+  };
+  /** Copy in a tab with nothing selected. A picture goes as its viewer shows it, turned if it was turned; any other file as itself. */
+  const copyShown = (path: string): Promise<unknown> => {
+    const tab = workspace.active;
+    return (tab && isDocumentTab(tab) && tab.document.kind === 'image' && tab.document.path === path ? copyShownImage(tab.id) : null) ?? copyFile(path);
+  };
+  const stopTabFileCopy = installTabFileCopy({ tab: () => project.gitDiffActive ? null : workspace.active, copy: copyShown,
     failed: error => { browser.error = String(error); } });
   /** Folders requested by the launch arguments, a second instance or another application's "Show in folder". */
   const showRequestedFolder = (request: import('../../protocol/files').FolderOpenRequest) => {
@@ -818,7 +836,10 @@ export function startWorkspace(desktop: DesktopPort) {
       if (event.key === 'Escape' && sidebarOwnsEscape(event.target instanceof Element ? event.target : null)) return;
       if (!event.isComposing && event.altKey && !event.ctrlKey && !event.metaKey && !terminalOwnsInput(event.target)
         && ['ArrowLeft', 'ArrowRight'].includes(event.key) && !project.gitDiffActive && workspace.activeId) {
-        event.preventDefault(); actions.navigateHistory(workspace.activeId, event.key === 'ArrowLeft' ? -1 : 1); return;
+        event.preventDefault();
+        // A picture wider than its view is scrolled by these keys, as in gThumb; any other tab goes through its history.
+        if (!panShownImage(workspace.activeId, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)) actions.navigateHistory(workspace.activeId, event.key === 'ArrowLeft' ? -1 : 1);
+        return;
       }
       if (!event.isComposing && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 't') {
         event.preventDefault();

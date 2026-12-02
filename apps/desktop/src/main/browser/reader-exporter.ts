@@ -38,9 +38,10 @@ export async function exportReader(window: BrowserWindow, article: ReaderArticle
   } else {
     const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
     const profile = themeProfile(theme);
-    const body = await withFormulas(sanitizedReaderHtml(article));
+    // A figure of the page is drawn as the page drew it (core/browser/reader-figure.ts); in it only what the page gave an element counts.
+    const body = await withFormulas(sanitizedReaderHtml(article, true));
     const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; font-src data:; style-src 'unsafe-inline'">
-      <style>${body.style}body{font:14px/1.6 ${APP_FONT_FAMILY};color:${profile.palette.text};background:${profile.preview.background};padding:2em}h1,h2,h3{line-height:1.3}table{border-collapse:collapse}td,th{border:1px solid ${profile.palette.border};padding:.5em}img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:${profile.palette.accent}}@page{size:A4;margin:15mm}</style>
+      <style>${body.style}body{font:14px/1.6 ${APP_FONT_FAMILY};color:${profile.palette.text};background:${profile.preview.background};padding:2em}h1,h2,h3{line-height:1.3}table{border-collapse:collapse}td,th{border:1px solid ${profile.palette.border};padding:.5em}img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:${profile.palette.accent}}[data-setdown-figure]{position:relative;box-sizing:border-box;max-width:100%;overflow:hidden;margin:1em 0;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}article [data-setdown-figure] :is(div,p,span,section,h1,h2,h3,h4,h5,h6,ul,ol,li):not(.katex,.katex *){box-sizing:border-box;margin:0;padding:0;border:0;background:none;font-size:inherit;font-weight:inherit;line-height:inherit;color:inherit;text-align:inherit;min-width:0}@page{size:A4;margin:15mm}</style>
       <article class="markdown-preview" data-for="preview"><h1>${escape(article.title)}</h1><p>${escape([article.byline, article.siteName].filter(Boolean).join(' · '))}</p>
       <p><a href="${escape(article.url)}">${escape(article.url)}</a></p>${body.html}</article>`;
     const print = new BrowserWindow({ show: false, width: 794, height: 1123, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });

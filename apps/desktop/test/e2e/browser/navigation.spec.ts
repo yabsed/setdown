@@ -261,9 +261,14 @@ test('file URLs and web addresses replace the current tab, including PDFs outsid
     await go(pathToFileURL(image).href);
     const imageReader = f.page.getByRole('region', { name: 'Image reader', exact: true });
     await expect(imageReader).toHaveAttribute('data-image-ready', 'true');
-    await expect(imageReader.getByRole('combobox', { name: 'Image zoom' })).toHaveValue('1.2');
-    await expect(f.page.getByRole('button', { name: 'Reset image zoom', exact: true })).toHaveText('120%');
-    await expect.poll(() => imageReader.locator('img').evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(2880, 0);
+    // A picture opens fitted whatever zoom its tab carries, and the location bar reads the scale it is seen at.
+    // The tab keeps its own 120% for the page that follows.
+    await expect(imageReader.getByRole('combobox', { name: 'Image zoom' })).toHaveValue('fit');
+    await expect.poll(async () => {
+      const width = await imageReader.locator('img').evaluate(node => node.getBoundingClientRect().width);
+      const shown = await f.page.getByRole('button', { name: 'Reset image zoom', exact: true }).textContent();
+      return width > 0 && width < 2400 && shown === `${Math.round(width / 24)}%`;
+    }).toBe(true);
     await go(`${f.origin}/second`);
     await expect(f.page.getByRole('button', { name: 'Reset website zoom', exact: true })).toHaveText('120%');
     await expect(selected).toContainText('Second page');

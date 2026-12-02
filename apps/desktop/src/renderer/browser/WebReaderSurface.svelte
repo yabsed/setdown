@@ -2,6 +2,7 @@
   import { errorReason } from '../../core/ui/error-reason';
   import { onMount } from 'svelte';
   import DOMPurify from 'dompurify';
+  import { drawFigures } from '../../core/browser/reader-figure';
   import type { AppActions } from '../ports/ui-actions';
   import type { ReaderAnchor, ReaderSnapshot } from '../../protocol/browser';
   import { GOLDEN_TOP_RATIO } from '../../core/preview/viewport-anchor';
@@ -198,6 +199,8 @@
       pre.classList.add('language-text');
       pre.querySelector('code')?.classList.add('language-text');
     }
+    // What the page drew with boxes (a chart's bars, a card's frame) is drawn as the page drew it.
+    drawFigures(content);
     void applyTheme();
     // Formulas drawn after the article was already shown (the theme failed first) change its height.
     void formulas.then(() => { if (current() && (readyTheme || unthemed) && !userScrolled) place(); });
@@ -371,6 +374,20 @@
   .web-reader :global(pre > code) { font-size: inherit; color: inherit; }
   .web-reader :global(pre) { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
   .web-reader :global(table) { display: block; max-width: 100%; overflow-x: auto; }
+  /* A figure of the page (core/browser/reader-figure.ts): a chart's bars, the boxes of a diagram, a card.
+     Its layout and colours are the page's, set on its elements by drawFigures; its type is Reader's. Nothing
+     in it is drawn outside it. Inside, an element has no margin, frame or size from the theme: only what
+     the page gave it. Formulas keep the rules that draw them. */
+  .web-reader :global([data-setdown-figure]) {
+    position: relative; box-sizing: border-box; max-width: 100%; overflow: hidden; contain: paint;
+    margin-block: calc(16px * var(--reader-scale));
+  }
+  .web-reader :global([data-setdown-figure] :is(div, p, span, section, article, header, footer, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd):not(.katex, .katex *)) {
+    box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important;
+    font-size: inherit !important; font-weight: inherit !important; line-height: inherit !important; color: inherit !important;
+    text-align: inherit !important; min-width: 0; max-width: 100%;
+  }
+  .web-reader :global([data-setdown-figure] svg) { max-width: none; flex: none; }
   /* KaTeX's own SVGs (roots, stretched brackets) have a calculated height; their wide viewBoxes collapse under height: auto. */
   .web-reader :global(img), .web-reader :global(svg:not(.katex svg)) { max-width: 100%; height: auto; }
   /* Pictures have a measure of their own, narrower than the text's, and take at most half the

@@ -2,7 +2,7 @@ import { pathDialog } from '../dialogs/path-picker';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { MAX_EDIT_EDGE, MAX_EDIT_PIXELS, validRecipe } from '../../core/image/image-recipe';
+import { MAX_EDIT_EDGE, MAX_EDIT_PIXELS, recipeSize, validRecipe } from '../../core/image/image-recipe';
 import type { ImageFormat } from '../../core/image/image-recipe';
 import type { ImageSaveRequest, ImageSource } from '../../protocol/image-edit';
 import type { DiskVersion, SaveResult } from '../../protocol/desktop-api';
@@ -92,7 +92,8 @@ export function installImageEditIpc(channels: WindowIpc, documents: DocumentMana
         throw Error('This image changed on disk. Reload it or use Save As with a different filename.');
       const bytes = await exportImage({ bytes: source.bytes, width: source.width, height: source.height, recipe }, source.lifetime.signal);
       const metadata = await sharp(bytes, { limitInputPixels: MAX_EDIT_PIXELS }).metadata();
-      if (metadata.format !== recipe.format || metadata.width !== recipe.width || metadata.height !== recipe.height)
+      const size = recipeSize(recipe, source.width, source.height)!;
+      if (metadata.format !== recipe.format || metadata.width !== size.width || metadata.height !== size.height)
         throw Error('The exported image did not match the requested format and dimensions.');
       const version = await writeImage(target, bytes, expected, alive);
       source.hash = imageHash(bytes); source.version = version; source.path = target;

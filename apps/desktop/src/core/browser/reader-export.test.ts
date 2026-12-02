@@ -24,6 +24,23 @@ describe('reading view exports', () => {
     const markdown = readerMarkdown({ ...article, content: '<table><tr><th colspan="2">Title</th></tr><tr><td>A</td><td>B</td></tr></table>' });
     expect(markdown).toContain('<th colspan="2">Title</th>'); expect(markdown).toContain('<td>A</td><td>B</td>');
   });
+  it('draws a figure in a written-out page from checked styles only, and writes its rows as lines in Markdown', () => {
+    const figure = '<div data-setdown-figure="rgb(255, 255, 255)" data-setdown-style="display:flex;border:1px solid rgba(13, 13, 13, 0.1);position:fixed;background-image:url(https://example.org/a.png)" style="position:fixed">'
+      + '<h3 data-setdown-style="font-size:1.125em">Vote share</h3>'
+      + '<div data-setdown-row="" data-setdown-style="display:flex"><div data-setdown-style="flex:0 0 4em"><p>2015</p></div>'
+      + '<div data-setdown-style="flex:1 1 0%;height:2.5em"><div data-setdown-style="width:100%;background-color:rgb(139, 120, 171)"></div></div><strong data-setdown-style="text-align:right">12.6%</strong></div></div>'
+      + '<p style="color:red" data-setdown-style="expression(1)">After</p>';
+    const drawn = sanitizedReaderHtml({ ...article, content: figure }, true);
+    expect(drawn).toContain('<div data-setdown-figure="rgb(255, 255, 255)" style="display:flex;border:1px solid rgba(13, 13, 13, 0.1)">');
+    expect(drawn).toContain('<div style="width:100%;background-color:rgb(139, 120, 171)"></div>');
+    expect(drawn).toContain('<p>After</p>');
+    expect(drawn).not.toMatch(/position|url\(|data-setdown-style|color:red|expression/);
+    // Without figures (Markdown) no style at all is written.
+    expect(sanitizedReaderHtml({ ...article, content: figure })).not.toMatch(/style=|data-setdown-figure/);
+    const markdown = readerMarkdown({ ...article, content: figure });
+    expect(markdown).toContain('### Vote share\n\n2015 · **12.6%**\n\nAfter');
+  });
+
   it('uses portable names that cannot escape the selected save directory', () => {
     expect(readerFileName('../../folder\\article:*?')).not.toMatch(/[/\\:*?]/); expect(readerFileName('CON')).toBe('article'); expect(readerFileName('')).toBe('article');
   });

@@ -3,7 +3,7 @@ import type { MarkTexApi } from '../../protocol/desktop-api';
 /** Renderer가 Electron preload에 요구하는 유일한 외부 포트. */
 export type DesktopPort = MarkTexApi;
 
-export type ImagePort = Pick<MarkTexApi, 'readImageBytes' | 'setTabZoom'>;
+export type ImagePort = Pick<MarkTexApi, 'readImageBytes' | 'setTabZoom' | 'readSiblingImage' | 'copyImage' | 'showImageMenu' | 'setImageFullScreen' | 'onImageFullScreenLeft' | 'files' | 'openLink'>;
 export type VideoPort = Pick<MarkTexApi, 'mediaUrl'>;
 export type OfficePort = Pick<MarkTexApi, 'readOfficeBytes' | 'openLink'>;
 export type DocxPort = Pick<MarkTexApi, 'openLink'>;

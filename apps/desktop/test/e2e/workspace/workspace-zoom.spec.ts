@@ -101,8 +101,9 @@ for (const extension of ['ts', 'pdf', 'svg']) test(`new ${extension} tabs restor
   test.setTimeout(90_000);
   const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-document-zoom-'));
   const file = path.join(root, `remembered.${extension}`), neighbor = path.join(root, 'neighbor.txt');
+  // The picture is smaller than the window: a picture opens fitted, and only one that fits as it is opens at 100%.
   await writeFile(file, extension === 'pdf' ? pdfFixture() : extension === 'svg'
-    ? '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="red"/></svg>'
+    ? '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="red"/></svg>'
     : 'const remembered = 1;\n');
   await writeFile(neighbor, 'Neighbor\n');
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
@@ -322,7 +323,10 @@ test('PDF and image wheel zoom preserve the cursor point, file state and fit mod
     await page.evaluate(file => window.marktex.openLink(`marktex-resource://file${file}`), image);
     const imageReader = page.getByRole('region', { name: 'Image reader', exact: true });
     await expect(imageReader).toHaveAttribute('data-image-ready', 'true');
-    await imageReader.getByRole('button', { name: '100%', exact: true }).click();
+    // A picture larger than the window opens fitted; an explicit zoom is chosen from the viewer's own list.
+    const imageZoom = () => imageReader.getByRole('combobox', { name: 'Image zoom' });
+    await expect(imageZoom()).toHaveValue('fit');
+    await imageZoom().selectOption('1');
     const viewport = imageReader.getByRole('region', { name: 'Image canvas' });
     await viewport.evaluate(node => { node.scrollLeft = 500; node.scrollTop = 400; });
     const imageBox = (await viewport.boundingBox())!;
@@ -331,18 +335,18 @@ test('PDF and image wheel zoom preserve the cursor point, file state and fit mod
       const r = node.getBoundingClientRect(); return [(point.x - r.left) / r.width, (point.y - r.top) / r.height];
     }, imagePoint);
     await pinch(app, 1.3, viewport);
-    await expect.poll(async () => Number(await imageReader.getByRole('combobox', { name: 'Image zoom' }).inputValue())).toBeGreaterThan(1);
-    await imageReader.getByRole('button', { name: '100%', exact: true }).click();
+    await expect.poll(async () => Number(await imageZoom().inputValue())).toBeGreaterThan(1);
+    await imageZoom().selectOption('1');
     const imageBefore = await imageCoordinate();
     await page.mouse.move(imagePoint.x, imagePoint.y); await page.keyboard.down('Control');
     await page.mouse.wheel(0, -80); await page.keyboard.up('Control');
-    const imageZoom = () => imageReader.getByRole('combobox', { name: 'Image zoom' });
     await expect.poll(async () => Number(await imageZoom().inputValue())).toBeCloseTo(1.1, 4);
     const imageAfter = await imageCoordinate();
     expect(Math.abs(imageAfter[0] - imageBefore[0])).toBeLessThan(.001);
     expect(Math.abs(imageAfter[1] - imageBefore[1])).toBeLessThan(.001);
     await page.evaluate(file => window.marktex.openLink(`marktex-resource://file${file}`), otherImage);
-    await expect(imageReader).toHaveAttribute('data-image-ready', 'true'); await expect(imageZoom()).toHaveValue('1');
+    // Another picture is not given this one's zoom: it opens fitted.
+    await expect(imageReader).toHaveAttribute('data-image-ready', 'true'); await expect(imageZoom()).toHaveValue('fit');
     await page.getByRole('tab').filter({ hasText: 'large.svg' }).click();
     await expect(imageZoom()).toHaveValue('1.1');
     await expect(page.getByRole('button', { name: 'Reset image zoom', exact: true })).toHaveText('110%');
@@ -353,7 +357,7 @@ test('PDF and image wheel zoom preserve the cursor point, file state and fit mod
     await page.keyboard.press('Control+='); await page.keyboard.press('Control+0');
     await expect(imageZoom()).toHaveValue('1.1');
     expect(await activeTextZoom(page)).toBe(110);
-    await imageReader.getByRole('button', { name: 'Fit width', exact: true }).click();
+    await imageZoom().selectOption('fit-width');
     await expect(imageZoom()).toHaveValue('fit-width');
     const fitWidth = await imageReader.locator('img').evaluate(node => node.getBoundingClientRect().width);
     await page.keyboard.press('Control+=');

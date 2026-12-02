@@ -158,7 +158,11 @@ runs must fail rather than silently retry or fall back to the user's display.
 
 PDF and image tabs use a separate shell-rendered surface cache (not native
 Markdown views). `renderer/workspace/media-cache.ts` retains the three most
-recently visited surfaces, keyed by tab, path, kind and disk version. Warm PDF
+recently visited surfaces, keyed by tab, path, kind and disk version. A picture
+tab is keyed by the tab alone: its viewer steps through the pictures of a folder
+and reloads a changed file inside the one surface, so the cache hands the mounted
+viewer the tab's new document with that picture's own saved position instead of
+mounting another. Warm PDF
 returns preserve canvas/worker/scroll identity; closed, evicted or superseded
 surfaces release their resources. Closing a tab removes its surface; activating
 an evicted neighboring replacement can refill the cache up to its capacity.
@@ -195,8 +199,8 @@ same type and different views of the same file do not share zoom. The two panes
 of a Git review share its review tab's factor, including the two image versions.
 Image comparisons are shell-rendered, read-only views of bounded version bytes;
 they do not change Markdown preparation, model ownership or native bounds.
-Their Fit control publishes a common tab percentage and their numeric/wheel
-controls leave Fit, as ordinary image tabs do. Seti file icons in Explorer/SCM
+Their Fit control publishes a common tab percentage; their numeric/wheel
+controls leave Fit, as an ordinary image tab's do. Seti file icons in Explorer/SCM
 use a local font and static associations without loading an editor or reading
 file contents. `git/image-diff.spec.ts` and `project/file-icons.spec.ts` cover
 these surfaces; all existing transition and timing guarantees remain required.
@@ -227,6 +231,38 @@ fit mode. Cursor anchors, worker/canvas/model identity, rotation, reading positi
 Undo and focus must survive zoom. Synchronous media geometry updates reconcile
 only the latest acknowledged request, so rapid gestures cannot rewind to an older
 IPC snapshot. Cached inactive surfaces never publish fit changes.
+
+An ordinary picture tab (the picture viewer, `renderer/image/ImageSurface.svelte`
+and `image-viewer.svelte.ts`) follows its own rule for fitting since 2026-12-02,
+in place of "Fit publishes the tab percentage". A picture opens fitted to its
+pane and is never enlarged to fill it. The ways of fitting (gThumb's six:
+Automatic, Full Image, Maximize Size, Fill Space, Maximize Width, Maximize
+Height) are scales the
+viewer calculates: they follow the viewport, are saved with the picture's reading
+position, and are not written to the tab, so a tab that carries 120% shows a
+fitted picture and still carries 120% to the resource that follows. Only an
+explicit zoom is the tab's percentage: the viewer's list, its zoom keys,
+Ctrl+wheel, a pinch and the location bar's buttons, all of which step from the
+scale the picture is seen at. Wheel and pinch keep the point under the cursor;
+the others keep the middle of the view. A picture
+whose saved position holds an explicit zoom opens at its tab's percentage, so a
+new tab restores the file's last zoom and an existing tab that navigates to the
+file keeps its own. The location bar shows the scale the picture is seen at
+(`image-viewer-state.svelte.ts`), which for a fitted picture is not the tab's
+percentage. A step to another picture of the folder keeps a fitting mode and
+returns an explicit zoom to Fit. Opening the image editor from a fitted picture
+writes the scale seen to the tab, which is the percentage the editor draws at.
+`workspace-zoom.spec.ts`, `browser/navigation.spec.ts`, `media/image-reader.spec.ts`
+and `media/image-viewer.spec.ts` cover this.
+
+The viewer's layout is gThumb's (`vendor/gthumb`, `data/ui/viewer.ui`): a header
+with the file's name and size, and over the picture a position box and a zoom
+bar (percentage, steps, slider, 100%, Full Image, the menu of ways to fit) that
+are out of sight while the pointer rests, come with it, stay under it and go a
+second later; F7 toggles them. F8 shows the folder's thumbnails beside the
+picture, I its properties. The picture stands on the theme's ground by default
+(View menu: dark, light, neutral), not on gThumb's near-black; the editor always
+uses the theme's. The layout test in `media/image-viewer.spec.ts` checks these.
 
 Legacy text/terminal preference fields remain readable but cannot seed new tabs.
 The former global code preference is ignored; former website-only settings migrate
@@ -403,7 +439,8 @@ without focusing or showing the hidden web page in Reader mode.
 The Electron test helper enables Chromium sandbox, matching production and
 allowing MV3 service-worker preloads to run.
 Terminal, video and PDF/image bars use the same tab factor; PDF/image rendering
-applies it to the original size (Fit writes the calculated percentage to the tab). Each split's controls
+applies it to the original size (a PDF's Fit writes the calculated percentage to the tab; a fitted picture shows
+the scale it is seen at and leaves the tab's percentage as it is). Each split's controls
 address its own tab. Updates from wheels and menus keep the addressed tab's percentage current; indicators add no native captures, navigation,
 or layout polling. `test/e2e/browser/*.spec.ts`, `workspace-zoom.spec.ts`, and
 `terminal.spec.ts` cover the toolbar routing alongside the existing zoom checks.

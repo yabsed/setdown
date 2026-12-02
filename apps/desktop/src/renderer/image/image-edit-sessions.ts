@@ -1,4 +1,4 @@
-import { ImageHistory, initialRecipe, validRecipe, type ImageRecipe } from '../../core/image/image-recipe';
+import { ImageHistory, initialRecipe, readRecipe, validRecipe, type ImageRecipe } from '../../core/image/image-recipe';
 import type { DocumentContent as DocumentTab } from '../../core/workspace/document-store';
 import type { DocumentContentOwner } from '../ports/document-content';
 import type { ImageEditApi, ImageSource } from '../../protocol/image-edit';
@@ -33,7 +33,7 @@ class ImageSessions implements DocumentContentOwner {
         if (this.pending.get(file) !== task || !this.tabs().some(t => t.document.path === file)) {
           this.api.release(source.id); throw Error('The image is no longer open.');
         }
-        const session = { source, path: file, history: new ImageHistory(initialRecipe(source.width, source.height, source.format)), busy: false };
+        const session = { source, path: file, history: new ImageHistory(initialRecipe(source.format)), busy: false };
         for (const t of this.tabs()) if (t.document.path === file) this.entries.set(t.id, session);
         this.notify(); return session;
       }).finally(() => { if (this.pending.get(file) === task) this.pending.delete(file); });
@@ -43,11 +43,18 @@ class ImageSessions implements DocumentContentOwner {
   }
   edit(id: string, recipe: ImageRecipe) {
     const s = this.get(id);
-    if (!s || !validRecipe(recipe, s.source.width, s.source.height)) throw Error('Invalid crop or output dimensions.');
+    if (!s || !validRecipe(recipe, s.source.width, s.source.height)) throw Error('This step cannot be applied: the picture would be outside what can be edited (8192 pixels a side, 24 megapixels).');
     if (s.history.commit(recipe)) this.revised(s);
+  }
+  /** An edit as a snapshot kept it, which may be in the form an earlier editor wrote. */
+  restore(id: string, value: unknown) {
+    const s = this.get(id), recipe = s && readRecipe(value, s.source.width, s.source.height);
+    if (!recipe) throw Error('The unsaved edit of this picture could not be read.');
+    this.edit(id, recipe);
   }
   undo(id: string) { const s = this.get(id); if (s?.history.undo()) this.revised(s); }
   redo(id: string) { const s = this.get(id); if (s?.history.redo()) this.revised(s); }
+  revert(id: string) { const s = this.get(id); if (s?.history.revert()) this.revised(s); }
   private revised(s: ImageSession) { for (const tab of this.tabs()) if (this.get(tab.id) === s) tab.revision++; this.notify(); }
   async renderDetail(id: string, recipe: ImageRecipe) {
     const s = this.get(id); if (!s) throw Error('The image is no longer open.');

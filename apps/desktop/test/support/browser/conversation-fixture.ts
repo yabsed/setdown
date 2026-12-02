@@ -80,6 +80,102 @@ export function signedInConversation(unloaded = 2): string {
     <div class="composer"><form><textarea placeholder="ChatGPT에게 메시지를 쓰세요"></textarea></form><p>Message composer note</p></div></div></div></div></main></div>${WHEELS}</body></html>`;
 }
 
+/** What the figures of figureConversation say and how the page draws them. */
+export const FIGURES = {
+  prompt: 'How did the vote shares change?',
+  bars: { title: 'Vote share by year', rows: [['2015', '12.6%', 100], ['2017', '1.8%', 14.2857]] as [string, string, number][], colour: 'rgb(139, 120, 171)', source: 'Source: election results' },
+  flow: ['The leader leaves or loses', 'Supporters at the edge drift away', 'Core activists gain weight', 'A smaller, more uniform party'], box: 'rgb(244, 244, 244)',
+  cards: [{ title: 'What held', text: 'The core vote stayed.', colour: 'rgb(16, 163, 127)' }, { title: 'What broke', text: 'The edge left.', colour: 'rgb(224, 49, 49)' }],
+  chart: { title: 'Support for the policy', keys: [['Alpha', 'rgb(202, 128, 118)'], ['Beta', 'rgb(107, 143, 185)']] as [string, string][], groups: [['Group one', 96, 80], ['Group two', 41, 12]] as [string, number, number][] },
+  seats: { title: 'Seats of 120', parts: [[53, 'rgb(202, 128, 118)'], [48, 'rgb(107, 143, 185)'], [19, 'rgb(79, 177, 156)']] as [number, string][] },
+  forged: 'A paragraph the page marked as a figure itself.',
+};
+
+/**
+ * A conversation whose answer holds figures, as ChatGPT's answers of 2026-12 draw them: with boxes, by style
+ * alone. A bar chart in a card (name, bar and value on one line; the bar is an element without letters), a
+ * diagram of boxes and arrows with centred text, two cards side by side with a coloured icon beside each
+ * title, a chart outside any frame with a legend of coloured dots, and one bar of segments as wide as their
+ * shares. The styles come from classes, as on the site. One paragraph carries Reader's own marks, written
+ * by the page: Reader must not take them.
+ */
+export function figureConversation(): string {
+  const text = (index: number) => `<p class="text" data-d-component="text" data-marker="1-${index}">${paragraphText(1, index)}</p>`;
+  const bars = `<div class="card" data-figure="bars"><h3 class="card-title" data-d-component="title">${FIGURES.bars.title}</h3>`
+    + FIGURES.bars.rows.map(([name, value], index) => `<div class="bar-row"><div class="bar-name"><p class="plain">${name}</p></div>`
+      + `<div class="bar-track"><div class="bar-fill fill-${index}"></div></div><div class="bar-value"><p class="plain">${value}</p></div></div>`).join('')
+    + `<p class="plain source">${FIGURES.bars.source} <span role="button" tabindex="0" class="chip"><span>Example Library</span></span></p></div>`;
+  const flow = `<div class="card" data-figure="flow">` + FIGURES.flow.map((step, index, all) => `<div class="flow-box${index === 0 ? ' strong' : ''}${index === all.length - 1 ? ' strong last' : ''}"><p class="plain">${step}</p></div>`)
+    .join(`<div class="flow-arrow" aria-hidden="true"><p class="plain">↓</p></div>`) + `</div>`;
+  const cards = `<div class="verdicts" data-figure="cards">` + FIGURES.cards.map(card => `<div class="verdict"><div class="verdict-head">`
+    + `<svg class="icon" viewBox="0 0 20 20" fill="none" stroke="${card.colour}" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="8"></circle><path d="M6 10l3 3 5-6"></path></svg>`
+    + `<p class="plain">${card.title}</p></div><p class="plain">${card.text}</p></div>`).join('') + `</div>`;
+  const chart = `<div class="chart" data-figure="chart"><p class="plain chart-title">${FIGURES.chart.title}</p><div class="legend">`
+    + FIGURES.chart.keys.map(([name], index) => `<span class="key"><span class="dot series-${index}"></span>${name}</span>`).join('') + `</div>`
+    + FIGURES.chart.groups.map(([name, ...shares], group) => `<div class="group"><p class="plain">${name}</p>`
+      + shares.map((share, index) => `<div class="pair"><div class="track"><div class="fill series-${index} share-${group}-${index}"></div></div><span class="share">${share}%</span></div>`).join('') + `</div>`).join('') + `</div>`;
+  const seats = `<div class="card" data-figure="seats"><h3 class="card-title" data-d-component="title">${FIGURES.seats.title}</h3><div class="segments">`
+    + FIGURES.seats.parts.map(([count], index) => `<div class="segment part-${index}"><p class="plain">${count}</p></div>`).join('') + `</div></div>`;
+  const body = `<h2 class="title" data-d-component="title">Heading of the answer</h2>${text(0)}${text(1)}${bars}${text(2)}${text(3)}${flow}${text(4)}${text(5)}${cards}${text(6)}${text(7)}${chart}${text(8)}${text(9)}${seats}`
+    + `<p class="text" data-setdown-figure="rgb(255, 0, 0)" data-setdown-style="position:absolute;background-color:rgb(255, 0, 0);font-size:3em">${FIGURES.forged}</p>`
+    + Array.from({ length: 14 }, (_, index) => text(10 + index)).join('');
+  const turn = (number: number, role: 'user' | 'assistant', inner: string) => `<section data-testid="conversation-turn-${number}" data-turn="${role}">`
+    + `<h4 class="sr-only">${role === 'user' ? CONVERSATION.you : CONVERSATION.assistant}</h4><div data-message-author-role="${role}">${inner}</div></section>`;
+  const share = (group: number, index: number) => `.share-${group}-${index} { width: ${FIGURES.chart.groups[group][index + 1]}% }`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${CONVERSATION.title}</title><style>${STYLE}
+    * { box-sizing: border-box } html, body { height: 100%; overflow: hidden } main { height: 100% } .pane { height: 100vh; overflow-y: auto; background: rgb(255, 255, 255) }
+    .thread { max-width: 720px; margin: 0 auto; padding: 0 16px; color: rgb(13, 13, 13) } .bubble { background: rgb(244, 244, 244); border-radius: 18px; padding: 10px 16px; width: fit-content; margin: 16px 0 16px auto }
+    .plain { margin: 0 } .card { display: flex; flex-direction: column; gap: 8px; border: 1px solid rgba(13, 13, 13, 0.1); border-radius: 20px; padding: 16px 24px; margin: 0 0 16px }
+    .card-title { font-size: 18px; font-weight: 600; margin: 0 } .bar-row { display: flex; align-items: center; gap: 12px } .bar-name { width: 64px; color: rgb(93, 93, 93) }
+    .bar-track { flex: 1; height: 40px } .bar-fill { height: 100%; border-radius: 8px; background: ${FIGURES.bars.colour} }
+    ${FIGURES.bars.rows.map(([, , width], index) => `.fill-${index} { width: ${width}% }`).join(' ')}
+    .bar-value { width: 80px; text-align: right; font-weight: 600 } .source { color: rgb(93, 93, 93); font-size: 14px } .chip { background: rgb(244, 244, 244); border-radius: 999px; padding: 0 8px; font-size: 11px }
+    .flow-box { background: ${FIGURES.box}; border-radius: 12px; padding: 16px; text-align: center } .flow-box.strong { font-weight: 700 }
+    .flow-box.last { background: rgb(255, 255, 255); border: 1px solid rgba(13, 13, 13, 0.15) } .flow-arrow { text-align: center; color: rgb(93, 93, 93) }
+    .verdicts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 16px } .verdict { border: 1px solid rgba(13, 13, 13, 0.1); border-radius: 16px; padding: 16px }
+    .verdict-head { display: flex; align-items: center; gap: 8px; font-weight: 600 } .icon { width: 20px; height: 20px; flex: none }
+    .chart { margin: 0 0 16px } .chart-title { font-weight: 600 } .legend { display: flex; gap: 16px; margin: 4px 0 8px } .key { display: inline-flex; align-items: center; gap: 6px; font-size: 14px }
+    .dot { width: 10px; height: 10px; border-radius: 50% } ${FIGURES.chart.keys.map(([, colour], index) => `.series-${index} { background: ${colour} }`).join(' ')}
+    .group { margin: 0 0 12px } .pair { display: flex; align-items: center; gap: 8px; margin: 4px 0 } .track { flex: 1; height: 14px; border-radius: 7px; background: rgb(236, 236, 236); overflow: hidden }
+    .fill { height: 100%; border-radius: 7px } ${[0, 1].flatMap(group => [0, 1].map(index => share(group, index))).join(' ')} .share { width: 48px; text-align: right; font-weight: 600 }
+    .segments { display: flex; gap: 4px } .segment { height: 38px; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; align-items: center; color: rgb(255, 255, 255); font-weight: 700 }
+    ${FIGURES.seats.parts.map(([count, colour], index) => `.part-${index} { width: ${count / 1.2}%; background: ${colour} }`).join(' ')}
+    </style></head><body><main><div class="pane"><div class="thread">${turn(1, 'user', `<div class="bubble"><div class="pre-wrap">${FIGURES.prompt}</div></div>`)}${turn(2, 'assistant', `<div class="markdown">${body}</div>`)}</div></div></main>${WHEELS}</body></html>`;
+}
+
+/** What the signed-in front end of 2026-12 shows besides the conversation: a note above each answer, and a heading of the page's own. */
+export const EXCHANGES = { thought: 'Thought briefly', stray: 'Composer' };
+
+/**
+ * The signed-in front end as a reader's own page had it on 2026-12-02 (its structure, from the reader's log:
+ * tags, attribute names and sizes). None of the earlier names. Each question stands with its answer in an
+ * element of their own (`data-virtualized-turn`), and the page draws only the exchanges near the window.
+ * A message's wrapper has no box of its own (`display: contents`). The speaker headings are hidden from the
+ * eye; between a question and its answer stands a note about the model's thinking, and the page hides one
+ * more heading of its own near the box to type in.
+ */
+export function exchangeConversation(): string {
+  const heading = (role: 'user' | 'assistant') => `<h4 class="sr-only m-0 select-none print" data-conversation-role="${role}"${role === 'assistant' ? ' tabindex="-1"' : ''}>`
+    + `${role === 'user' ? CONVERSATION.you : CONVERSATION.assistant}</h4>`;
+  const exchange = (number: number) => `<div data-virtualized-turn=""><div data-turn-key="k${number}"><div data-content-search-turn-key="k${number}"><div class="relative flex-col"><div class="group flex-col" data-talvt-turn-state="">`
+    + `<div class="flex-col gap-3" data-spacing="">`
+    + `<div class="wrap"><div class="row-end">${heading('user')}<div class="bubble"><div class="pre-wrap">${CONVERSATION.prompts[number - 1]}</div></div></div></div>`
+    + `<div class="wrap"><div><button type="button"><span>${EXCHANGES.thought}</span></button></div></div>`
+    + `<div class="wrap"><div data-content-search-unit-key="u${number}" data-chatgpt-assistant-response="">${heading('assistant')}<div data-response-body=""><div class="group flex-col" data-chatgpt-selection-message-id="m${number}">`
+    + `<div dir="auto" data-markdown-text-style=""><div class="my-4" data-dil-source-message-id="m${number}" data-markdown-copy=""><div class="inset"><div aria-hidden="true" class="pointer-events-none">decoration</div>`
+    + `<div class="relative" data-theme="light"><div dir="auto" class="flex-col" data-dil-response="" data-dil-message-id="m${number}">${answerBody(number)}</div></div></div></div></div></div></div></div></div>`
+    + `</div><div class="actions"><button type="button" aria-label="메시지 복사"><svg width="20" height="20" aria-hidden="true"><path d="M1 1h2v2H1z"></path></svg></button><button type="button"><span>Enact option D</span></button></div>`
+    + `</div></div></div></div></div>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${CONVERSATION.title}</title><style>${STYLE}
+    html, body { height: 100%; overflow: hidden } .shell { display: flex; height: 100% } nav { width: 180px } main { flex: 1; min-width: 0; position: relative }
+    .pane { height: 100vh; overflow-y: auto } .thread { max-width: 720px; margin: 0 auto } .wrap, .contents { display: contents } .flex-col { display: flex; flex-direction: column } .gap-3 { gap: 12px }
+    .row-end { display: flex; justify-content: flex-end } .bubble { background: #eee; border-radius: 18px; padding: 8px 14px; max-width: 70% }</style></head>
+    <body><div class="shell"><nav><a href="/c/other">Sidebar conversation</a></nav><main data-app-shell-main-surface=""><div><div class="pane" role="region"><div class="thread"><div class="flex-col" data-rail-chat-transcript="">
+    <div>Top note</div><span hidden=""></span><div class="contents"><div class="relative"><div class="flex-col">${[1, 2, 3].map(exchange).join('')}</div></div></div><div aria-hidden="true"></div></div>
+    <div class="composer"><div><span>Tools</span><h4 class="sr-only m-0 select-none" tabindex="-1">${EXCHANGES.stray}</h4><form><div contenteditable="true" data-placeholder="ChatGPT에게 메시지를 쓰세요"></div></form></div><p>Message composer note</p></div>
+    </div></div></div></main></div>${WHEELS}</body></html>`;
+}
+
 /** The speaker labels a signed-in session showed on 2026-12-01, in markup that Reader's selectors did not match. */
 export const UNNAMED = { you: '내가 한 말:', assistant: 'ChatGPT 답변:' };
 

@@ -9,12 +9,60 @@ checks, isolated-display rules and the comparative performance gate.
 
 ### Static image editing
 
-PNG, JPEG and static WebP tabs expose **Edit image**. Svelte owns the controls;
-the lazy Fabric 7.4 adapter applies the same geometry and color recipe in the
-preview and export runtimes. Crop coordinates belong to the upright original
-after quarter turns/flips, independent of window size, zoom and DPR. Rotation
-in the existing image reader remains a reading preference. Editing starts from
-the upright file, without silently committing the reader's rotation.
+PNG, JPEG and static WebP tabs expose **Edit image**. Since 2026-12-02 the
+editor is gThumb's (the `vendor/gthumb` submodule is the specification: which
+tools exist, their names and groups, what each control starts at and what a
+value does to a pixel). The palette (`renderer/image/ImageEditorSurface.svelte`,
+state in `image-editor.svelte.ts`) follows `data/ui/editor-palette.ui`: Save,
+Save As, Undo, Redo; **Colors** (Contrast, Brightness, Saturation, Colors,
+Grayscale, Focus, Special Effects, Censor, Color Picker); **Transform** (rotate
+left/right, flip); **Format** (Resize, Crop, Rotate). A tool opens a page with
+Back (cancel, Esc) and Apply (the checkmark, Ctrl+Enter); only Apply changes the
+picture. The pane takes the theme's colours, not gThumb's own.
+
+An edit is a list of steps (`ImageOp` in `core/image/image-recipe.ts`), each in
+the pixels of the picture as the steps before it leave it. The arithmetic is
+`core/image/image-ops.ts` (each function names the gThumb file it follows) and
+the selection rectangle's rules are `core/image/image-selection.ts`
+(`ImageSelector.vala`). The same code runs in the preview (a worker,
+`image-edit.worker.ts`, latest request wins) and in the export window
+(`image-runtime/render-image.ts`), so what a tool shows is what is saved; the
+editor tests compare the preview and the saved file with the arithmetic byte
+for byte. Recipes stored by the editor before this one (fixed crop, size and
+colour fields) are read as the same steps. Rotation in the picture viewer
+remains a reading preference. Editing starts from the upright file, without
+silently committing the viewer's rotation.
+
+Known departures from gThumb, each deliberate: unsaved edits stay with the tab
+(dirty mark, Save Changes on close) instead of its File Modified dialog; Save As
+asks for the format and quality on a palette page before the file name; Undo
+keeps 100 recipes rather than three whole images, and Revert to Saved (F4) is a
+step Undo takes back where gThumb clears the history; a picture over 24 megapixels
+or 8192 pixels a side is not edited (gThumb: 10000 for a new size); a moving
+slider updates the preview every 50 ms instead of 50 ms after it stops; a
+free rotation rounds its colours where gThumb cuts them off (one level, two at
+most) and lays a picture that is not opaque on the background colour at every
+angle, where gThumb does so only below a quarter turn; Resize's Repeated method
+keeps a transparent picture's alpha, which gThumb's storage cannot; a frame of
+Original Size or Crop Borders that does not fit the turned picture is cut to
+it, where gThumb gives up; Mosaic's Reset goes to the five pixels gThumb names
+as the default, where gThumb's own Reset is left with a tile of 250 pixels by a
+scaling mistake (`SpecialEffects/Pixelize.vala`);
+of gThumb's save options only the format and its quality exist (no JPEG
+smoothing/optimize/progressive, WebP lossless/method, PNG compression), since
+the encoder is the browser's. While a tool is open on a picture larger than
+2048 pixels its preview is computed on the reduced copy, so Focus cannot be
+judged pixel for pixel there until it is applied.
+gThumb's choices that look odd are kept: a larger Brightness value is darker,
+the colour picker's hue runs on a 255 scale (pure blue reads 241°), Saturation
+opens ten above none, Mosaic's tile starts at 0.75 % of the longer side (none
+on a picture under 267 pixels until the slider is moved), and in a picture that
+is not opaque the blurs and Focus work through gThumb's storage of colours
+multiplied by their alpha, so a transparent pixel darkens its neighbours.
+`image-ops.test.ts` and `image-selection.test.ts` hold each rule with numbers
+worked out from the gThumb lines they name, not from this code.
+Rotate's image size and background and Crop's typed shape are remembered
+between uses, as gThumb's settings do; every other control starts afresh.
 
 `core/image/image-recipe.ts` owns geometry and bounded recipe history.
 `renderer/image/image-edit-sessions.ts` owns original-source handles, saved
@@ -30,14 +78,22 @@ Main retains immutable encoded originals under window-owned opaque IDs (64 MiB
 per source, 256 MiB total). Source acquisition rejects animation, more than
 24 million pixels, and edges over 8192 pixels. GIF, APNG, animated WebP, AVIF and
 SVG remain viewing formats. Opening an unsupported edit must preserve the viewer.
-Preview bitmap decoding uses an upright image with a maximum edge of 2048 pixels;
-zoom requiring finer detail replaces it with a full-resolution render. Export
+Preview bitmap decoding uses an upright image with a maximum edge of 2048 pixels,
+and the steps run on that reduced copy at its scale. Zoom requiring finer detail
+lays a full-resolution render over it, and once a crop or a new size has left a
+picture no larger than 2048 pixels a full-resolution render becomes the copy the
+tools work on, so a tool is never judged on fewer pixels than the picture has.
+A picture that fits in 2048 pixels needs no such render. Export
 and detailed previews run one at a time in a separate, never-shown sandboxed
 BrowserWindow, with only its dedicated job/result bridge. They cannot show or
 focus Markdown previews or the desktop shell and do not depend on hidden rAF.
 
-Image editing inherits its tab’s current original-size percentage. Selecting Fit
-updates that same tab value; opening the editor does not reset it.
+Image editing inherits its tab’s current original-size percentage. Selecting
+Full Image updates that same tab value; opening the editor does not reset it, and
+the picture keeps the place it had in the viewer (the same margin). The wheel
+zooms about the pointer. Crop, Censor, Rotate and Resize start with the whole
+picture in view; while Rotate is open the fit is to the circle the picture's
+corners move on, so turning does not change the scale.
 Image editing fit mode uses the viewport's fractional outer CSS bounds, without
 feeding scrollbar-reduced integer client sizes back into the scale. Fit mode
 has no scrolling overflow when the fitted scale is within the shared 10–1000%
@@ -61,9 +117,13 @@ JPEG flattens onto white. EXIF orientation is applied once. Metadata and origina
 color profiles are not preserved. Repeated saves in one session render the
 immutable original, avoiding cumulative JPEG recompression.
 
-`image-recipe.test.ts`, `image-save.test.ts`, `image-edit-sessions.test.ts` and
-`media/image-editor.spec.ts` cover geometry/history, save races, file replacement,
-cache eviction, crop after resize, EXIF 1–8, alpha, formats and size limits.
+`image-recipe.test.ts`, `image-ops.test.ts`, `image-selection.test.ts`,
+`image-save.test.ts`, `image-edit-sessions.test.ts` and
+`media/image-editor.spec.ts` cover the steps and their arithmetic, history, save
+races, file replacement, cache eviction, crop after resize, EXIF 1–8, alpha,
+formats, size limits, every colour tool against its arithmetic in the preview
+and the saved file, the crop/resize/rotate rules, the pointer on the rectangle,
+the turn and the alignment line, and the editor's keys.
 They join the existing `media/image-reader.spec.ts` and full preview contract gate.
 
 ### Document and web readers
@@ -295,15 +355,41 @@ prompt), so Reader showed that turn whatever answer the page was showing.
 `core/browser/conversation-reader.ts` is the extraction adapter for
 `chatgpt.com` (`CONVERSATION_HOSTS`). Reader shows what the page shows:
 
-- **Which turns.** Every turn of which the window shows at least a line, found by
-  hit testing down the conversation's column, so what stands under the page's
-  header or message box does not count. An answer comes with the question before
-  it and a question with its answer. A window often holds the end of one answer,
-  the next question and the start of its answer; Reader then has both exchanges
-  and opens at the block on the reading line. Turns outside the window are not
-  in the article, whether the page has loaded them or not. (The first design put
-  the whole conversation in the article; a turn was then lost wherever the
-  adapter misjudged its markup, and the reader could not tell.)
+- **Which turns.** The turn being read, with the question it answers; of a
+  question, the answer it got. The turn being read is the one on the window's
+  reading line (0.372 of the window's height where the caller gives none),
+  found by hit testing the conversation's column at that height, so what stands
+  under the page's header or message box does not count; a line between two
+  turns, or under such a cover, belongs to the nearest turn the window shows,
+  the one below first. A window often holds the end of one answer, the next
+  question and the start of its answer. Until 2026-12-02 Reader showed all of
+  them; its reader asked for the one being read alone, so Reader now holds what
+  stood on the reading line and nothing of another exchange, and opens at the
+  block on that line. Turns outside the window are not in the article, whether
+  the page has loaded them or not. (The first design put the whole conversation
+  in the article; a turn was then lost wherever the adapter misjudged its
+  markup, and the reader could not tell.)
+- **Figures** (`core/browser/reader-figure.ts`, `stampFigures` in
+  `conversation-reader.ts`). What an answer draws with boxes instead of letters
+  (a chart's bars, a diagram's boxes and arrows, a card's frame, an icon beside
+  its title) is drawn in Reader as the page draws it. Until 2026-12-02 Reader
+  dropped the page's styling and showed a chart as its numbers, one per line.
+  A figure is found by how it is drawn, not by a name: an element that stands as
+  a block with a background or a border of its own, as far out as such elements
+  go, and around an element drawn without letters, what stands with it and is
+  not the answer's running text. Not a figure: a code block, a table, a
+  quotation and what is pressed (Reader has its own form for each), a question's
+  bubble, and a frame around all an answer says. The page's side writes each
+  element's drawing as declarations with sizes relative to the text (`em`) and
+  to the element around (`%`), so the figure follows Reader's type size and
+  width. The article is untrusted page content: the renderer applies a
+  declaration only when its property is on the list in `reader-figure.ts` and
+  its value has the listed form (lengths, keywords, colours; never `url()` or
+  `var()`, no position outside the figure). A written-out copy (Markdown) keeps
+  a figure's text; exports that keep HTML keep its drawing. The trace line
+  counts them (`figures=N`). `reader-figure.test.ts`, `reader-export.test.ts`
+  and the figure test in `browser/reader.spec.ts` (a chart, a diagram and a
+  card on the fixture conversation) cover the rule, the list and the drawing.
 - **What a turn is.** ChatGPT serves several front ends and changes them often.
   Asked in this order: the markup names seen on real pages on 2026-12-01
   (`section[data-testid="conversation-turn-N"]` in a pane that scrolls, and

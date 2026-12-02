@@ -999,7 +999,9 @@
   .folder-line { display: flex; height: var(--folder-cell-height); padding: 0 var(--folder-gutter); }
   .folder-cell { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 4px; flex: 0 0 var(--folder-cell-width); width: var(--folder-cell-width); height: calc(var(--folder-cell-height) - 4px);
     padding: 8px 6px 6px; box-sizing: border-box; border-radius: 8px; cursor: default; user-select: none; }
-  .folder-cell-name { display: flex; justify-content: center; min-width: 0; max-height: 2.8em; overflow: hidden; text-align: center; }
+  /* Two lines high whatever the name's length: a short name must not hand its second line to the picture, or the
+     thumbnails of one row differ in size. */
+  .folder-cell-name { display: flex; justify-content: center; align-items: flex-start; min-width: 0; height: 2.7em; overflow: hidden; text-align: center; }
   .folder-cell-name :global(.folder-label) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
   /* Rubber band: drawn over the rows only and clipped to them. */
   .folder-marquee-layer { position: absolute; z-index: 2; left: 0; bottom: 0; overflow: hidden; pointer-events: none; }

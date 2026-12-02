@@ -210,7 +210,7 @@ export class WorkspaceSnapshots {
             const active = this.workspace.activeDocument;
             if (active) {
               const record = snapshot.contents.find(record => record.key === view.content);
-              if (record?.binary?.recipe) { await imageSessions.open(active.id); imageSessions.edit(active.id, record.binary.recipe); }
+              if (record?.binary?.recipe) { await imageSessions.open(active.id); imageSessions.restore(active.id, record.binary.recipe); }
               if (content?.text !== undefined && this.tabs.text(active) !== content.text) {
                 if (notebookContent.accepts(active)) { notebookContent.replace(active, { ...active.document, text: content.text, revision: active.revision + 1 }); this.tabs.updateChrome(); }
                 else { await this.editor.load(); this.editor.modelFor(active); this.editor.setText(active, content.text); }

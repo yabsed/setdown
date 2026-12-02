@@ -11,7 +11,7 @@ export type LoadedImage = {
 type Source = { bytes: Uint8Array; diskVersion: DiskVersion };
 type Entry = { path: string; task: Promise<LoadedImage>; loaded?: LoadedImage };
 
-const sameVersion = (a: DiskVersion, b: DiskVersion) => a.size === b.size && a.mtimeMs === b.mtimeMs;
+export const sameVersion = (a: DiskVersion, b: DiskVersion): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
 
 /**
  * The decoded pictures of one viewer: the one shown and its neighbours, so that a step paints at
@@ -49,7 +49,8 @@ export class ImageLibrary {
         await element.decode();
         if (this.dead || this.entries.get(path) !== entry) throw new Error('The picture is no longer needed.');
         const exif = (() => { try { return readExif(source.bytes); } catch { return null; } })();
-        return entry.loaded = { path, url, width: element.naturalWidth, height: element.naturalHeight, size: source.bytes.byteLength,
+        // An SVG without a size of its own has none to report; it is laid out as browsers draw it, 300 by 150.
+        return entry.loaded = { path, url, width: element.naturalWidth || 300, height: element.naturalHeight || 150, size: source.bytes.byteLength,
           diskVersion: source.diskVersion, exif, element };
       } catch (error) { URL.revokeObjectURL(url); throw error; }
     });

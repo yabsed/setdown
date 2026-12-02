@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { fixture, evaluatePage, captureNativeMenus, chooseNativeMenu, findOverlay, MATH_ARTICLE } from '../../support/browser/browser-fixture';
-import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, storedConversation, UNNAMED, unnamedConversation } from '../../support/browser/conversation-fixture';
+import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, storedConversation, UNNAMED, unnamedConversation, EXCHANGES, exchangeConversation, FIGURES, figureConversation } from '../../support/browser/conversation-fixture';
 import { THEME_IDS } from '../../../src/core/theme/theme-catalog';
 import { previews } from '../../support/preview/preview-view';
 import { nativeInput } from '../../support/electron/native-input';
@@ -244,7 +244,7 @@ test('Namu reader extracts hashed div layouts, keeps tables and anchors and rest
   } finally { await f.dispose(); }
 });
 
-test('a ChatGPT conversation: Reader shows the turns the page shows, opens at the block on the reading line and returns to it', async () => {
+test('a ChatGPT conversation: Reader shows the turn on the reading line with its question, opens at that line and returns to it', async () => {
   test.setTimeout(120_000);
   const f = await fixture(false);
   try {
@@ -314,23 +314,46 @@ test('a ChatGPT conversation: Reader shows the turns the page shows, opens at th
     expect(Math.abs(await pageRatio(signedIn, '3-9') - ratio)).toBeLessThan(0.02);
     expect(await heard(signedIn)).toEqual([[0, true]]);
 
-    // The window shows the end of the first answer, the second question and the start of its answer: Reader shows
-    // both exchanges and opens at the block on the reading line, whichever of them is being read.
+    // The window shows the end of the first answer, the second question and the start of its answer, and the
+    // reading line stands on the second answer: Reader shows that answer with its question and nothing of the
+    // first. (Until 2026-12-02 it showed every turn of the window; its reader asked for the one being read alone.)
     before = await stand('2-0');
     expect(before).toMatchObject({ marker: '2-0', turns: [1, 2, 3] });
     await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
-    await shows([1, 2]);
+    await shows([2]);
+    await expect.poll(readerLine).toContain('Answer 2 paragraph 0:');
+    ratio = await leaveAt('Answer 2 paragraph 6:');
+    await expect.poll(async () => Math.abs(await pageRatio(signedIn, '2-6') - ratio)).toBeLessThan(0.02);
+    await f.page.waitForTimeout(1200);
+    expect(Math.abs(await pageRatio(signedIn, '2-6') - ratio)).toBeLessThan(0.02);
+    expect(await heard(signedIn)).toEqual([[0, true], [0, true]]);
+
+    // The same turns in the window, with the reading line on the end of the first answer: the first exchange alone,
+    // written as the page shows it, and nothing of the question and the answer below the line.
+    before = await stand('1-11');
+    expect(before).toMatchObject({ marker: '1-11', turns: [1, 2, 3] });
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows([1]);
     await expect(reader.locator('strong', { hasText: CONVERSATION.bold })).toHaveCount(1);
     await expect(reader.locator('p', { hasText: 'First question' }).locator('br')).toHaveCount(1);
     await expect(reader.locator('p', { hasText: CONVERSATION.card })).toHaveCount(1);
     await expect(reader.locator('pre code')).toHaveText(CONVERSATION.code);
-    await expect.poll(readerLine).toContain('Answer 2 paragraph 0:');
+    // That paragraph is the exchange's last, and Reader ends with it: it stands in Reader's window, on the reading
+    // line or as near to it as the end of the article allows.
+    await expect.poll(() => reader.evaluate(el => {
+      const box = el.getBoundingClientRect(), golden = box.top + el.clientHeight * 0.372;
+      const block = [...el.querySelectorAll('[data-setdown-block]')].find(candidate => candidate.textContent?.trim().startsWith('Answer 1 paragraph 11:'));
+      if (!block) return 'absent';
+      const rect = block.getBoundingClientRect();
+      if (rect.top <= golden && rect.bottom > golden) return 'on the line';
+      return rect.top >= box.top && rect.bottom <= box.bottom && rect.top > golden && el.scrollTop >= el.scrollHeight - el.clientHeight - 1 ? 'below the line, at the end' : 'elsewhere';
+    })).toMatch(/^on the line$|^below the line, at the end$/);
     ratio = await leaveAt('Answer 1 paragraph 6:');
     await expect.poll(async () => Math.abs(await pageRatio(signedIn, '1-6') - ratio)).toBeLessThan(0.02);
     expect(await evaluatePage<number>(f.app, signedIn, 'document.querySelector(".pane").scrollTop')).toBeLessThan(before.pane - 200);
     await f.page.waitForTimeout(1200);
     expect(Math.abs(await pageRatio(signedIn, '1-6') - ratio)).toBeLessThan(0.02);
-    expect(await heard(signedIn)).toEqual([[0, true], [0, true]]);
+    expect(await heard(signedIn)).toEqual([[0, true], [0, true], [0, true]]);
 
     // Signed out: turns are list items of a page that scrolls and holds itself at its last message.
     const signedOut = 'https://chatgpt.com/share/fixture';
@@ -352,6 +375,278 @@ test('a ChatGPT conversation: Reader shows the turns the page shows, opens at th
     expect(Math.abs(await pageRatio(signedOut, '3-2') - ratio)).toBeLessThan(0.02);
     expect(await evaluatePage<boolean>(f.app, signedOut, atEnd)).toBe(false);
     expect(await heard(signedOut)).toEqual([[0, true]]);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a ChatGPT conversation on the signed-in front end of 2026-12: Reader shows the one exchange on the reading line, at once and without asking the site', async () => {
+  test.setTimeout(120_000);
+  const f = await fixture(false);
+  try {
+    // The structure a reader's own page had on 2026-12-02 (test/support/browser/conversation-fixture.ts): each
+    // exchange in an element of its own, turns without a box. Reader then showed whichever exchange the page
+    // listed first, or the whole conversation, after two to four seconds of waiting for the site.
+    const own = '2a2a2a2a-1111-4222-8333-444444444444', page = `https://chatgpt.com/c/${own}`, asked: string[] = [];
+    await f.app.context().route('https://chatgpt.com/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) { asked.push(path); return route.fulfill({ status: 404, body: '' }); }
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: exchangeConversation() });
+    });
+    const reader = f.page.locator('.web-reader');
+    await f.page.evaluate(url => window.marktex.openLink(url), page);
+    await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<number>(f.app, page, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    expect(await evaluatePage<number>(f.app, page, 'document.querySelectorAll("[data-testid^=conversation-turn-], [data-message-author-role], [data-turn]").length')).toBe(0);
+    // A turn's wrapper has no box of its own.
+    expect(await evaluatePage<number>(f.app, page, 'document.querySelector(".wrap").getBoundingClientRect().height')).toBe(0);
+    const stand = (marker: string) => evaluatePage<string>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
+      pane.scrollTop += document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top - golden + 5;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : '';
+    })()`);
+    /** Reader holds one exchange: the question and its answer whole, under the page's speaker headings, and nothing else of the page. */
+    const shows = async (answer: number) => {
+      await expect(reader).toBeVisible();
+      await expect(reader.locator('h4')).toHaveText([CONVERSATION.you, CONVERSATION.assistant]);
+      await expect(reader).toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]);
+      await expect(reader).toContainText(paragraphText(answer, 0)); await expect(reader).toContainText(paragraphText(answer, CONVERSATION.lengths[answer - 1] - 1));
+      for (const other of [1, 2, 3].filter(number => number !== answer)) { await expect(reader).not.toContainText(`Answer ${other} paragraph`); await expect(reader).not.toContainText(CONVERSATION.prompts[other - 1].split('\n')[0]); }
+      for (const noise of [...CONVERSATION.noise, EXCHANGES.thought, EXCHANGES.stray, 'Top note', 'decoration']) await expect(reader).not.toContainText(noise);
+      await expect(reader.locator('button, svg')).toHaveCount(0);
+    };
+    const readerLine = () => reader.evaluate(el => {
+      const golden = el.getBoundingClientRect().top + el.clientHeight * 0.372;
+      const hit = [...el.querySelectorAll('[data-setdown-block]')].find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit?.textContent?.trim().slice(0, 22) ?? '';
+    });
+    // In the middle of the longest answer, the second: not the first exchange and not the last.
+    expect(await stand('2-14')).toBe('2-14');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(2);
+    await expect.poll(readerLine).toContain('Answer 2 paragraph 14:');
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    // The window shows the end of the second answer, the third question and the start of its answer; the reading line is on that answer.
+    expect(await stand('3-0')).toBe('3-0');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(3);
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    // The reading line on a question: the question and the answer it got.
+    expect(await evaluatePage<boolean>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372, bubble = document.querySelectorAll('.bubble')[1];
+      pane.scrollTop += bubble.getBoundingClientRect().top - golden + 5;
+      const rect = bubble.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden;
+    })()`)).toBe(true);
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(2);
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    // The first exchange, written as the page shows it.
+    expect(await stand('1-6')).toBe('1-6');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(1);
+    await expect(reader.locator('strong', { hasText: CONVERSATION.bold })).toHaveCount(1);
+    await expect(reader.locator('pre code')).toHaveText(CONVERSATION.code);
+    // The page says who speaks and holds the text: the site was asked nothing, at the key or ahead of it.
+    await f.page.waitForTimeout(3500);
+    expect(asked).toEqual([]);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a ChatGPT conversation that only the site can tell apart: the site is asked before Reader\'s key, and the key does not wait for it', async () => {
+  test.setTimeout(120_000);
+  const f = await fixture(false);
+  try {
+    // A reader's own conversation takes two requests and two to four seconds (from a reader's log, 2026-12-02).
+    // Until then they were made when the key was pressed, and Reader appeared after them.
+    const own = '3b3b3b3b-1111-4222-8333-444444444444', page = `https://chatgpt.com/c/${own}`, asked: string[] = [], SLOW = 1500;
+    await f.app.context().route('https://chatgpt.com/**', async route => {
+      const path = new URL(route.request().url()).pathname, json = (body: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) { asked.push(path); await new Promise(resolve => setTimeout(resolve, SLOW)); }
+      if (path === '/api/auth/session') return json({ accessToken: 'fixture-token' });
+      if (path === `/backend-api/conversation/${own}`) return json(storedConversation());
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) return route.fulfill({ status: 404, body: '' });
+      // No attribute names a turn and no heading says who speaks.
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: anonymousConversation('signed-in') });
+    });
+    const reader = f.page.locator('.web-reader');
+    await f.page.evaluate(url => window.marktex.openLink(url), page);
+    await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<number>(f.app, page, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    // Nothing is pressed. The page stands still, and the site is asked; its answer is kept in the page.
+    await expect.poll(() => asked, { timeout: 20_000 }).toEqual(['/api/auth/session', `/backend-api/conversation/${own}`]);
+    await expect.poll(() => evaluatePage<boolean>(f.app, page, `!!window[Symbol.for('setdown.conversation')]?.data`), { timeout: 20_000 }).toBe(true);
+    const marker = await evaluatePage<string>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
+      pane.scrollTop += document.querySelector('[data-marker="2-14"]').getBoundingClientRect().top - golden + 5;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : '';
+    })()`);
+    expect(marker).toBe('2-14');
+    // The key: one exchange, told apart by the site's record, sooner than the site could answer once.
+    const began = Date.now();
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await expect(reader.locator('h4')).toHaveText(['You said:', 'ChatGPT said:']);
+    expect(Date.now() - began).toBeLessThan(SLOW);
+    await expect(reader).toContainText(CONVERSATION.prompts[1]); await expect(reader).toContainText(paragraphText(2, 0)); await expect(reader).toContainText(paragraphText(2, 29));
+    await expect(reader).not.toContainText('Answer 1 paragraph'); await expect(reader).not.toContainText('Answer 3 paragraph');
+    // Another place in the conversation: the same record serves, and the site is not asked again.
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    await evaluatePage<number>(f.app, page, `(() => { const pane = document.querySelector('.pane'); pane.scrollTop += document.querySelector('[data-marker="3-5"]').getBoundingClientRect().top - innerHeight * 0.372 + 5; return pane.scrollTop; })()`);
+    const again = Date.now();
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await expect(reader.locator('h4')).toHaveText(['You said:', 'ChatGPT said:']);
+    expect(Date.now() - again).toBeLessThan(SLOW);
+    await expect(reader).toContainText(paragraphText(3, 5)); await expect(reader).not.toContainText('Answer 2 paragraph');
+    expect(asked).toHaveLength(2);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a ChatGPT answer with figures: Reader draws a chart\'s bars, a diagram\'s boxes and a card\'s frame and icon as the page draws them', async () => {
+  test.setTimeout(120_000);
+  const f = await fixture(false);
+  try {
+    // Until 2026-12-02 Reader dropped every style of the page, and with it what the page draws by style alone:
+    // a chart was its numbers, one per line; a diagram was a list of lines; an icon stood alone above its title.
+    const own = '4c4c4c4c-1111-4222-8333-444444444444', page = `https://chatgpt.com/c/${own}`;
+    await f.app.context().route('https://chatgpt.com/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) return route.fulfill({ status: 404, body: '' });
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: figureConversation() });
+    });
+    const reader = f.page.locator('.web-reader');
+    await f.page.evaluate(url => window.marktex.openLink(url), page);
+    await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<number>(f.app, page, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(20);
+    // The reading line on the chart's first bar.
+    expect(await evaluatePage<boolean>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372, row = document.querySelector('.bar-row');
+      pane.scrollTop += row.getBoundingClientRect().top - golden + 12;
+      const rect = row.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden;
+    })()`)).toBe(true);
+    // What the page draws, asked of the page: a web tab is drawn in the application's theme, which changes the
+    // colours a page names. Reader carries what is drawn.
+    const shown = await evaluatePage<{ fill: string; name: string; text: string; box: string; last: string; arrow: string; icons: string[]; keys: string[]; track: string; parts: string[]; count: string }>(f.app, page, `(() => {
+      const style = (selector, property) => getComputedStyle(document.querySelector(selector))[property];
+      return { fill: style('.bar-fill', 'backgroundColor'), name: style('.bar-name', 'color'), text: style('.card', 'color'), box: style('.flow-box', 'backgroundColor'), last: style('.flow-box.last', 'backgroundColor'), arrow: style('.flow-arrow', 'color'),
+        icons: [...document.querySelectorAll('.icon circle')].map(circle => getComputedStyle(circle).stroke), keys: [style('.dot.series-0', 'backgroundColor'), style('.dot.series-1', 'backgroundColor')], track: style('.track', 'backgroundColor'),
+        parts: [style('.part-0', 'backgroundColor'), style('.part-1', 'backgroundColor'), style('.part-2', 'backgroundColor')], count: style('.segment', 'color') };
+    })()`);
+    // The page draws these in colours of their own, each different from the next.
+    expect(new Set([shown.fill, shown.box, shown.last, shown.track, ...shown.parts]).size).toBe(7); expect(shown.keys[0]).not.toBe(shown.keys[1]); expect(shown.icons).toHaveLength(2); expect(shown.icons[0]).not.toBe(shown.icons[1]);
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await expect(reader).toBeVisible();
+    await expect(reader.locator('h4')).toHaveText([CONVERSATION.you, CONVERSATION.assistant]);
+    await expect(reader).toContainText(FIGURES.prompt);
+    await expect(reader).toContainText(paragraphText(1, 0)); await expect(reader).toContainText(paragraphText(1, 23));
+    await expect(reader.locator('.web-reader-column')).not.toHaveClass(/pending/);
+    const drawn = await reader.evaluate((el, { FIGURES, shown }) => {
+      type Box = { left: number; right: number; top: number; bottom: number; width: number; height: number };
+      const box = (node: { getBoundingClientRect(): DOMRect }): Box => { const rect = node.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
+      const words = (node: Element) => { const range = document.createRange(); range.selectNodeContents(node); return box(range); };
+      const style = (node: Element) => getComputedStyle(node);
+      /** Where these words are written, whatever stands beside them in their element. */
+      const written = (root: Element, text: string) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), range = document.createRange();
+        while (walker.nextNode()) if (walker.currentNode.nodeValue!.trim() === text) { range.selectNodeContents(walker.currentNode); break; }
+        return box(range);
+      };
+      const figures = [...el.querySelectorAll<HTMLElement>('[data-setdown-figure]')].filter(figure => !figure.parentElement!.closest('[data-setdown-figure]'));
+      const figureOf = (text: string) => figures.find(figure => figure.textContent!.includes(text))!;
+      const all = (root: Element) => [...root.querySelectorAll<HTMLElement>('*')];
+      /** The innermost element whose text is this. */
+      const saying = (root: Element, text: string) => all(root).filter(node => node.textContent!.trim() === text).at(-1)!;
+      const painted = (root: Element, colour: string) => all(root).filter(node => style(node).backgroundColor === colour);
+      const size = (node: Element) => parseFloat(style(node).fontSize);
+      const bars = figureOf(FIGURES.bars.title), fills = painted(bars, shown.fill);
+      const flow = figureOf(FIGURES.flow[0]), boxes = FIGURES.flow.map(step => { let node = saying(flow, step); while (node.parentElement !== flow) node = node.parentElement!; return node; });
+      const cards = figureOf(FIGURES.cards[0].title), chart = figureOf(FIGURES.chart.title), seats = figureOf(FIGURES.seats.title);
+      const forged = [...el.querySelectorAll('p')].find(paragraph => paragraph.textContent!.includes(FIGURES.forged))!, plain = [...el.querySelectorAll('p')].find(paragraph => paragraph.textContent!.startsWith('Answer 1 paragraph 0:'))!;
+      const golden = el.getBoundingClientRect().top + el.clientHeight * 0.372;
+      return {
+        figures: figures.length, marks: el.querySelectorAll('[data-setdown-style]').length, question: !!el.querySelector('section')!.querySelector('[data-setdown-figure]'),
+        line: box(bars).top <= golden && box(bars).bottom > golden,
+        bars: {
+          frame: [style(bars).borderTopWidth, style(bars).borderTopStyle, parseFloat(style(bars).borderTopLeftRadius) > 4, box(bars).width > box(el.querySelector('.web-reader-content')!).width - 2],
+          title: { weight: style(saying(bars, FIGURES.bars.title)).fontWeight, size: size(saying(bars, FIGURES.bars.title)) / size(bars), words: saying(bars, FIGURES.bars.title).tagName },
+          fills: fills.map(fill => ({ ...box(fill), letters: fill.textContent!.trim().length, radius: parseFloat(style(fill).borderTopLeftRadius) > 2 })),
+          rows: FIGURES.bars.rows.map(([name, value], index) => ({ name: words(saying(bars, name)), value: words(saying(bars, value)), fill: box(fills[index]), colour: style(saying(bars, name)).color, weight: style(saying(bars, value)).fontWeight })),
+          inside: box(bars), source: saying(bars, 'Example Library')?.tagName,
+        },
+        flow: {
+          boxes: boxes.map((node, index) => ({ box: box(node), words: words(node), colour: style(node).backgroundColor, weight: style(node).fontWeight, edge: style(node).borderTopWidth, text: FIGURES.flow[index] })),
+          arrows: all(flow).filter(node => node.textContent!.trim() === '↓' && !node.children.length).map(node => ({ words: words(node), colour: style(node).color })), inside: box(flow),
+        },
+        cards: FIGURES.cards.map((card, index) => {
+          const title = saying(cards, card.title); let frame = title; while (frame.parentElement !== cards && style(frame).borderTopWidth === '0px') frame = frame.parentElement!;
+          const icon = cards.querySelectorAll('svg')[index];
+          return { frame: box(frame), edge: style(frame).borderTopWidth, title: words(title), weight: style(title).fontWeight, icon: icon ? box(icon) : null, colour: icon ? style(icon).color : '', stroke: icon ? style(icon.querySelector('circle')!).stroke : '', em: icon ? box(icon).width / size(title) : 0, text: words(saying(cards, card.text)) };
+        }),
+        chart: {
+          keys: FIGURES.chart.keys.map(([name], index) => { const dot = painted(chart, shown.keys[index]).filter(node => !node.textContent!.trim() && Math.abs(box(node).width - box(node).height) < 0.5)[0]; return { dot: dot ? box(dot) : null, round: dot ? style(dot).borderTopLeftRadius : '', name: written(chart, name) }; }),
+          fills: shown.keys.flatMap(colour => painted(chart, colour).filter(node => !node.textContent!.trim() && box(node).width - box(node).height > 0.5).map(fill => ({ share: box(fill).width / box(fill.parentElement!).width, track: style(fill.parentElement!).backgroundColor, top: box(fill).top }))).sort((one, other) => one.top - other.top).map(fill => ({ share: fill.share, track: fill.track })),
+          edge: style(chart).borderTopWidth,
+        },
+        seats: FIGURES.seats.parts.map(([count], index) => { const part = painted(seats, shown.parts[index])[0]; return { box: box(part), words: words(part), colour: style(saying(seats, String(count))).color }; }),
+        forged: { figure: !!forged.closest('[data-setdown-figure]'), attribute: forged.hasAttribute('data-setdown-style'), position: style(forged).position, ground: style(forged).backgroundColor, size: size(forged) / size(plain), inline: forged.getAttribute('style') },
+      };
+    }, { FIGURES, shown });
+    // Five figures, each drawn once; what said how to draw them is used up; the question's bubble is not a figure.
+    expect(drawn.figures).toBe(5); expect(drawn.marks).toBe(0); expect(drawn.question).toBe(false);
+    // Reader opens where the reader was: on the chart.
+    expect(drawn.line).toBe(true);
+    const near = (value: number, wanted: number, by: number) => expect(Math.abs(value - wanted), `${value} near ${wanted}`).toBeLessThanOrEqual(by);
+    const overlap = (one: { top: number; bottom: number }, other: { top: number; bottom: number }) => Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top);
+    // The bar chart: its frame, its title in the size the page gave it, and on each line a name, a bar and a value.
+    expect(drawn.bars.frame).toEqual(['1px', 'solid', true, true]);
+    expect(Number(drawn.bars.title.weight)).toBeGreaterThanOrEqual(600); near(drawn.bars.title.size, 18 / 16, 0.02);
+    expect(drawn.bars.fills).toHaveLength(2);
+    for (const fill of drawn.bars.fills) { expect(fill.letters).toBe(0); expect(fill.radius).toBe(true); expect(fill.height).toBeGreaterThan(24); }
+    // The bars are as long as their shares: 100 to 14.2857.
+    near(drawn.bars.fills[0].width / drawn.bars.fills[1].width, 7, 0.15);
+    for (const row of drawn.bars.rows) {
+      expect(overlap(row.name, row.fill)).toBeGreaterThan(8); expect(overlap(row.value, row.fill)).toBeGreaterThan(8);
+      expect(row.name.right).toBeLessThanOrEqual(row.fill.left + 1); expect(row.value.left).toBeGreaterThanOrEqual(row.fill.right - 1);
+      expect(row.colour).toBe(shown.name); expect(Number(row.weight)).toBeGreaterThanOrEqual(600);
+      expect(row.value.right).toBeLessThanOrEqual(drawn.bars.inside.right);
+    }
+    // Both bars begin at one place and both values end at one place.
+    near(drawn.bars.rows[0].fill.left, drawn.bars.rows[1].fill.left, 1); near(drawn.bars.rows[0].value.right, drawn.bars.rows[1].value.right, 1);
+    expect(drawn.bars.source).toBe('CITE');
+    // The diagram: each box painted, its words in its middle, an arrow between two boxes in the middle of the figure.
+    expect(drawn.flow.boxes).toHaveLength(4); expect(drawn.flow.arrows).toHaveLength(3);
+    drawn.flow.boxes.forEach((step, index) => {
+      near((step.words.left + step.words.right) / 2, (step.box.left + step.box.right) / 2, 2);
+      expect(step.colour, step.text).toBe(index === 3 ? shown.last : shown.box); expect(step.edge).toBe(index === 3 ? '1px' : '0px');
+      expect(Number(step.weight)).toBe(index === 0 || index === 3 ? 700 : 400);
+      expect(step.box.height - step.words.height).toBeGreaterThan(16);
+      if (index) expect(step.box.top).toBeGreaterThan(drawn.flow.boxes[index - 1].box.bottom);
+    });
+    for (const arrow of drawn.flow.arrows) { near((arrow.words.left + arrow.words.right) / 2, (drawn.flow.inside.left + drawn.flow.inside.right) / 2, 2); expect(arrow.colour).toBe(shown.arrow); }
+    // The cards: side by side, each with its frame; the icon in its colour, beside its title, as large as the page drew it.
+    expect(drawn.cards[1].frame.left).toBeGreaterThan(drawn.cards[0].frame.right); near(drawn.cards[0].frame.top, drawn.cards[1].frame.top, 1); near(drawn.cards[0].frame.width, drawn.cards[1].frame.width, 1);
+    drawn.cards.forEach((card, index) => {
+      expect(card.edge).toBe('1px'); expect(Number(card.weight)).toBeGreaterThanOrEqual(600);
+      expect(card.icon).not.toBeNull(); expect(card.stroke).toBe(shown.icons[index]);
+      near(card.em, 20 / 16, 0.05);
+      expect(overlap(card.icon!, card.title)).toBeGreaterThan(8); expect(card.icon!.right).toBeLessThanOrEqual(card.title.left);
+      expect(card.text.top).toBeGreaterThanOrEqual(card.title.bottom - 1);
+    });
+    // The chart outside any frame: its legend's dots, and each bar as long as its share of its track.
+    expect(drawn.chart.edge).toBe('0px');
+    for (const key of drawn.chart.keys) { expect(key.dot).not.toBeNull(); expect(key.dot!.width).toBeGreaterThan(6); expect(parseFloat(key.round)).toBeGreaterThan(3); expect(overlap(key.dot!, key.name)).toBeGreaterThan(4); expect(key.dot!.right).toBeLessThanOrEqual(key.name.left); }
+    expect(drawn.chart.fills.map(fill => Math.round(fill.share * 100))).toEqual(FIGURES.chart.groups.flatMap(([, first, second]) => [first, second]));
+    for (const fill of drawn.chart.fills) expect(fill.track).toBe(shown.track);
+    // The bar of segments: each as wide as its share, its number in its middle, in white.
+    near(drawn.seats[0].box.width / drawn.seats[2].box.width, 53 / 19, 0.12); near(drawn.seats[1].box.width / drawn.seats[2].box.width, 48 / 19, 0.12);
+    for (const part of drawn.seats) {
+      expect(part.box.height).toBeGreaterThan(28); expect(part.colour).toBe(shown.count);
+      near((part.words.left + part.words.right) / 2, (part.box.left + part.box.right) / 2, 2); near((part.words.top + part.words.bottom) / 2, (part.box.top + part.box.bottom) / 2, 3);
+    }
+    near(drawn.seats[0].box.top, drawn.seats[2].box.top, 1); expect(drawn.seats[1].box.left).toBeGreaterThan(drawn.seats[0].box.right);
+    // What the page itself wrote in Reader's marks is not taken: that paragraph is text like the others.
+    expect(drawn.forged).toEqual({ figure: false, attribute: false, position: 'static', ground: 'rgba(0, 0, 0, 0)', size: 1, inline: null });
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });
@@ -488,8 +783,20 @@ test('a ChatGPT conversation is read from what the window shows when its markup 
       await expect(reader.locator('h4')).toHaveText([UNNAMED.you, UNNAMED.assistant]);
       await holds([answer]);
       await expect.poll(readerLine).toContain(`Answer ${answer} paragraph 5:`);
-      // A bar of the chart is one line, as the page draws it.
-      if (answer === 3) await expect(reader.locator('p').filter({ hasText: /^(Load factor · 0\.75|Buckets in use · 12 of 16)$/ })).toHaveCount(2);
+      // The chart is drawn as the page draws it: a bar's name and its value at the two ends of one line, the bar under them filled to its share.
+      if (answer === 3) {
+        await expect(reader.locator('[data-setdown-figure]')).toHaveCount(1);
+        const chart = await reader.locator('[data-setdown-figure]').evaluate(figure => {
+          const all = [...figure.querySelectorAll<HTMLElement>('*')], saying = (text: string) => all.filter(node => node.textContent!.trim() === text).at(-1)!.getBoundingClientRect();
+          const bare = all.filter(node => !node.textContent!.trim()), fill = bare.find(node => bare.includes(node.parentElement!))!;
+          const name = saying('Load factor'), value = saying('0.75'), bar = fill.parentElement!.getBoundingClientRect();
+          return { line: Math.min(name.bottom, value.bottom) - Math.max(name.top, value.top), apart: value.left - name.right, under: bar.top - name.bottom, share: fill.getBoundingClientRect().width / bar.width,
+            wide: bar.width / figure.getBoundingClientRect().width, tall: bar.height, tracks: bare.length - 1, lines: ['Buckets in use', '12 of 16'].map(text => saying(text).top) };
+        });
+        expect(chart.line).toBeGreaterThan(8); expect(chart.apart).toBeGreaterThan(100); expect(chart.under).toBeGreaterThanOrEqual(-1);
+        expect(Math.abs(chart.share - 0.75)).toBeLessThan(0.01); expect(chart.wide).toBeGreaterThan(0.98); expect(chart.tall).toBeGreaterThan(3); expect(chart.tracks).toBe(2);
+        expect(Math.abs(chart.lines[0] - chart.lines[1])).toBeLessThan(2);
+      }
       await leave();
     }
     expect(asked).toEqual([]);
@@ -557,6 +864,98 @@ test('a ChatGPT conversation is read from what the window shows when its markup 
       const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
       return hit ? hit.textContent.trim().slice(0, 22) : ''; })()`)).toBe(line);
     expect(asked.slice(1)).toEqual(['/api/auth/session', `/backend-api/share/${listed}`]);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a ChatGPT conversation: Reader holds what the window shows where the page keeps its conversation outside its main, or names one turn alone', async () => {
+  test.setTimeout(180_000);
+  const f = await fixture(false);
+  try {
+    const beside = '1a1a1a1a-1111-4222-8333-444444444444', besideBlind = '1b1b1b1b-1111-4222-8333-444444444444', single = '1c1c1c1c-1111-4222-8333-444444444444';
+    // The recording of 2026-12-02, made with every earlier way in the build: three of the four ways looked for the
+    // conversation inside the page's first main. A page whose first main is another part of it left them all
+    // empty-handed, and an article finder chose the longest answer in the document, whatever the window showed.
+    const outside = (html: string) => {
+      const moved = html.replace('<main><div><div class="pane"', '<main style="flex: none; width: 0; overflow: hidden"><p>Another part of the page.</p></main><div style="flex: 1; min-width: 0"><div><div class="pane"')
+        .replace('</div></div></div></main></div><script>', '</div></div></div></div></div><script>');
+      expect(moved).not.toBe(html); expect(moved.match(/<main/g)).toHaveLength(1); expect(moved.match(/<\/main>/g)).toHaveLength(1);
+      return moved;
+    };
+    const pages: Record<string, string> = {
+      // Names this code does not know, a heading before each turn, and the conversation outside the main.
+      [`/c/${beside}`]: outside(unnamedConversation()),
+      // The same with no heading either, and no stored conversation: nothing but the window says what to read.
+      [`/c/${besideBlind}`]: outside(anonymousConversation('signed-in')),
+      // One turn alone carries a name this code knows, the second answer. Nothing stands beside it in its slot,
+      // so no neighbour gives the others away: only the article tells that it is not what the window shows.
+      [`/c/${single}`]: signedInConversation(0).replace(/ data-testid="conversation-turn-(\d+)" data-turn="[a-z]+"/g, (all, number: string) => number === '4' ? all : ''),
+    };
+    const asked: string[] = [];
+    await f.app.context().route('https://chatgpt.com/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/auth/session') { asked.push(path); return route.fulfill({ contentType: 'application/json', body: '{}' }); }
+      if (path.startsWith('/api/') || path.startsWith('/backend-api/')) { asked.push(path); return route.fulfill({ status: 404, body: '' }); }
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[path] ?? '<!doctype html><title>None</title>' });
+    });
+    const reader = f.page.locator('.web-reader');
+    const readerLine = () => reader.evaluate(el => {
+      const golden = el.getBoundingClientRect().top + el.clientHeight * 0.372;
+      const hit = [...el.querySelectorAll('[data-setdown-block]')].find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit?.textContent?.trim().slice(0, 22) ?? '';
+    });
+    const pageLine = (url: string) => evaluatePage<string>(f.app, url, `(() => { const golden = innerHeight * 0.372;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : ''; })()`);
+    const open = async (url: string) => {
+      await f.page.evaluate(address => window.marktex.openLink(address), url);
+      await expect.poll(() => evaluatePage<number>(f.app, url, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    };
+    const stand = async (url: string, marker: string) => {
+      await evaluatePage(f.app, url, `(() => { const pane = document.querySelector('.pane'); pane.scrollTop += document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top - innerHeight * 0.372 + 5; })()`);
+      expect(await pageLine(url)).toBe(marker);
+    };
+    const enter = async () => { await f.page.getByRole('button', { name: 'Enter reader mode' }).click(); await expect(reader).toBeVisible(); };
+    const leave = async () => { await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0); };
+    /** Reader holds the answer the window stands on, whole, and none of the others; then the page is where it was. */
+    const reads = async (url: string, answer: number, speakers: string[] | null) => {
+      await stand(url, `${answer}-5`);
+      await enter();
+      for (const other of [1, 2, 3]) {
+        if (other !== answer) { await expect(reader).not.toContainText(`Answer ${other} paragraph`); continue; }
+        await expect(reader).toContainText(paragraphText(answer, 0)); await expect(reader).toContainText(paragraphText(answer, CONVERSATION.lengths[answer - 1] - 1));
+      }
+      if (speakers) { await expect(reader.locator('h4')).toHaveText(speakers); await expect(reader).toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]); }
+      await expect(reader).not.toContainText('Another part of the page.');
+      for (const noise of CONVERSATION.noise) await expect(reader).not.toContainText(noise);
+      await expect.poll(readerLine).toContain(`Answer ${answer} paragraph 5:`);
+      await leave();
+      await expect.poll(() => pageLine(url)).toBe(`${answer}-5`);
+    };
+
+    let url = `https://chatgpt.com/c/${beside}`;
+    await open(url);
+    expect(await evaluatePage<boolean>(f.app, url, 'document.querySelector("main").contains(document.querySelector("[data-marker]"))')).toBe(false);
+    // The third and the first answer: the second is the longest, the one an article finder keeps.
+    for (const answer of [3, 1, 2]) await reads(url, answer, [UNNAMED.you, UNNAMED.assistant]);
+    expect(asked).toEqual([]);
+
+    url = `https://chatgpt.com/c/${besideBlind}`;
+    await open(url);
+    expect(await evaluatePage<number>(f.app, url, 'document.querySelectorAll("[data-testid^=conversation-turn-], [data-message-author-role], h4").length')).toBe(0);
+    for (const answer of [3, 1]) await reads(url, answer, null);
+    expect(asked).toEqual(['/api/auth/session']);
+
+    url = `https://chatgpt.com/c/${single}`;
+    await open(url);
+    expect(await evaluatePage<number>(f.app, url, 'document.querySelectorAll("[data-testid^=conversation-turn-]").length')).toBe(1);
+    for (const answer of [3, 1]) await reads(url, answer, [CONVERSATION.you, CONVERSATION.assistant]);
+    // On the named turn itself the name is right: that answer, which is all the window shows.
+    await reads(url, 2, null);
+    await stand(url, '2-5'); await enter();
+    await expect(reader.locator('h4')).toHaveText([CONVERSATION.assistant]);
+    await leave();
+    expect(asked).toEqual(['/api/auth/session']);
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });

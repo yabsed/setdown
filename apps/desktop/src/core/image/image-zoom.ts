@@ -1,46 +1,102 @@
-/** Zoom of the picture viewer. A scale of 1 shows one picture pixel per CSS pixel. */
-export type AutoZoom = 'fit' | 'fill' | 'fit-width';
+import { tabZoomPercent } from '../zoom';
+
+/**
+ * Zoom of the picture viewer. A scale of 1 shows one picture pixel per CSS pixel.
+ *
+ * The ways of fitting are gThumb's (vendor/gthumb/src/Ext/Image/ImageView.vala:602-646 and the zoom menu in
+ * data/ui/image-viewer.ui), under the names saved places already use:
+ * `fit` Full Image (max-size-if-larger), `best` Automatic (best-fit), `max` Maximize Size, `fill` Fill Space,
+ * `fit-width` Maximize Width, `fit-height` Maximize Height.
+ */
+export const AUTO_ZOOMS = ['best', 'fit', 'max', 'fill', 'fit-width', 'fit-height'] as const;
+export type AutoZoom = typeof AUTO_ZOOMS[number];
 export type ImageZoom = AutoZoom | number;
 export type Size = { width: number; height: number };
 export type Point = { x: number; y: number };
+/** What the zoom menu calls each way of fitting (gThumb's labels). */
+export const AUTO_ZOOM_LABELS: Record<AutoZoom, string> = {
+  best: 'Automatic', fit: 'Full Image', max: 'Maximize Size', fill: 'Fill Space', 'fit-width': 'Maximize Width', 'fit-height': 'Maximize Height',
+};
+/** The fixed stops of the zoom menu (gThumb: 50 %, 100 %, 200 %, 300 %). */
+export const MENU_ZOOMS = [.5, 1, 2, 3];
 
-/** An explicit zoom is the tab's zoom percentage, so it shares that range (10–1000 %). */
+/** An explicit zoom is the tab's zoom percentage, so it shares that range (10–1000 %). gThumb's own floor is 5 %. */
 export const MIN_SCALE = .1;
 export const MAX_SCALE = 10;
-/** From here on a picture pixel is drawn as a sharp square instead of a blur (Gwenview stops smoothing at 400 %). */
-export const CRISP_SCALE = 4;
-export const isAutoZoom = (zoom: unknown): zoom is AutoZoom => zoom === 'fit' || zoom === 'fill' || zoom === 'fit-width';
+/** Up to here a picture is smoothed, above it each pixel is a sharp square (gThumb's MAX_FILTERED_ZOOM, ImageView.vala:491, 1394). */
+export const CRISP_SCALE = 2.5;
+export const isAutoZoom = (zoom: unknown): zoom is AutoZoom => AUTO_ZOOMS.some(mode => mode === zoom);
 export const clampScale = (scale: number): number => Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
 
 /**
- * The scale of an automatic mode. Fit shows the whole picture; fill covers the view and lets the
- * longer side run out of it. Neither enlarges a picture smaller than the view: that only blurs it
- * (Gwenview's default). Fit width is the older reading mode and always spans the width.
+ * The scale of a way of fitting, in a view less its margin.
+ * - `fit` shows the whole picture and never enlarges a small one; `max` shows it whole and as large as the view.
+ * - `fill` covers the view and lets the longer side run out of it; the width and height modes span one side.
+ * - `best` starts from filling and gives up area until picture and view cover about the same surface, and
+ *   never enlarges beyond 225 % (vendor/gthumb/src/Misc.vala:318-340).
  */
 export function autoScale(mode: AutoZoom, view: Size, picture: Size, margin = 0): number {
-  const width = Math.max(1, view.width - margin) / Math.max(1, picture.width);
-  const height = Math.max(1, view.height - margin) / Math.max(1, picture.height);
-  if (mode === 'fit-width') return width;
-  return Math.min(1, mode === 'fit' ? Math.min(width, height) : Math.max(width, height));
+  const roomWidth = Math.max(1, view.width - margin), roomHeight = Math.max(1, view.height - margin);
+  const width = roomWidth / Math.max(1, picture.width), height = roomHeight / Math.max(1, picture.height);
+  switch (mode) {
+    case 'fit': return Math.min(1, width, height);
+    case 'max': return Math.min(width, height);
+    case 'fill': return Math.max(width, height);
+    case 'fit-width': return width;
+    case 'fit-height': return height;
+    case 'best': {
+      let ratio = Math.max(width, height);
+      const covered = ratio * Math.max(1, picture.width) * ratio * Math.max(1, picture.height) / (roomWidth * roomHeight);
+      if (covered > 1.05) ratio *= Math.min(1.05 / covered, 1.05);
+      else if (covered < .95) ratio *= Math.min(.95 / covered, 1.05);
+      return Math.min(ratio, 2.25);
+    }
+  }
 }
 
 /**
- * The stops of stepped zooming, as in Gwenview: powers of √2 around 100 %, from the scale at which
- * the picture fits (or 100 % for a small picture) up to the maximum.
+ * The zoom a picture starts with. A step to another picture keeps what the last one had, as gThumb does
+ * (ImageView.vala:6-35): a way of fitting is applied to the new picture, an explicit zoom stays the same
+ * factor, so a detail can be compared from shot to shot. A picture opened afresh comes back as it was left:
+ * fitted the same way, or at an explicit zoom, which is then the tab's (the workspace remembers that for the
+ * file and keeps it for a tab that navigates to it). One never seen before is fitted the way last chosen.
  */
-export function zoomSteps(fit: number): number[] {
-  const least = Math.min(fit, 1), steps: number[] = [];
-  for (let zoom = Math.SQRT1_2; zoom > least * 1.001; zoom *= Math.SQRT1_2) steps.push(zoom);
-  steps.push(least); steps.reverse();
-  for (let zoom = 1; zoom < MAX_SCALE * .999; zoom *= Math.SQRT2) if (zoom > least * 1.001) steps.push(zoom);
-  steps.push(MAX_SCALE);
-  return steps;
+export function startingZoom(current: ImageZoom, stepped: boolean, saved: ImageZoom | undefined, tabFactor: number, preferred: AutoZoom = 'fit'): ImageZoom {
+  if (stepped) return current;
+  return saved === undefined ? preferred : isAutoZoom(saved) ? saved : clampScale(tabFactor);
 }
-/** The next stop above or below `scale`; the scale itself at either end. */
-export function zoomStep(scale: number, fit: number, direction: -1 | 1): number {
-  const steps = zoomSteps(fit);
-  const next = direction > 0 ? steps.find(step => step > scale * 1.001) : steps.reverse().find(step => step < scale * .999);
-  return next ?? scale;
+
+/**
+ * A step of the tab's zoom arithmetic from the scale a picture is seen at: `change` counts ten points
+ * of a per cent (0 goes to 100 %), or is a pinch's factor. That range ends at 10 %, above the scale of
+ * a very large picture seen whole, so a step out that would enlarge the picture is no step at all.
+ */
+export function tabZoomStep(scale: number, percent: number, change: number | { scale: number }): number | undefined {
+  const next = tabZoomPercent(percent, change);
+  const out = typeof change === 'number' ? change < 0 : change.scale < 1;
+  return next === undefined || (out && next / 100 >= scale) ? undefined : next / 100;
+}
+
+/** One press of Zoom In or Zoom Out: a tenth more or less, or half as much again and half with Alt (vendor/gthumb/src/Ext/Image/ImageView.vala:1186-1207). */
+export function zoomStep(scale: number, direction: -1 | 1, coarse = false): number {
+  const factor = direction > 0 ? (coarse ? 1.5 : 1.1) : (coarse ? .5 : .9);
+  return clampScale(scale * factor);
+}
+
+/**
+ * The zoom slider runs from 0 to 100 on an exponential curve, so equal travel is an equal change in size
+ * wherever the handle stands (vendor/gthumb/src/Ext/Image/ZoomScale.vala:2-20).
+ */
+export const SLIDER_MAX = 100;
+const curve = (x: number) => Math.exp(x / 15 - Math.E);
+const curveBack = (zoom: number) => (Math.log(zoom) + Math.E) * 15;
+export function sliderScale(value: number, least = MIN_SCALE, most = MAX_SCALE): number {
+  const share = (curve(Math.max(0, Math.min(SLIDER_MAX, value))) - curve(0)) / (curve(SLIDER_MAX) - curve(0));
+  return least + share * (most - least);
+}
+export function scaleSlider(scale: number, least = MIN_SCALE, most = MAX_SCALE): number {
+  const share = (Math.max(least, Math.min(most, scale)) - least) / (most - least);
+  return Math.max(0, Math.min(SLIDER_MAX, curveBack(share * (curve(SLIDER_MAX) - curve(0)) + curve(0))));
 }
 
 /** The scrollable area: the view itself, or the scaled picture with its margin where that is larger. */

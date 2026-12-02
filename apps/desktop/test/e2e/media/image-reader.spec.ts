@@ -50,7 +50,8 @@ test('opens every supported image format, preserves the bitmap across tab switch
     // windows, so establish native focus again before the input under test.
     await focusApplication(app);
     await reader.getByRole('combobox', { name: 'Image zoom' }).selectOption('2');
-    await reader.getByRole('button', { name: 'Rotate image' }).click();
+    await reader.getByRole('button', { name: 'Tools', exact: true }).click();
+    await reader.getByRole('menuitem', { name: /^Rotate Right/ }).click();
     await reader.getByRole('region', { name: 'Image canvas' }).evaluate((node) => { node.scrollTop = 300; node.scrollLeft = 150; });
     await expect.poll(() => page.evaluate(async () => (await window.marktex.reloadDocument())?.readingPosition)).toMatchObject({ kind: 'image', zoom: 2, rotation: 90 });
     await page.evaluate((file) => window.marktex.openLink(`marktex-resource://file${file}`), markdown);
@@ -76,7 +77,8 @@ test('restores the last document zoom, rotation and pan after restart; reloads c
     await expect(reader()).toHaveAttribute('data-image-ready', 'true');
     expect(await page.title()).not.toBe('SVG SCRIPT EXECUTED');
     await reader().getByRole('combobox', { name: 'Image zoom' }).selectOption('2');
-    await reader().getByRole('button', { name: 'Rotate image' }).click();
+    await reader().getByRole('button', { name: 'Tools', exact: true }).click();
+    await reader().getByRole('menuitem', { name: /^Rotate Right/ }).click();
     const center = await reader().getByRole('region', { name: 'Image canvas' }).evaluate((node) => {
       node.scrollLeft = 220; node.scrollTop = 350;
       const stage = node.querySelector<HTMLElement>('.image-stage')!;

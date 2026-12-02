@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, UNNAMED, unnamedConversation } from '../../../test/support/browser/conversation-fixture';
-import { conversationArticleRoot, conversationExchange, conversationMisses, conversationPieces, conversationSpeakers, conversationTurns, isConversationHost, READER_INLINE, READER_LINES, READER_ROW, READER_TURN, READER_UNLISTED, READER_UNSEEN, stampConversation } from './conversation-reader';
+import { afterEach, describe, expect, it } from 'vitest';
+import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, UNNAMED, unnamedConversation, EXCHANGES, exchangeConversation } from '../../../test/support/browser/conversation-fixture';
+import { conversationArticleRoot, conversationExchange, conversationPieces, conversationScope, conversationSpeakers, conversationTurns, isConversationHost, READER_INLINE, READER_LINES, READER_ROW, READER_TURN, READER_UNLISTED, READER_UNSEEN, stampConversation, windowLetters } from './conversation-reader';
 import { readerBlocks } from './namu-reader';
 
 const BLOCKS = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,figure,figcaption,img,table,dd,dt';
@@ -40,6 +40,9 @@ const FRONT_ENDS = [
 ] as const;
 
 describe('conversation pages in web Reader', () => {
+  // jsdom has no hit testing; a test that says what stands at a point says so for itself alone.
+  afterEach(() => { delete (document as { elementFromPoint?: unknown }).elementFromPoint; });
+
   it('names the hosts it reads', () => {
     expect(isConversationHost('https://chatgpt.com/c/1')).toBe(true);
     expect(isConversationHost('https://example.com/chatgpt.com')).toBe(false);
@@ -116,35 +119,93 @@ describe('conversation pages in web Reader', () => {
     });
   }
 
-  it('shows every turn the window shows: the end of one answer, the next question and its answer', () => {
+  it('shows the turn on the reading line with its question, and nothing of the other turns the window shows', () => {
     const turns = conversationTurns(page(signedOutConversation()));
     const at = (scroll: number, height = WINDOW) => { stand(turns, scroll); return conversationExchange(turns, height).map(turn => turns.indexOf(turn)); };
+    // The reading line stands 0.372 of the window down: 298 pixels in a window of 800.
     expect(at(3100)).toEqual([2, 3]); // inside one answer
-    expect(at(1500)).toEqual([0, 1, 2, 3]); // the end of answer 1 and question 2: both exchanges, whole
+    expect(at(1500)).toEqual([0, 1]); // the end of answer 1 on the line, question 2 below it: answer 1 with its question, not both exchanges
+    expect(at(1750)).toEqual([2, 3]); // the end of answer 1 above the line, question 2 on it: the question and the answer it got
     expect(at(2500)).toEqual([2, 3]); // the end of a question and the start of its answer
-    expect(at(1920, 60)).toEqual([2, 3]); // between two turns: the one below
+    expect(at(2500, 800)).toEqual(conversationExchange(turns, 800, undefined, 800 * 0.372).map(turn => turns.indexOf(turn)));
+    stand(turns, 1500);
+    expect(conversationExchange(turns, WINDOW, undefined, 600).map(turn => turns.indexOf(turn))).toEqual([2, 3]); // a line further down
+    // Between two turns: the nearer one, and the one below where they are as near.
+    expect(at(1930, 60)).toEqual([2, 3]);
+    expect(at(1900, 60)).toEqual([0, 1]);
     expect(at(99_000)).toEqual([4, 5]);
     // A page that is not laid out shows nothing: the conversation's last exchange.
     turns.forEach(turn => { turn.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, width: 0, height: 0 }) as DOMRect; });
     expect(conversationExchange(turns, WINDOW).map(turn => turns.indexOf(turn))).toEqual([4, 5]);
+    expect(conversationExchange([], WINDOW)).toEqual([]);
   });
 
-  it('counts a turn as shown where the page draws it, not where its header or its message box covers it', () => {
+  it('takes the turn the page draws on the reading line, not one its header or its message box covers there', () => {
     const doc = page(signedOutConversation()), turns = conversationTurns(doc), cover = doc.createElement('div');
-    // Window of 800: the page's header over the first 120 pixels, its message box over the last 200.
-    const drawn = (scroll: number) => {
+    // Window of 800: the page's header over its first pixels, its message box over the last 200.
+    const drawn = (scroll: number, header = 120) => {
       stand(turns, scroll);
       doc.elementFromPoint = (_x: number, y: number) => {
-        if (y < 120 || y >= 600) return cover;
+        if (y < header || y >= 600) return cover;
         const inner = turns.find(turn => { const box = turn.getBoundingClientRect(); return box.top <= y && box.bottom > y; });
         return inner ? inner.querySelector('p') ?? inner : doc.body;
       };
       return conversationExchange(turns, WINDOW).map(turn => turns.indexOf(turn));
     };
-    expect(drawn(1800)).toEqual([2, 3]); // answer 1 ends under the header, 100 pixels of it: not shown
-    expect(drawn(1700)).toEqual([0, 1, 2, 3]); // 80 pixels of answer 1 below the header: shown
-    expect(drawn(2350)).toEqual([2, 3]); // answer 2 starts under the message box: question 2 is shown, and brings its answer
-    expect(drawn(1790)).toEqual([2, 3]); // ten pixels of answer 1, one point: a margin, not a line of text
+    expect(drawn(1800)).toEqual([2, 3]); // answer 1 ends under the header; the line is on question 2
+    expect(drawn(1700)).toEqual([2, 3]); // the line is in the gap after answer 1: question 2, twelve pixels below, is the nearest
+    expect(drawn(1500)).toEqual([0, 1]); // the end of answer 1 on the line
+    // A header that reaches below the reading line: the first turn drawn under it.
+    expect(drawn(1500, 350)).toEqual([0, 1]);
+    expect(drawn(1550, 350)).toEqual([2, 3]); // answer 1 ends at 350, all of it under the header: question 2
+    // The page is drawn and shows none of these turns: they are not what is being read.
+    expect(drawn(99_000)).toEqual([]);
+    stand(turns, 3100);
+    doc.elementFromPoint = () => doc.body;
+    expect(conversationExchange([turns[0], turns[1]], WINDOW)).toEqual([]);
+  });
+
+  it('finds the turns by their speaker headings where each exchange stands in an element of its own, among another hidden heading of the page', () => {
+    // The signed-in front end of 2026-12: no name this code knows, three exchanges each in its own element,
+    // and one more hidden heading near the box to type in.
+    document.documentElement.replaceWith(page(exchangeConversation()).documentElement);
+    expect(conversationTurns(document, 'names')).toEqual([]);
+    const turns = conversationTurns(document, 'headings'), roles = conversationSpeakers(turns);
+    expect(turns.map(turn => roles.get(turn))).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+    expect(turns.map(turn => turn.className)).toEqual(Array(6).fill('wrap'));
+    expect(turns.some(turn => text(turn).includes(EXCHANGES.thought) || text(turn).includes(EXCHANGES.stray))).toBe(false);
+    expect(text(turns[3])).toContain(paragraphText(2, 29));
+    // One exchange, as the page draws only what is near the window: the page's own heading comes as often as each speaker's.
+    const single = page(exchangeConversation());
+    single.querySelectorAll('[data-virtualized-turn]').forEach((exchange, index) => { if (index !== 1) exchange.remove(); });
+    document.documentElement.replaceWith(single.documentElement);
+    const alone = conversationTurns(document, 'headings');
+    expect(alone.map(turn => conversationSpeakers(alone).get(turn))).toEqual(['user', 'assistant']);
+    expect(text(alone[1])).toContain(paragraphText(2, 0));
+  });
+
+  it('places a turn that has no box of its own by what stands in it', () => {
+    document.documentElement.replaceWith(page(exchangeConversation()).documentElement);
+    const turns = conversationTurns(document, 'headings'), roles = conversationSpeakers(turns);
+    // `display: contents`: the wrapper has no box, its content has. jsdom lays nothing out, so both are given here.
+    const tops = [0, 100, 1500, 1600, 4700, 4800], ends = [100, 1500, 1600, 4700, 4800, 6200];
+    const stand = (scroll: number) => {
+      turns.forEach(turn => { turn.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect; });
+      document.createRange = () => ({
+        selectNodeContents(this: { turn?: number }, node: Node) { this.turn = turns.indexOf(node as HTMLElement); },
+        getBoundingClientRect(this: { turn?: number }) {
+          const at = this.turn ?? -1, top = at < 0 ? 0 : tops[at] - scroll, bottom = at < 0 ? 0 : ends[at] - scroll;
+          return { top, bottom, left: 100, right: 868, width: at < 0 ? 0 : 768, height: bottom - top } as DOMRect;
+        },
+      }) as unknown as Range;
+      return conversationExchange(turns, WINDOW, roles).map(turn => turns.indexOf(turn));
+    };
+    const real = document.createRange;
+    try {
+      expect(stand(3000)).toEqual([2, 3]); // inside the second answer: not the conversation's last exchange
+      expect(stand(0)).toEqual([0, 1]);
+      expect(stand(5000)).toEqual([4, 5]);
+    } finally { document.createRange = real; }
   });
 
   it('shows one turn alone where the page does not say who speaks in it', () => {
@@ -172,33 +233,61 @@ describe('conversation pages in web Reader', () => {
     expect(conversationSpeakers(conversationTurns(document)).size).toBe(0);
   });
 
-  it('holds the turns it is given to the window: text on the reading line that stands among them and in none is a miss', () => {
-    const doc = page(signedOutConversation()), all = conversationTurns(doc), questions = all.filter((_, index) => index % 2 === 0);
-    const list = doc.querySelector('ol')!, button = doc.createElement('button');
-    button.textContent = 'Scroll to the end'; list.append(button);
-    let gap = false, control = false;
-    const drawn = (scroll: number) => {
-      stand(all, scroll);
-      doc.elementFromPoint = (_x: number, y: number) => {
-        if (control) return button;
-        const inner = all.find(turn => { const box = turn.getBoundingClientRect(); return box.top <= y && box.bottom > y; });
-        return inner && !gap ? inner.querySelector('p') ?? inner : list;
-      };
-    };
-    drawn(3050); // the reading line stands in answer 2
-    expect(conversationMisses(all, 300)).toBe(false);
-    expect(conversationMisses(questions, 300)).toBe(true);
-    expect(conversationMisses([all[2]], 300)).toBe(true); // one turn known: its neighbours stand beside it
-    drawn(2050); // in question 2
-    expect(conversationMisses(questions, 300)).toBe(false);
-    // Between two turns, or on a control of the page, nothing is being read.
-    drawn(3050); gap = true;
-    expect(conversationMisses(questions, 300)).toBe(false);
-    gap = false; control = true;
-    expect(conversationMisses(questions, 300)).toBe(false);
-    // A page that is not drawn tells nothing.
-    const bare = page(signedOutConversation());
-    expect(conversationMisses(conversationTurns(bare).filter((_, index) => index % 2 === 0), 300)).toBe(false);
+  it('asks the window where the conversation stands: the main around what the window shows, not the first one of the page', () => {
+    // A page that is not drawn: the first main.
+    const still = page(signedInConversation(0));
+    expect(conversationScope(still, WINDOW)).toBe(still.querySelector('main'));
+    document.documentElement.replaceWith(page(signedInConversation(0)).documentElement);
+    const doc = document, real = doc.querySelector('main')!, paragraph = doc.querySelector('[data-marker="2-4"]')!;
+    doc.elementFromPoint = () => paragraph;
+    expect(conversationScope(doc, WINDOW)).toBe(real);
+    // Another main before it, which holds nothing the window shows (2026-12-02: three ways of four looked only there).
+    const other = doc.createElement('main');
+    other.textContent = 'Another part of the page.'; doc.body.prepend(other);
+    expect(doc.querySelector('main')).toBe(other);
+    expect(conversationScope(doc, WINDOW)).toBe(real);
+    expect(conversationTurns(doc, 'headings', conversationScope(doc, WINDOW))).toHaveLength(6);
+    // A main inside the main: the innermost that holds what the window shows.
+    const inner = doc.createElement('div');
+    inner.setAttribute('role', 'main'); paragraph.closest('.thread')!.before(inner); inner.append(paragraph.closest('.thread')!);
+    expect(conversationScope(doc, WINDOW)).toBe(inner);
+    // No main holds it: the page's body.
+    doc.elementFromPoint = () => doc.querySelector('nav a');
+    expect(conversationScope(doc, WINDOW)).toBe(doc.body);
+    expect(conversationScope(page('<p>No main at all.</p>'), WINDOW)).toBeInstanceOf(HTMLBodyElement);
+  });
+
+  it('samples the letters the window shows down the reading column: text under a point, not controls or what the page lays over itself', () => {
+    document.documentElement.replaceWith(page(signedOutConversation()).documentElement);
+    const bare = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, ''), main = document.querySelector('main')!;
+    main.getBoundingClientRect = () => ({ top: 0, bottom: 5000, left: 200, right: 920, width: 720, height: 5000 }) as DOMRect;
+    const control = document.querySelector('button')!, note = [...document.querySelectorAll('p')].find(p => text(p) === 'Message composer note')!;
+    // The message box is a bar that stays in place. So is the page's main here, which holds everything and is no bar.
+    (note.closest('.composer') as HTMLElement).style.position = 'sticky';
+    main.style.position = 'sticky';
+    // A paragraph whose every word stands in a wrapper of its own, and a plain one.
+    const wrapped = document.querySelector('[data-marker="2-2"]')!, word = wrapped.querySelectorAll('span')[3], plain = document.querySelector('[data-marker="2-4"]')!;
+    const list = document.querySelector('ol')!;
+    const asked: number[] = [];
+    document.elementFromPoint = (x: number, y: number) => { asked.push(x); return y < 160 ? control : y < 220 ? note : y < 260 ? list : y < 340 ? word : y < 600 ? plain : picture; };
+    const picture = document.createElement('img');
+    plain.after(picture);
+    const seen = windowLetters(document, WINDOW, 300, main);
+    expect([...new Set(asked)].map(Math.round)).toEqual([416, 560, 704]); // three places across the column
+    // The word alone says too little: the letters around it in its paragraph, and it stands on the reading line.
+    expect(text(word)).toBe('2:');
+    expect(seen).toEqual([
+      { el: word, letters: bare(paragraphText(2, 2)).slice(8, 32), away: 0 },
+      { el: plain, letters: bare(paragraphText(2, 4)).slice(0, 24), away: 56 },
+      { el: picture, letters: '', away: 316 },
+    ]);
+    // Reader holds them when it holds those paragraphs, and not when it holds another answer.
+    const held = (article: string) => seen.filter(sample => sample.letters && bare(article).includes(sample.letters)).length;
+    expect(held(paragraphText(2, 2) + paragraphText(2, 4))).toBe(2);
+    expect(held(paragraphText(2, 2) + paragraphText(1, 4))).toBe(1);
+    expect(held(paragraphText(3, 1) + paragraphText(1, 4))).toBe(0);
+    // A page that is not drawn shows nothing.
+    expect(windowLetters(page(signedOutConversation()), WINDOW, 300)).toEqual([]);
   });
 
   it('takes the pieces of what the window shows where nothing says what a turn is', () => {
@@ -223,6 +312,17 @@ describe('conversation pages in web Reader', () => {
         // The point is on the box the reader types in: no conversation there.
         document.elementFromPoint = () => document.querySelector('textarea');
         expect(conversationPieces(document, WINDOW), frontEnd).toEqual([]);
+        // The box stands among the turns: no element holds the conversation without it. The window shows two of
+        // them, and they are pieces with the ones beside them; the box is none.
+        title.remove();
+        const composer = document.querySelector('.composer')!, second = [...document.querySelectorAll('p')].find(p => text(p) === paragraphText(3, 1))!;
+        pieces[0].parentElement!.append(composer);
+        document.elementFromPoint = (_x: number, y: number) => y < 400 ? answer : second;
+        const among = conversationPieces(document, WINDOW);
+        expect(among.map(piece => text(piece).includes('Answer') ? 'answer' : 'question'), frontEnd).toEqual(['question', 'answer', 'question', 'answer', 'question', 'answer']);
+        expect(among.some(piece => piece.contains(composer)), frontEnd).toBe(false);
+        // Asked of another part of the page, which the window does not show: nothing.
+        expect(conversationPieces(document, WINDOW, (document.querySelector('nav') ?? document.querySelector('aside')) as HTMLElement), frontEnd).toEqual([]);
       }
     } finally { Element.prototype.getBoundingClientRect = box; }
     // A page that is not drawn has no pieces.
@@ -284,6 +384,42 @@ describe('conversation pages in web Reader', () => {
     const first = [...root.querySelectorAll('p')].find(p => text(p) === 'Group one · 97%')!;
     expect(first.getAttribute('data-setdown-block')).toBe(String(readerBlocks(document, true, BLOCKS).findIndex(block => text(block) === 'Group one')));
     expect(root.querySelector(`[${READER_ROW}]`)).toBeNull();
+  });
+
+  it('keeps a figure whole in the article: a bar without letters, a row as a row, an arrow, an icon, and how each is drawn', () => {
+    // What stampFigures writes on the copy (the page's layout is measured in a browser: test/e2e/browser/reader.spec.ts).
+    const figure = `<div class="card x1" style="--x: 1" data-setdown-figure="rgb(255, 255, 255)" data-setdown-style="display:flex;border:1px solid rgba(13, 13, 13, 0.1)">`
+      + `<h3 class="t" data-setdown-style="font-size:1.125em;font-weight:600">Vote share</h3>`
+      + `<div class="row" data-setdown-row="" data-setdown-style="display:flex"><div data-setdown-style="flex:0 0 4em"><p class="plain">2015</p></div>`
+      + `<div class="track" data-setdown-style="flex:1 1 0%;height:2.5em"><div class="fill" data-setdown-style="position:absolute;width:100%;background-color:rgb(139, 120, 171)"></div></div>`
+      + `<span class="value" data-setdown-inline="strong" data-setdown-style="flex:0 0 5em;text-align:right">12.6%</span></div>`
+      + `<div class="arrow" aria-hidden="true" data-setdown-style="text-align:center"><p>↓</p></div>`
+      + `<div class="head" data-setdown-style="display:flex"><svg class="icon" aria-hidden="true" viewBox="0 0 20 20" data-setdown-style="width:1.25em;height:1.25em"><circle cx="10" cy="10" r="8" data-setdown-style="stroke:rgb(16, 163, 127)"></circle></svg><p>What held</p></div>`
+      + `<section data-setdown-style="padding:1em 1em 1em 1em"><p>In a section of the page.</p></section>`
+      + `<button type="button" aria-label="Copy"><svg aria-hidden="true"><path d="M0 0"></path></svg></button></div>`;
+    const outside = `<div class="row" data-setdown-row=""><div><p>Outside</p></div><div><p>97%</p></div></div><div class="empty"><div class="decoration"></div></div><svg class="lone" aria-hidden="true"><path d="M0 0"></path></svg>`;
+    const copy = page(`<!doctype html><main><section data-setdown-turn="assistant"><h4 data-setdown-unseen="speaker">ChatGPT said:</h4><div class="markdown"><p>Before the figure, a paragraph of the answer.</p>${figure}${outside}<p>After it.</p></div></section></main>`);
+    const root = conversationArticleRoot(copy)!, kept = root.querySelector('[data-setdown-figure]')!;
+    // The figure stands among the answer's paragraphs, with its elements and what says how to draw them; the page's own styling is gone.
+    expect(kept.parentElement?.tagName).toBe('SECTION'); expect(kept.tagName).toBe('DIV');
+    expect(kept.getAttribute('data-setdown-style')).toBe('display:flex;border:1px solid rgba(13, 13, 13, 0.1)');
+    expect(kept.hasAttribute('class')).toBe(false); expect(kept.hasAttribute('style')).toBe(false);
+    const fill = kept.querySelector('[data-setdown-style^="position:absolute"]')!;
+    expect(fill.textContent).toBe(''); expect(fill.parentElement?.getAttribute('data-setdown-style')).toBe('flex:1 1 0%;height:2.5em');
+    // The row is not written as one line here: its mark stays for a copy that has no layout (Markdown).
+    const row = kept.querySelector('[data-setdown-row]')!;
+    expect(row.children).toHaveLength(3); expect(text(row.children[0])).toBe('2015');
+    // A run the page set apart keeps its drawing on the element that says what it is.
+    expect(row.children[2].tagName).toBe('STRONG'); expect(row.children[2].getAttribute('data-setdown-style')).toBe('flex:0 0 5em;text-align:right');
+    expect(text(kept.querySelector('[data-setdown-style="text-align:center"]'))).toBe('↓');
+    expect(kept.querySelector('svg circle')?.getAttribute('data-setdown-style')).toBe('stroke:rgb(16, 163, 127)');
+    expect(kept.querySelector('section')?.getAttribute('data-setdown-style')).toBe('padding:1em 1em 1em 1em');
+    // A control is not part of a figure.
+    expect(kept.querySelector('button')).toBeNull(); expect(kept.querySelectorAll('svg')).toHaveLength(1);
+    // Outside a figure nothing changed: a row is one line, empty boxes and lone icons go.
+    expect(paragraphs(root)).toEqual(expect.arrayContaining(['Before the figure, a paragraph of the answer.', 'Outside · 97%', 'After it.']));
+    expect(root.querySelector('.lone, svg:not([viewBox])')).toBeNull();
+    expect([...root.querySelectorAll('div')].every(div => !!div.closest('[data-setdown-figure]'))).toBe(true);
   });
 
   it('finds no turns in headings outside the conversation, or in headings a reader sees', () => {

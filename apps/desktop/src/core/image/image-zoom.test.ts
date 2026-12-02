@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoScale, clampScale, isAutoZoom, pointUnder, scrollFor, stageSize, zoomLabel, zoomStep, zoomSteps } from './image-zoom';
+import { autoScale, clampScale, isAutoZoom, pointUnder, scaleSlider, scrollFor, sliderScale, stageSize, startingZoom, tabZoomStep, zoomLabel, zoomStep } from './image-zoom';
 
 const view = { width: 1000, height: 600 };
 
@@ -12,10 +12,24 @@ describe('automatic zoom', () => {
     expect(autoScale('fit', view, { width: 2000, height: 600 }, 32)).toBeCloseTo(.484);
   });
 
-  it('fills the view along the shorter side, again without enlarging', () => {
+  it('fills the view along the shorter side, enlarging a small picture to cover it (gThumb Fill Space)', () => {
     expect(autoScale('fill', view, { width: 4000, height: 3000 })).toBeCloseTo(.25);
     expect(autoScale('fill', view, { width: 3000, height: 4000 })).toBeCloseTo(1 / 3);
-    expect(autoScale('fill', view, { width: 200, height: 100 })).toBe(1);
+    expect(autoScale('fill', view, { width: 200, height: 100 })).toBe(6);
+  });
+
+  it('shows the whole picture as large as the view in Maximize Size, and spans the height in Maximize Height', () => {
+    expect(autoScale('max', view, { width: 200, height: 100 })).toBe(5);
+    expect(autoScale('max', view, { width: 4000, height: 3000 })).toBeCloseTo(.2);
+    expect(autoScale('fit-height', view, { width: 4000, height: 300 })).toBe(2);
+  });
+
+  it('balances picture and view surface in Automatic, and enlarges to 225 % at most', () => {
+    // A 3:2 picture in a 16:9 view: filled it would cover 118.5 % of the view; it gives up to 1.05 / 1.185 of its scale.
+    expect(autoScale('best', { width: 1600, height: 900 }, { width: 3000, height: 2000 })).toBeCloseTo(.5333 * 1.05 / 1.1852, 3);
+    // The same shape as the view covers it exactly and is left alone.
+    expect(autoScale('best', view, { width: 2000, height: 1200 })).toBeCloseTo(.5);
+    expect(autoScale('best', view, { width: 20, height: 12 })).toBe(2.25);
   });
 
   it('spans the width in the reading mode, enlarging when needed', () => {
@@ -29,27 +43,29 @@ describe('automatic zoom', () => {
 });
 
 describe('stepped zoom', () => {
-  it('stops at powers of √2 between the fitting scale and the maximum', () => {
-    expect(zoomSteps(.2).map(step => Number(step.toFixed(3)))).toEqual([.2, .25, .354, .5, .707, 1, 1.414, 2, 2.828, 4, 5.657, 8, 10]);
-    // A picture smaller than the view starts at 100 %: it is never shown smaller by stepping.
-    expect(zoomSteps(3)[0]).toBe(1);
-    expect(zoomSteps(1).map(step => Number(step.toFixed(3)))).toEqual([1, 1.414, 2, 2.828, 4, 5.657, 8, 10]);
-  });
-
-  it('moves to the next stop from any scale, and stays at the ends', () => {
-    expect(zoomStep(.2, .2, 1)).toBeCloseTo(.25);
-    expect(zoomStep(.3, .2, 1)).toBeCloseTo(.354, 3);
-    expect(zoomStep(.3, .2, -1)).toBeCloseTo(.25);
-    expect(zoomStep(1, .2, 1)).toBeCloseTo(Math.SQRT2);
-    expect(zoomStep(1, .2, -1)).toBeCloseTo(Math.SQRT1_2);
-    expect(zoomStep(.2, .2, -1)).toBe(.2);
-    expect(zoomStep(10, .2, 1)).toBe(10);
-    expect(zoomStep(9, .2, 1)).toBe(10);
+  it('changes the size by a tenth, or by half with Alt, inside the range', () => {
+    expect(zoomStep(1, 1)).toBeCloseTo(1.1);
+    expect(zoomStep(1, -1)).toBeCloseTo(.9);
+    expect(zoomStep(2, 1, true)).toBeCloseTo(3);
+    expect(zoomStep(2, -1, true)).toBeCloseTo(1);
+    expect(zoomStep(9.8, 1)).toBe(10);
+    expect(zoomStep(.105, -1)).toBe(.1);
   });
 
   it('keeps explicit scales inside the tab zoom range', () => {
     expect(clampScale(.01)).toBe(.1); expect(clampScale(25)).toBe(10); expect(clampScale(2)).toBe(2);
-    expect(isAutoZoom('fill')).toBe(true); expect(isAutoZoom(1)).toBe(false); expect(isAutoZoom('auto')).toBe(false);
+    expect(isAutoZoom('fill')).toBe(true); expect(isAutoZoom('best')).toBe(true); expect(isAutoZoom('fit-height')).toBe(true);
+    expect(isAutoZoom(1)).toBe(false); expect(isAutoZoom('auto')).toBe(false);
+  });
+
+  it('maps the slider on an exponential curve that ends at the range and comes back to where it was', () => {
+    expect(sliderScale(0)).toBeCloseTo(.1); expect(sliderScale(100)).toBeCloseTo(10);
+    for (const scale of [.1, .25, 1, 2.5, 10]) expect(sliderScale(scaleSlider(scale))).toBeCloseTo(scale, 5);
+    // Half the travel is far below half the range: the low end, where pictures are fitted, has the room.
+    expect(sliderScale(50)).toBeLessThan(1);
+    expect(scaleSlider(1)).toBeGreaterThan(60);
+    expect(scaleSlider(1)).toBeLessThan(70);
+    expect(scaleSlider(.01)).toBe(0); expect(scaleSlider(50)).toBe(100);
   });
 });
 
@@ -69,6 +85,42 @@ describe('zooming at the pointer', () => {
     expect(stageSize(view, picture, 1, margin)).toEqual({ width: 2032, height: 1032 });
     // The centre of the stage is the centre of the picture.
     expect(pointUnder({ x: 0, y: 0 }, { x: 500, y: 300 }, view, 1)).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe('the zoom a picture starts with', () => {
+  it('opens a picture fitted the way last chosen, or as it was left', () => {
+    expect(startingZoom('fit', false, undefined, 1.2)).toBe('fit');
+    expect(startingZoom('fit', false, undefined, 1.2, 'best')).toBe('best');
+    expect(startingZoom('fit', false, 'fill', 1.2, 'best')).toBe('fill');
+    // An explicit zoom is the tab's: the 70 % once saved does not replace the 120 % of the tab that navigates here.
+    expect(startingZoom('fit', false, .7, 1.2)).toBe(1.2);
+    expect(startingZoom(3, false, undefined, 3)).toBe('fit');
+  });
+
+  it('keeps the zoom through a step, a way of fitting and an explicit factor alike (gThumb)', () => {
+    expect(startingZoom('fill', true, 2, 2)).toBe('fill');
+    expect(startingZoom('fit-width', true, undefined, 1)).toBe('fit-width');
+    expect(startingZoom(2, true, 'fill', 2)).toBe(2);
+    expect(startingZoom(2, true, 4, 2)).toBe(2);
+  });
+});
+
+describe('the location bar and the wheel', () => {
+  it('step ten points from the scale seen, and back to 100 %', () => {
+    expect(tabZoomStep(.374, 37, 1)).toBeCloseTo(.47);
+    expect(tabZoomStep(1.2, 120, -1)).toBeCloseTo(1.1);
+    expect(tabZoomStep(.374, 37, 0)).toBe(1);
+    expect(tabZoomStep(1, 100, { scale: 1.3 })).toBeCloseTo(1.3);
+  });
+
+  it('never enlarge a picture seen below the range by stepping out', () => {
+    // 4.3 % fits a very large picture; the tab's range ends at 10 %.
+    expect(tabZoomStep(.043, 4, -1)).toBeUndefined();
+    expect(tabZoomStep(.043, 4.3, { scale: .9 })).toBeUndefined();
+    expect(tabZoomStep(.1, 10, -1)).toBeUndefined();
+    expect(tabZoomStep(.12, 12, -1)).toBe(.1);
+    expect(tabZoomStep(.043, 4, 1)).toBeCloseTo(.14);
   });
 });
 

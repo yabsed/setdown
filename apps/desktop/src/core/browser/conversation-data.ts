@@ -8,7 +8,8 @@
  * say what the turns are whatever the markup is called, and give the text of a turn that has none.
  *
  * It is asked for only then (a conversation runs to megabytes): when no turn is found by name or by
- * heading, or when a turn Reader shows has no body.
+ * heading, or when a turn Reader shows has no body. And it is asked for ahead of Reader's key, once the
+ * page stands still: at the key Reader takes what the page already holds and does not wait for the site.
  *
  * How the conversation is fetched and which of its records are messages a reader sees follow
  * pionxzh/chatgpt-exporter (MIT, © pionxzh; src/api.ts, src/page.ts, src/utils/citations.ts at 8104dec).
@@ -22,9 +23,25 @@ export type ConversationMessage = { role: 'user' | 'assistant'; text: string; so
 /**
  * The conversation this page shows, or null: a shared one from the data the page was served with or the
  * share API, the reader's own from the conversation API with the session's token. Every request goes to
- * the page's own origin. One answer is kept per page state, so entering Reader twice asks once.
+ * the page's own origin. One answer is kept per page state, so entering Reader twice asks once, and two
+ * callers at the same time share one request.
+ *
+ * `kept` never asks the site: the answer is the conversation the page already holds, or null. Reader's key
+ * asks this way first. Until 2026-12-02 it asked the site at once and waited: the first press on a page
+ * whose markup does not say what its turns are took 1.2 seconds on a shared conversation, 1.07 of them this
+ * request, and 2.2 to 4 seconds on a reader's own conversation (three presses, from the reader's log); a
+ * later press took 0.08. The page is asked ahead of the key instead (prepareConversation in
+ * main/browser/browser-reader.ts).
+ *
+ * Without `kept` the site is asked, but not twice for one state of the page, and not again within
+ * RECENT milliseconds of an answer: whoever asks is told what the page holds. A reader's own page changes
+ * its text as it scrolls (it draws only the turns near the window), so the page's text alone does not say
+ * that the conversation is older than the page.
+ *
+ * `within` is the part of the page the conversation stands in (conversationScope); a page's first `main`
+ * may be another part of it.
  */
-export async function loadConversation(): Promise<unknown> {
+export async function loadConversation(within?: Element | null, kept?: boolean): Promise<unknown> {
   const match = location.pathname.match(/^\/(?:(share)(?:\/[a-z]+)?|c|g\/[a-z0-9-]+\/c)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
   if (!match || /\/continue$/.test(location.pathname)) return null;
   const shared = !!match[1], id = match[2];
@@ -32,34 +49,57 @@ export async function loadConversation(): Promise<unknown> {
     const mapping = (value as { mapping?: unknown } | null)?.mapping;
     return mapping && typeof mapping === 'object' ? value : null;
   };
-  // A new answer makes the page longer: the kept conversation is then older than the page.
-  const state = `${id}:${(document.querySelector('main, [role="main"]') ?? document.body)?.textContent?.length ?? 0}`;
-  const store = window as unknown as Record<symbol, { state: string; data: unknown; at: number } | undefined>, slot = Symbol.for('setdown.conversation');
-  const kept = store[slot];
+  // A new answer makes the page longer: the kept conversation is then older than the page. What its reader
+  // is typing is not the conversation.
+  const part = within ?? document.querySelector('main, [role="main"]') ?? document.body;
+  let letters = part?.textContent?.length ?? 0;
+  part?.querySelectorAll('[contenteditable]:not([contenteditable="false"]), textarea').forEach(box => { letters -= box.textContent?.length ?? 0; });
+  const state = `${id}:${letters}`;
+  type Kept = { id: string; state: string; data: unknown; at: number; pending?: Promise<unknown> };
+  const store = window as unknown as Record<symbol, Kept | undefined>, slot = Symbol.for('setdown.conversation');
+  const before = store[slot]?.id === id ? store[slot] : undefined;
   // A conversation that could not be read is not asked for again at every press: a minute later, or once the page has changed.
-  if (kept?.state === state && (kept.data || Date.now() - kept.at < 60_000)) return kept.data;
-  const keep = (data: unknown) => { store[slot] = { state, data: data ?? null, at: Date.now() }; return data ?? null; };
+  if (before?.state === state && (before.data || Date.now() - before.at < 60_000)) return before.data;
+  const RECENT = 20_000;
+  if (before?.data && !before.pending && (kept || Date.now() - before.at < RECENT)) return before.data;
   if (shared) {
     const routes = (window as unknown as { __reactRouterContext?: { state?: { loaderData?: Record<string, { serverResponse?: { data?: unknown } } | null> } } }).__reactRouterContext?.state?.loaderData;
-    for (const key of Object.keys(routes ?? {})) { const served = whole(routes![key]?.serverResponse?.data); if (served) return keep(served); }
+    for (const key of Object.keys(routes ?? {})) {
+      const served = whole(routes![key]?.serverResponse?.data);
+      if (served) { store[slot] = { id, state, data: served, at: Date.now() }; return served; }
+    }
   }
-  const headers: Record<string, string> = {};
-  try {
-    const session = await (await fetch('/api/auth/session')).json() as { accessToken?: unknown } | null;
-    if (typeof session?.accessToken === 'string' && session.accessToken) headers.Authorization = headers['X-Authorization'] = `Bearer ${session.accessToken}`;
-  } catch { /* signed out */ }
-  if (!headers.Authorization && !shared) return keep(null);
-  // A workspace's conversations are served to the workspace's account, named by a cookie.
-  const workspace = document.cookie.match(/(?:^|;)\s*_account\s*=\s*([^;]+)/)?.[1];
-  if (workspace && headers.Authorization) try {
-    const check = await (await fetch('/backend-api/accounts/check/v4-2023-04-27', { headers })).json() as { accounts?: Record<string, { account?: { account_id?: unknown } }> };
-    const account = check.accounts?.[workspace]?.account?.account_id;
-    if (typeof account === 'string') headers['Chatgpt-Account-Id'] = account;
-  } catch { /* a personal account */ }
-  try {
-    const response = await fetch(`/backend-api/${shared ? 'share' : 'conversation'}/${id}`, { headers });
-    return keep(response.ok ? whole(await response.json()) : null);
-  } catch { return keep(null); }
+  const asked = async (): Promise<unknown> => {
+    const headers: Record<string, string> = {};
+    try {
+      const session = await (await fetch('/api/auth/session')).json() as { accessToken?: unknown } | null;
+      if (typeof session?.accessToken === 'string' && session.accessToken) headers.Authorization = headers['X-Authorization'] = `Bearer ${session.accessToken}`;
+    } catch { /* signed out */ }
+    if (!headers.Authorization && !shared) return null;
+    // A workspace's conversations are served to the workspace's account, named by a cookie.
+    const workspace = document.cookie.match(/(?:^|;)\s*_account\s*=\s*([^;]+)/)?.[1];
+    if (workspace && headers.Authorization) try {
+      const check = await (await fetch('/backend-api/accounts/check/v4-2023-04-27', { headers })).json() as { accounts?: Record<string, { account?: { account_id?: unknown } }> };
+      const account = check.accounts?.[workspace]?.account?.account_id;
+      if (typeof account === 'string') headers['Chatgpt-Account-Id'] = account;
+    } catch { /* a personal account */ }
+    try {
+      const response = await fetch(`/backend-api/${shared ? 'share' : 'conversation'}/${id}`, { headers });
+      return response.ok ? whole(await response.json()) : null;
+    } catch { return null; }
+  };
+  if (kept) return before?.data ?? null;
+  let pending = before?.pending;
+  if (!pending) {
+    // What was kept before stays the answer until the new one is here, and where none comes.
+    const made: Promise<unknown> = asked().catch(() => null).then(data => {
+      if (store[slot]?.pending === made) store[slot] = { id, state, data: data ?? before?.data ?? null, at: Date.now() };
+      return data ?? before?.data ?? null;
+    });
+    pending = made;
+    store[slot] = { id, state: before?.state ?? '', data: before?.data ?? null, at: before?.at ?? 0, pending: made };
+  }
+  return pending;
 }
 
 /**
@@ -135,7 +175,8 @@ export function conversationMessages(data: unknown): { role: 'user' | 'assistant
 
 /**
  * The element that draws each message, found by the message's text alone, or null where the page does not
- * draw it. No name of the page's markup is asked.
+ * draw it. No name of the page's markup is asked; `within` is the part of the page the conversation stands
+ * in (conversationScope in conversation-reader.ts).
  *
  * The page's text and a message's Markdown agree in their letters, in order, between marks. A run of a
  * message's letters that no other message has is looked for in the page's letters after the message
@@ -143,8 +184,8 @@ export function conversationMessages(data: unknown): { role: 'user' | 'assistant
  * turn; a message too short to have a run of its own (a one-word prompt) is the element between its
  * neighbours' turns.
  */
-export function locateMessages(doc: Document, messages: readonly { role: string; text: string }[]): (HTMLElement | null)[] {
-  const scope = doc.querySelector<HTMLElement>('main, [role="main"]') ?? doc.body;
+export function locateMessages(doc: Document, messages: readonly { role: string; text: string }[], within?: HTMLElement | null): (HTMLElement | null)[] {
+  const scope = within ?? doc.querySelector<HTMLElement>('main, [role="main"]') ?? doc.body;
   const found: (HTMLElement | null)[] = messages.map(() => null);
   if (!scope || !messages.length) return found;
   const bare = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, '');
@@ -235,4 +276,141 @@ export function locateMessages(doc: Document, messages: readonly { role: string;
     }
   }
   return found;
+}
+
+/**
+ * The exchange being read, found from what the window shows: the message whose text holds the letters
+ * nearest to the reading line, the element that draws it, and the question or the answer that belongs to
+ * it where the page draws that too. Empty where no message holds what the window shows.
+ *
+ * locateMessages goes from the messages to the page, each after the one before it. On a reader's own page
+ * (2026-12-02, from the reader's log) that placed six messages and not the one on the reading line, at two
+ * of three places in the conversation; Reader then showed the conversation whole. This goes the other way:
+ * what stands on the reading line is on the page by definition, so only the message it belongs to has to
+ * be found, and that needs no order and no other message to be found first.
+ *
+ * `seen` is what the window shows (windowLetters in conversation-reader.ts). The element around a sample
+ * is widened as far as it holds no letters of the messages around its own: that is the message's turn,
+ * whatever the page calls it and whatever else it draws in it (a chart, a card, its controls). A message
+ * that quotes another holds the quoted letters within its own stretch, and they do not end it. Where no
+ * neighbour is drawn, a turn holds not much more than its message.
+ */
+export function readMessage(doc: Document, messages: readonly { role: string; text: string }[], seen: readonly { el: Element; letters: string; away: number }[],
+  within?: HTMLElement | null): { turn: HTMLElement; role: string }[] {
+  const scope = within ?? doc.querySelector<HTMLElement>('main, [role="main"]') ?? doc.body;
+  if (!scope || !messages.length || !seen.length) return [];
+  const bare = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, '');
+  // What the page shows of a message's Markdown, line by line: no code mark, no formula, no address of a link, no tag.
+  const lines = messages.map(message => message.text.replace(/```[^\n]*/g, '\n').replace(/\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$/g, '\n')
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, ' $1 ').replace(/<[^>\n]+>/g, ' ').split('\n'));
+  const joined = lines.map(list => bare(list.join('')));
+  // The messages the samples belong to, the nearest to the reading line first. A sample two messages hold says nothing.
+  const candidates: { index: number; el: Element }[] = [];
+  for (const sample of seen.filter(one => !!one.letters).sort((one, other) => one.away - other.away)) {
+    let owner = -1, many = false;
+    joined.forEach((text, index) => { if (text.includes(sample.letters)) { many = owner >= 0; owner = index; } });
+    if (owner < 0 || many || candidates.some(candidate => candidate.index === owner)) continue;
+    candidates.push({ index: owner, el: sample.el });
+    if (candidates.length === 3) break;
+  }
+  if (!candidates.length) return [];
+  // The page's letters, and the text node each of them stands in.
+  const nodes: Node[] = [], starts: number[] = [], place = new Map<Node, number>();
+  let page = '';
+  const walker = doc.createTreeWalker(scope, 4 /* NodeFilter.SHOW_TEXT */);
+  while (walker.nextNode()) {
+    const node = walker.currentNode, parent = node.parentElement;
+    if (!parent || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA)$/.test(parent.tagName)) continue;
+    const letters = bare(node.nodeValue ?? '');
+    if (!letters) continue;
+    place.set(node, nodes.length); nodes.push(node); starts.push(page.length); page += letters;
+  }
+  if (!nodes.length) return [];
+  starts.push(page.length);
+  const nodeAt = (offset: number) => {
+    let low = 0, high = nodes.length - 1;
+    while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+    return low;
+  };
+  // A message's runs of letters, cut where the page shows something else than what is written.
+  const runs = lines.map(list => {
+    const found: string[] = [];
+    for (const line of list) for (const part of line.replace(/^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?/, '').split(/[|`$]|https?:\/\/\S+/)) {
+      const letters = bare(part);
+      if (letters.length >= 8) found.push(letters);
+    }
+    return found;
+  });
+  // The text nodes a message is seen in: where its runs stand, and for a message too short to have a run
+  // (a one-word prompt) the text nodes that are exactly it. `apart` leaves out what that message says too.
+  const spotted = new Map<string, number[]>();
+  const spots = (index: number, apart = -1): number[] => {
+    const key = `${index}:${apart}`, known = spotted.get(key);
+    if (known) return known;
+    const found: number[] = [], own = runs[index].filter(run => apart < 0 || !joined[apart].includes(run));
+    // A dozen of them spread over the message, its last one among them.
+    const step = Math.max(1, Math.ceil(own.length / 12)), picked = own.filter((_, at) => at % step === 0 || at === own.length - 1);
+    for (const run of picked) {
+      for (let offset = page.indexOf(run), times = 0; offset >= 0 && times < 20; offset = page.indexOf(run, offset + 1), times++) found.push(nodeAt(offset));
+    }
+    if (!runs[index].length && joined[index] && (apart < 0 || !joined[apart].includes(joined[index]))) {
+      for (let at = 0; at < nodes.length; at++) if (starts[at + 1] - starts[at] === joined[index].length && page.startsWith(joined[index], starts[at])) found.push(at);
+    }
+    spotted.set(key, found);
+    return found;
+  };
+  // The turn of a message around one of its text nodes, and the text nodes it holds.
+  const extent = (index: number, anchor: number): { turn: HTMLElement; low: number; high: number } | null => {
+    const reach = joined[index].length * 1.5 + 400;
+    let ownLow = anchor, ownHigh = anchor;
+    for (const spot of spots(index)) if (Math.abs(starts[spot] - starts[anchor]) <= reach) { ownLow = Math.min(ownLow, spot); ownHigh = Math.max(ownHigh, spot); }
+    const foreign: number[] = [];
+    for (let other = Math.max(0, index - 8); other < Math.min(messages.length, index + 9); other++) {
+      if (other !== index) for (const spot of spots(other, index)) if (spot < ownLow || spot > ownHigh) foreign.push(spot);
+    }
+    let turn = nodes[anchor].parentElement, low = anchor, high = anchor;
+    if (!turn || turn === scope || !scope.contains(turn)) return null;
+    const range = (el: Element, from: [number, number]): [number, number] => {
+      let [first, last] = from;
+      while (first > 0 && el.contains(nodes[first - 1])) first--;
+      while (last < nodes.length - 1 && el.contains(nodes[last + 1])) last++;
+      return [first, last];
+    };
+    [low, high] = range(turn, [low, high]);
+    if (foreign.some(spot => spot >= low && spot <= high)) return null;
+    for (let parent = turn.parentElement; parent && parent !== scope; parent = turn.parentElement) {
+      const [first, last] = range(parent, [low, high]);
+      if (foreign.some(spot => spot >= first && spot <= last)) break;
+      // No message around this one is drawn: its turn does not hold much more than its text.
+      if (!foreign.length && starts[last + 1] - starts[first] > reach) break;
+      turn = parent; low = first; high = last;
+    }
+    return { turn: turn as HTMLElement, low, high };
+  };
+  let nearest = Infinity;
+  for (const sample of seen) nearest = Math.min(nearest, sample.away);
+  const reading = seen.filter(sample => sample.away <= nearest + 30);
+  for (const candidate of candidates) {
+    const first = doc.createTreeWalker(candidate.el, 4 /* NodeFilter.SHOW_TEXT */);
+    let anchor = -1;
+    while (anchor < 0 && first.nextNode()) anchor = place.get(first.currentNode) ?? -1;
+    const read = anchor < 0 ? null : extent(candidate.index, anchor);
+    // The message's turn is the one being read where it holds what stands on the reading line.
+    if (!read || reading.filter(sample => read.turn.contains(sample.el)).length * 2 < reading.length) continue;
+    const role = messages[candidate.index].role, result = [{ turn: read.turn, role }];
+    // The question before an answer, the answer after a question: the nearest place the page draws it on that side.
+    const partner = role === 'assistant' ? candidate.index - 1 : candidate.index + 1, other = messages[partner];
+    if (other && other.role !== role) {
+      let at = -1;
+      for (const spot of spots(partner)) {
+        if (role === 'assistant' ? spot < read.low && spot > at : spot > read.high && (at < 0 || spot < at)) at = spot;
+      }
+      const beside = at < 0 ? null : extent(partner, at);
+      if (beside && !beside.turn.contains(read.turn) && !read.turn.contains(beside.turn)) {
+        if (role === 'assistant') result.unshift({ turn: beside.turn, role: other.role }); else result.push({ turn: beside.turn, role: other.role });
+      }
+    }
+    return result;
+  }
+  return [];
 }

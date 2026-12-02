@@ -3,6 +3,10 @@ import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
 import type { ReaderArticle } from './reader-article';
 import { READER_MATH, READER_TEX, texMarkdown } from './reader-math';
+import { figureStyle, READER_FIGURE, READER_STYLE } from './reader-figure';
+
+/** On a figure's row of cells (stampConversation): a copy without layout writes the row as one line. */
+const READER_ROW = 'data-setdown-row';
 
 /** MathML Core's elements, and the attributes that change how they are drawn. */
 const MATHML_TAGS = ['math', 'merror', 'mfrac', 'mi', 'mmultiscripts', 'mn', 'mo', 'mover', 'mpadded', 'mphantom', 'mprescripts', 'mroot', 'mrow',
@@ -18,17 +22,28 @@ export function readerFileName(title: string): string {
   const name = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').trim().replace(/[. ]+$/, '').slice(0, 120);
   return !name || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name) ? 'article' : name;
 }
-export function sanitizedReaderHtml(article: ReaderArticle): string {
+/**
+ * The article as markup that may be written out. `figures` keeps how the page drew its figures (a chart's
+ * bars, a card's frame) as styles, each declaration checked by figureStyle: for a page that is drawn (PDF).
+ * Without it a figure is its text, and a row of cells keeps only the mark that it was one line (Markdown).
+ * A `style` of the article's own is never kept.
+ */
+export function sanitizedReaderHtml(article: ReaderArticle, figures = false): string {
   const absolute = (value: string) => { try { return new URL(value, article.url).href; } catch { return ''; } };
   return sanitizeHtml(article.content, {
     allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img', 'details', 'summary', 's', 'del', ...MATHML_TAGS],
     allowedAttributes: { a: ['href', 'id', 'title'], img: ['src', 'alt', 'title', 'width', 'height'],
-      '*': ['id'], code: ['class'], th: ['colspan', 'rowspan'], td: ['colspan', 'rowspan'], ol: ['start'], details: ['open'],
+      '*': ['id', READER_ROW, ...(figures ? ['style', READER_FIGURE] : [])], code: ['class'], th: ['colspan', 'rowspan'], td: ['colspan', 'rowspan'], ol: ['start'], details: ['open'],
       // A formula is carried as its TeX (core/browser/reader-math.ts) or as the page's own MathML.
       span: [{ name: READER_MATH, values: ['inline', 'display'] }],
       ...Object.fromEntries(MATHML_TAGS.map(tag => [tag, [...MATHML_ATTRIBUTES, ...(MATHML_ELEMENT_ATTRIBUTES[tag] ?? [])]])) },
     allowedSchemes: ['http', 'https', 'mailto'], allowedSchemesByTag: { img: ['http', 'https', 'data'] },
     transformTags: {
+      '*': (tagName, attributes) => {
+        const { style: _page, [READER_STYLE]: drawn, ...attribs } = attributes;
+        const style = figures && drawn ? figureStyle(drawn) : '';
+        return { tagName, attribs: style ? { ...attribs, style } : attribs };
+      },
       a: (_tag, attributes) => ({ tagName: 'a', attribs: { ...attributes, href: attributes.href?.startsWith('#') ? attributes.href : absolute(attributes.href ?? '') } }),
       img: (_tag, attributes) => ({ tagName: 'img', attribs: { ...attributes, src: absolute(attributes.src ?? '') } }),
     },
@@ -47,6 +62,9 @@ export function readerMarkdown(article: ReaderArticle): string {
       const math = node as Element, tex = math.getAttribute(READER_TEX), display = math.getAttribute('display') === 'block';
       return tex ? texMarkdown(tex, display) : display ? `\n\n${math.outerHTML}\n\n` : math.outerHTML;
     } });
+  // Cells a figure draws side by side on one line (a bar's name and its value) are one line.
+  converter.addRule('figure-rows', { filter: node => node.nodeType === 1 && (node as Element).hasAttribute(READER_ROW),
+    replacement: content => `\n\n${content.split(/\n{2,}/).map(cell => cell.trim()).filter(Boolean).join(' · ')}\n\n` });
   converter.addRule('section-anchors', { filter: node => node.nodeName === 'A' && !!node.getAttribute('id') && !node.textContent,
     replacement: (_content, node) => `<a id="${node.getAttribute('id')!.replace(/["<>]/g, '')}"></a>` });
   converter.addRule('section-headings', { filter: node => /^H[1-6]$/.test(node.nodeName) && (!!node.id || !!node.querySelector('[id]')),

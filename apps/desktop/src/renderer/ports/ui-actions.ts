@@ -22,6 +22,8 @@ export type AppActions = BrowserActions & TerminalActions & FolderActions & {
   locationSuggestions: import('../../protocol/desktop-api').MarkTexApi['locationSuggestions'];
   menuOverlay: import('../../protocol/desktop-api').MarkTexApi['menuOverlay'];
   changeZoom(steps: number, scope: 'app' | 'text' | 'terminal', tabId?: string): void;
+  /** The picture viewer of a tab steps to another picture of its folder. The tab stays the same visit: no history entry is added. */
+  imageNavigate(tabId: string, path: string): Promise<boolean>;
   newWebTab(input?: string, background?: boolean): void;
   /** `selection`: what to select when the address turns out to be a folder. */
   navigateLocation(groupId: string, input: string, selection?: string[]): Promise<void>;

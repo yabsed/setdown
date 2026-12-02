@@ -7,6 +7,7 @@
   import { isNotebookDocument } from '../../../core/document/document-profile';
   import ZoomControls from '../../ZoomControls.svelte';
   import { zoomState } from '../../zoom-state.svelte';
+  import { imageViewers } from '../../image/image-viewer-state.svelte';
   import { view } from '../workspace-view.svelte';
 import type { AppActions } from '../../ports/ui-actions';
   import { project } from '../../project/project-state.svelte';
@@ -399,7 +400,7 @@ import type { AppActions } from '../../ports/ui-actions';
         change={step => actions.browserCommand(tab!.id, step === 0 ? 'zoom-reset' : step < 0 ? 'zoom-out' : 'zoom-in')} />
     {:else}
       <ZoomControls label={zoomScope === 'terminal' ? 'Terminal' : folder ? 'Folder' : media?.document.kind === 'video' ? 'Video' : media?.document.kind === 'office' ? 'Document' : media?.document.kind === 'pdf' ? 'PDF' : media?.document.kind === 'image' ? 'Image' : 'Text'}
-        percent={zoomState.tabs?.[zoomId ?? ''] ?? 100} change={step => actions.changeZoom(step, zoomScope, zoomId)} />
+        percent={(!review && media?.document.kind === 'image' ? imageViewers.percent[zoomId ?? ''] : undefined) ?? zoomState.tabs?.[zoomId ?? ''] ?? 100} change={step => actions.changeZoom(step, zoomScope, zoomId)} />
     {/if}
   {/if}
   </div>
