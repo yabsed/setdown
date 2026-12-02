@@ -380,7 +380,9 @@ views, Monaco models, or media readers alive. Page navigation, toolbar actions,
 and Alt+Left/Right share the same route, including native reader/page focus.
 New web tabs open the front page of the chosen search engine (Google unless
 File ▸ Search Engine says otherwise) with page focus and a collapsed address selection;
-explicit mouse/keyboard address focus selects the complete value. Web title and
+explicit mouse/keyboard address focus selects the complete value, except a
+press on a name of a file's address, which puts the caret at the letter pressed
+(`docs/preview-performance-contract.md`, the file address paragraph). Web title and
 loading-label updates preserve tab widths while available space is unchanged.
 Tabs still shrink to their least width, with creation buttons after the list; past
 that the whole strip scrolls as one row, buttons included
@@ -435,7 +437,18 @@ session cannot release the first session's synthetic capturer.
 
 Web pages follow the app palette by default. View → Theme → Apply Theme to Web
 Pages and Browser Appearance share a persisted global switch; per-origin original
-color exceptions remain independent. Changes apply to open frames without page
+color exceptions remain independent. View → Theme → Keep Original Colors for This
+Site is the exception for the web page in front of the window that opens the menu
+(checked for that site, not available with another kind of tab in front;
+`main/menu/web-theme-menu.ts`), as the same row of a page's Site controls is. The
+list of such sites is managed in a dialog, View → Theme → Sites Keeping Original
+Colors… (`renderer/browser/WebThemeSitesDialog.svelte`, decided 2026-12-02 in place
+of rows in the menu): it names each site, a row's button takes a site off the list,
+a site is added by an address (`core/browser/theme-sites.ts`: any page of it, a host
+alone is HTTPS) and Remove All empties it. The dialog is the shell's own, so a web
+page behind it is replaced by its picture; it takes the keyboard from that page
+while it is open and gives it back after (`BrowserManager.dialogKeyboard`).
+Changes apply to open frames without page
 navigation, form replacement or scroll resets. The pinned Dark Reader API runs
 only in the isolated page preload. A bounded, owned-frame and document-token
 resource bridge accepts CSS/images with cancellation on navigation and ownership
@@ -991,8 +1004,17 @@ tab strip and the location bar only.
 
 - **Setdown button.** It is the first item of the top-left tab strip and toggles the
   folder tools together with their icon column, as before. It stays there whether
-  they show or not; the icon column is as wide as the tab strip is tall (36px, each
-  view a square of that size, since 2026-11-29; 48px before) and holds only its views.
+  they show or not; the icon column is 36px wide (each view a square of that size,
+  since 2026-11-29; 48px before) and holds only its views.
+- **Two rows of 30px.** The tab strip and the location bar are 30px each, 60px above
+  a document (decided 2026-12-02; 36px and 34px before, when the strip was as tall
+  as the icon column is wide). A band that crosses the whole window reads as much
+  heavier than a narrow column of the same thickness, so the rows are thinner than
+  the column is wide. The strip is 4px of free edge, a 25px tab that stands on the
+  strip's line, and the line; the location bar is its 25px field with 2px above and
+  below, and its line. A folder tool's title is as tall as the strip beside it.
+  The main process draws the window buttons at the same height
+  (`core/ui/chrome-metrics.ts`, checked against the stylesheet by its test).
 - **Menu button.** One button after it in the top-left strip opens File, View, Edit
   and Window as its submenus (`application-menu-root`). Their entries, ids,
   shortcuts and per-document enabling are unchanged; over a live web page the menu

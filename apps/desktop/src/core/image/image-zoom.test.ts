@@ -98,6 +98,20 @@ describe('the zoom a picture starts with', () => {
     expect(startingZoom(3, false, undefined, 3)).toBe('fit');
   });
 
+  it('shows a later picture of a tab as the tab last showed one, whatever the picture\'s own record says', () => {
+    // The tab last fitted a picture: the next is fitted the same way, also one once left at an explicit zoom.
+    expect(startingZoom('fit', false, undefined, 1, 'fit', 'fill')).toBe('fill');
+    expect(startingZoom('fit', false, .7, 1.2, 'best', 'fit-width')).toBe('fit-width');
+    // The tab last showed a picture at 60 %: that is its picture percentage, and the next picture has it,
+    // one never seen and one once left fitted alike.
+    expect(startingZoom('fit', false, undefined, .6, 'fit', .6)).toBe(.6);
+    expect(startingZoom('fit', false, 'fill', .6, 'best', .6)).toBe(.6);
+    // The percentage is the tab's: another window may have changed it since.
+    expect(startingZoom('fit', false, undefined, .8, 'fit', .6)).toBe(.8);
+    // A step keeps what is seen, as before.
+    expect(startingZoom('fill', true, .5, .6, 'fit', .6)).toBe('fill');
+  });
+
   it('keeps the zoom through a step, a way of fitting and an explicit factor alike (gThumb)', () => {
     expect(startingZoom('fill', true, 2, 2)).toBe('fill');
     expect(startingZoom('fit-width', true, undefined, 1)).toBe('fit-width');

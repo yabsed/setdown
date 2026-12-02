@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { anonymousConversation, answerMarkdown, CONVERSATION, paragraphText, SOURCE, storedConversation } from '../../../test/support/browser/conversation-fixture';
+import { claudeConversation, CLAUDE, storedClaudeConversation } from '../../../test/support/browser/claude-fixture';
 import { conversationMessages, locateMessages } from './conversation-data';
 import { conversationArticleRoot, conversationExchange, stampConversation } from './conversation-reader';
 import { readerBlocks } from './namu-reader';
@@ -96,5 +97,53 @@ describe('the messages on a page whose markup says nothing', () => {
       expect(text(sections[1])).toContain(paragraphText(2, 29));
       expect(text(sections[1])).not.toContain('Answer 1 paragraph');
     }
+  });
+});
+
+describe('the conversation Claude stores', () => {
+  it('gives the messages of the branch shown, in order: what each says, without its thoughts and a tool\'s work', () => {
+    const messages = conversationMessages(storedClaudeConversation());
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+    expect(messages.filter(message => message.role === 'user').map(message => message.text)).toEqual(CONVERSATION.prompts);
+    // An answer said before and after a tool's work is one answer.
+    expect(messages.filter(message => message.role === 'assistant').map(message => message.text)).toEqual([1, 2, 3].map(answerMarkdown));
+    const all = messages.map(message => message.text + message.sources).join('\n');
+    for (const hidden of ['abandoned', 'A thought', 'search(', 'Search results']) expect(all).not.toContain(hidden);
+  });
+
+  it('reads a shared conversation\'s snapshot, which names no last message, in its order', () => {
+    const messages = conversationMessages(storedClaudeConversation(CONVERSATION.prompts, true));
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+    expect(messages[3].text).toBe(answerMarkdown(2));
+  });
+
+  it('takes an older record\'s own text, without a document written inside it', () => {
+    const root = '00000000-0000-4000-8000-000000000000';
+    const messages = conversationMessages({ current_leaf_message_uuid: 'b', chat_messages: [
+      { uuid: 'a', parent_message_uuid: root, sender: 'human', index: 0, text: 'Write it down.' },
+      { uuid: 'b', parent_message_uuid: 'a', sender: 'assistant', index: 1, text: 'Here it is.\n\n<antArtifact identifier="note" type="text/markdown" title="Note">The whole document.</antArtifact>\n\nAnything else?' },
+    ] });
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant']);
+    expect(messages[1].text).toContain('Here it is.');
+    expect(messages[1].text).toContain('Anything else?');
+    expect(messages[1].text).not.toContain('The whole document.');
+  });
+
+  it('has no messages for a record without any', () => {
+    for (const data of [{ chat_messages: [] }, { chat_messages: [null, { sender: 'system', content: [{ type: 'text', text: 'x' }] }] }, { chat_messages: 'none' }]) expect(conversationMessages(data)).toEqual([]);
+  });
+
+  it('finds each message\'s turn on a page whose names say nothing, by its text alone', () => {
+    const messages = conversationMessages(storedClaudeConversation());
+    const turns = locateMessages(show(claudeConversation('none')), messages);
+    expect(turns.every(Boolean)).toBe(true);
+    expect(new Set(turns).size).toBe(6);
+    turns.forEach((turn, index) => turns.forEach((other, at) => { if (at !== index) expect(turn!.contains(other)).toBe(false); }));
+    CONVERSATION.prompts.forEach((prompt, index) => expect(text(turns[index * 2])).toContain(prompt.split('\n')[0]));
+    CONVERSATION.lengths.forEach((length, index) => {
+      expect(text(turns[index * 2 + 1])).toContain(paragraphText(index + 1, 0));
+      expect(text(turns[index * 2 + 1])).toContain(paragraphText(index + 1, length - 1));
+    });
+    for (const turn of turns) for (const noise of ['Sidebar conversation', 'Message composer note', CLAUDE.notice]) expect(text(turn)).not.toContain(noise);
   });
 });

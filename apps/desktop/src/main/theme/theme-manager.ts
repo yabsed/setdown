@@ -11,6 +11,7 @@ import {
   type PreviewThemeId,
 } from '../../core/preview/preview-preferences';
 import { themeProfile } from '../../core/theme/theme-catalog';
+import { TAB_STRIP_HEIGHT } from '../../core/ui/chrome-metrics';
 import type { ThemeSnapshot } from '../../core/theme/theme-state';
 import { resourceUrl } from '../preview/resource-url';
 import type { WindowState } from '../windows/window-state';
@@ -52,7 +53,7 @@ export class ThemeManager {
       state.window.setTitleBarOverlay({
         color: profile.palette.chrome,
         symbolColor: profile.palette.text,
-        height: Math.round(36 * state.window.webContents.getZoomFactor()),
+        height: Math.round(TAB_STRIP_HEIGHT * state.window.webContents.getZoomFactor()),
       });
       state.window.webContents.send('theme:changed', this.snapshot);
     }

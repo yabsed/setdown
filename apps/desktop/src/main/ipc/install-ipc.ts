@@ -31,6 +31,7 @@ import { showLocationLinkMenu } from '../menu/location-menu';
 import { readFolderMenuContext } from '../../core/files/folder-menu';
 import { readTabMenuContext } from '../../core/workspace/tab-menu';
 import { MenuOverlay } from '../menu/menu-overlay';
+import { withWebThemeSite } from '../menu/web-theme-menu';
 import { ClosePromptOverlay } from '../windows/close-prompt-overlay';
 import type { WindowState } from '../windows/window-state';
 import { windowDirtyFingerprint } from '../windows/window-state';
@@ -106,7 +107,7 @@ export function installIpc(options: Options): void {
     // The web tab in front, when it is awake: the page, its article in reader mode, or the PDF it shows.
     const web = !review && webId ? options.browsers.views.get(webId) : undefined;
     const webPage = !!web && web.owner === state.webContentsId;
-    return documentMenus(applicationMenuEntries(menuId), {
+    return withWebThemeSite(documentMenus(applicationMenuEntries(menuId), {
       markdown: isMarkdownDocument(filePath),
       pdf: webPage ? canSaveWebPdf(web.page) : !review && (isMarkdownDocument(filePath) || isOfficeDocument(filePath)),
       web: webPage && !web.page.startPage,
@@ -116,7 +117,9 @@ export function installIpc(options: Options): void {
       item.id === 'menu-export-pdf' && webReader ? { ...item, enabled: true }
         // A web page has a reader to switch to, unless it shows a PDF or is not a website.
         : item.id === 'menu-toggle-surface' && (pageFile || (webPage && !web.page.pdf && web.page.url.startsWith('http'))) ? { ...item, enabled: true }
-        : (state.explorerEditTarget && ['menu-undo', 'menu-redo'].includes(item.id)) || (isReadOnlyDocument(filePath) && !/\.(png|jpe?g|webp)$/i.test(filePath) && !(!review && officeEditorOf(state.currentDocument)) && ['save', 'menu-save-as'].includes(item.id)) ? { ...item, enabled: false } : item);
+        : (state.explorerEditTarget && ['menu-undo', 'menu-redo'].includes(item.id)) || (isReadOnlyDocument(filePath) && !/\.(png|jpe?g|webp)$/i.test(filePath) && !(!review && officeEditorOf(state.currentDocument)) && ['save', 'menu-save-as'].includes(item.id)) ? { ...item, enabled: false } : item),
+      // The site whose colours the Theme menu's row keeps: that of the web page in front, not of a tab behind a review.
+      options.browsers.webThemes.snapshot(), review ? null : options.browsers.themeSite(state.webContentsId));
   };
   channels.handle('menu:get', menuEntries);
   const browserFind = new BrowserFindOverlay((owner, id) => {
@@ -162,10 +165,10 @@ export function installIpc(options: Options): void {
     return showFolderMenu(state, context, { paths: text(copy?.paths), folder: text(copy?.folder) },
       Number.isFinite(x) && Number.isFinite(y) ? { x: x * zoom, y: y * zoom } : undefined);
   });
-  channels.handle('location:link-menu', (state, path: unknown, at: { x?: unknown; y?: unknown } | null) => {
+  channels.handle('location:link-menu', (state, path: unknown, at: { x?: unknown; y?: unknown } | null, own: unknown) => {
     if (typeof path !== 'string' || !path || path.length > 16_384) return null;
     const zoom = state.window.webContents.getZoomFactor(), x = Number(at?.x), y = Number(at?.y);
-    return showLocationLinkMenu(state, path, Number.isFinite(x) && Number.isFinite(y) ? { x: x * zoom, y: y * zoom } : undefined);
+    return showLocationLinkMenu(state, path, Number.isFinite(x) && Number.isFinite(y) ? { x: x * zoom, y: y * zoom } : undefined, own === true);
   });
   channels.handle('theme:get', (): ThemeSnapshot => themes.snapshot);
   channels.handle('settings:get-auto-save', () => autoSave.enabled);

@@ -55,6 +55,6 @@
 {/if}
 
 <style>
-  .document-language-status { position: absolute; top: 34px; right: 8px; width: min(370px, calc(100% - 16px)); overflow: auto; padding: 14px; box-sizing: border-box; color: var(--app-text); background: var(--app-raised-surface); border: 1px solid var(--app-border); border-radius: 6px; box-shadow: 0 6px 22px var(--app-shadow); }
+  .document-language-status { position: absolute; top: var(--location-bar-height, 30px); right: 8px; width: min(370px, calc(100% - 16px)); overflow: auto; padding: 14px; box-sizing: border-box; color: var(--app-text); background: var(--app-raised-surface); border: 1px solid var(--app-border); border-radius: 6px; box-shadow: 0 6px 22px var(--app-shadow); }
   .document-language-status.expanded { width: min(480px, calc(100% - 16px)); }
 </style>

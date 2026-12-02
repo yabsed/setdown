@@ -318,6 +318,7 @@ export type AppCommand = 'reload-document' | 'image:undo' | 'image:redo' | 'offi
   | 'new-terminal'
   | 'reopen-web-tab'
   | 'clear-browsing-data'
+  | 'web-theme-sites'
   | 'focus-location'
   | 'navigate-back'
   | 'navigate-forward'
@@ -382,7 +383,8 @@ export type MarkTexApi = {
   getZoom(): Promise<import('../core/zoom').ZoomSnapshot>;
   changeZoom(steps: number, scope: 'app' | 'text' | 'terminal', tabId?: string): void;
   initializeTabZoom(id: string, file: string): Promise<import('../core/zoom').ZoomSnapshot | undefined>;
-  setZoomTabs(ids: string[], active: string | null, documents?: Record<string, string>): void;
+  /** `programs`: what each tab shows now (ZoomProgram); a tab keeps a zoom for each program. */
+  setZoomTabs(ids: string[], active: string | null, documents?: Record<string, string>, programs?: Record<string, string>): void;
   onZoomChanged(listener: (zoom: import('../core/zoom').ZoomSnapshot) => void): () => void;
   initialTheme: ThemeSnapshot;
   getDocument(): Promise<DocumentSnapshot | null>;
@@ -423,7 +425,8 @@ export type MarkTexApi = {
    * Show the menu of a folder name in the address bar at a point in this window (CSS pixels).
    * Resolves with the chosen command; Copy Path has then already written `path`.
    */
-  showLocationLinkMenu(path: string, point: { x: number; y: number }): Promise<LocationLinkCommand | null>;
+  /** `own`: the menu of the location's own name, which is Copy Path alone. */
+  showLocationLinkMenu(path: string, point: { x: number; y: number }, own?: boolean): Promise<LocationLinkCommand | null>;
   adoptTabTransfer(transferId: string): Promise<boolean>;
   releaseTabTransferSource(transferId: string): void;
   createPreview(tabId: string): void;

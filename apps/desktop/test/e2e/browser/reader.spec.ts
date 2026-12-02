@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { fixture, evaluatePage, captureNativeMenus, chooseNativeMenu, findOverlay, MATH_ARTICLE } from '../../support/browser/browser-fixture';
 import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, storedConversation, UNNAMED, unnamedConversation, EXCHANGES, exchangeConversation, FIGURES, figureConversation } from '../../support/browser/conversation-fixture';
+import { CLAUDE, claudeConversation, storedClaudeConversation } from '../../support/browser/claude-fixture';
 import { THEME_IDS } from '../../../src/core/theme/theme-catalog';
 import { previews } from '../../support/preview/preview-view';
 import { nativeInput } from '../../support/electron/native-input';
@@ -960,6 +961,123 @@ test('a ChatGPT conversation: Reader holds what the window shows where the page 
   } finally { await f.dispose(); }
 });
 
+test('a Claude conversation: Reader shows the one exchange on the reading line by the page\'s names, returns to it, and asks the site nothing', async () => {
+  test.setTimeout(120_000);
+  const f = await fixture(false);
+  try {
+    // Until 2026-12-02 claude.ai went to the article finder: Reader held one answer whatever answer the window
+    // showed, and leaving Reader moved the page to that answer (a reader's recording of their own conversation).
+    // The page here is a model of Claude's (test/support/browser/claude-fixture.ts): it names what a turn says.
+    const own = '4c4c4c4c-1111-4222-8333-444444444444', page = `https://claude.ai/chat/${own}`, asked: string[] = [];
+    await f.app.context().route('https://claude.ai/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith('/api/')) { asked.push(path); return route.fulfill({ status: 404, body: '' }); }
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: claudeConversation() });
+    });
+    const reader = f.page.locator('.web-reader');
+    await f.page.evaluate(url => window.marktex.openLink(url), page);
+    await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<number>(f.app, page, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    const stand = (marker: string) => evaluatePage<string>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
+      pane.scrollTop += document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top - golden + 5;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : '';
+    })()`);
+    const place = () => evaluatePage<number>(f.app, page, 'Math.round(document.querySelector(".pane").scrollTop)');
+    /** Reader holds one exchange: the question and its answer whole, each under a heading Reader wrote, and nothing else of the page. */
+    const shows = async (answer: number) => {
+      await expect(reader).toBeVisible();
+      await expect(reader.locator('h4')).toHaveText(['You said:', 'Claude said:']);
+      await expect(reader).toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]);
+      await expect(reader).toContainText(paragraphText(answer, 0)); await expect(reader).toContainText(paragraphText(answer, CONVERSATION.lengths[answer - 1] - 1));
+      for (const other of [1, 2, 3].filter(number => number !== answer)) { await expect(reader).not.toContainText(`Answer ${other} paragraph`); await expect(reader).not.toContainText(CONVERSATION.prompts[other - 1].split('\n')[0]); }
+      for (const noise of [...CLAUDE.noise, CLAUDE.notice, CLAUDE.thought]) await expect(reader).not.toContainText(noise);
+      await expect(reader.locator('button, svg')).toHaveCount(0);
+    };
+    const readerLine = () => reader.evaluate(el => {
+      const golden = el.getBoundingClientRect().top + el.clientHeight * 0.372;
+      const hit = [...el.querySelectorAll('[data-setdown-block]')].find(block => { const rect = block.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit?.textContent?.trim().slice(0, 22) ?? '';
+    });
+    // In the middle of the longest answer, the second: the one an article finder keeps is not what decides.
+    expect(await stand('2-14')).toBe('2-14');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(2);
+    await expect.poll(readerLine).toContain('Answer 2 paragraph 14:');
+    // Leaving Reader leaves the page where it stood.
+    const stood = await place();
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    await expect.poll(async () => Math.abs(await place() - stood)).toBeLessThanOrEqual(24);
+    // The third answer: not the longest, and not the first.
+    expect(await stand('3-4')).toBe('3-4');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(3);
+    await expect.poll(readerLine).toContain('Answer 3 paragraph 4:');
+    const third = await place();
+    await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    await expect.poll(async () => Math.abs(await place() - third)).toBeLessThanOrEqual(24);
+    expect(await evaluatePage<number>(f.app, page, 'window.wheels.filter(wheel => wheel.y !== 0).length')).toBe(0);
+    // The first exchange, written as the page wrote it, with what was attached to the question.
+    expect(await stand('1-6')).toBe('1-6');
+    await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+    await shows(1);
+    await expect(reader).toContainText(CLAUDE.file);
+    await expect(reader.locator('strong', { hasText: CONVERSATION.bold })).toHaveCount(1);
+    await expect(reader.locator('pre code')).toHaveText(CONVERSATION.code);
+    // The page says who speaks and holds the text: the site was asked nothing, at the key or ahead of it.
+    await f.page.waitForTimeout(3500);
+    expect(asked).toEqual([]);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('a Claude conversation whose names say nothing: the conversation Claude stores is asked before Reader\'s key and tells the turns apart', async () => {
+  test.setTimeout(120_000);
+  const f = await fixture(false);
+  try {
+    // Claude changes its page's names as ChatGPT does. Then only the text is left, and the site's own record:
+    // a reader's own conversation belongs to an organisation, asked for with the page's own session.
+    const own = '5d5d5d5d-1111-4222-8333-444444444444', organisation = '6e6e6e6e-1111-4222-8333-444444444444', page = `https://claude.ai/chat/${own}`, asked: string[] = [];
+    await f.app.context().route('https://claude.ai/**', async route => {
+      const url = new URL(route.request().url()), path = url.pathname, json = (body: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+      if (path.startsWith('/api/')) asked.push(path + url.search);
+      if (path === '/api/organizations') return json([{ uuid: 'other', capabilities: ['api'] }, { uuid: organisation, capabilities: ['chat', 'claude_pro'] }]);
+      if (path === `/api/organizations/${organisation}/chat_conversations/${own}`) return json(storedClaudeConversation());
+      if (path.startsWith('/api/')) return route.fulfill({ status: 404, body: '' });
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: claudeConversation('none') });
+    });
+    const reader = f.page.locator('.web-reader');
+    await f.page.evaluate(url => window.marktex.openLink(url), page);
+    await expect(f.page.getByRole('tab', { name: /Hash tables/ })).toBeVisible();
+    await expect.poll(() => evaluatePage<number>(f.app, page, 'document.readyState === "complete" ? document.querySelectorAll("[data-marker]").length : 0').catch(() => 0)).toBeGreaterThan(50);
+    expect(await evaluatePage<number>(f.app, page, 'document.querySelectorAll("[data-testid], .font-claude-response, .font-claude-message").length')).toBe(0);
+    // Nothing is pressed. The page stands still, and the site is asked: the organisations, then the conversation as its messages.
+    await expect.poll(() => asked, { timeout: 20_000 }).toEqual(['/api/organizations',
+      `/api/organizations/${organisation}/chat_conversations/${own}?tree=True&rendering_mode=messages&render_all_tools=true`]);
+    await expect.poll(() => evaluatePage<boolean>(f.app, page, `!!window[Symbol.for('setdown.conversation')]?.data`), { timeout: 20_000 }).toBe(true);
+    const stand = (marker: string) => evaluatePage<string>(f.app, page, `(() => {
+      const pane = document.querySelector('.pane'), golden = innerHeight * 0.372;
+      pane.scrollTop += document.querySelector('[data-marker="${marker}"]').getBoundingClientRect().top - golden + 5;
+      const hit = [...document.querySelectorAll('[data-marker]')].find(p => { const rect = p.getBoundingClientRect(); return rect.top <= golden && rect.bottom > golden; });
+      return hit ? hit.dataset.marker : '';
+    })()`);
+    for (const [marker, answer] of [['2-14', 2], ['3-5', 3], ['1-6', 1]] as const) {
+      expect(await stand(marker)).toBe(marker);
+      await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
+      await expect(reader.locator('h4')).toHaveText(['You said:', 'Claude said:']);
+      await expect(reader).toContainText(CONVERSATION.prompts[answer - 1].split('\n')[0]);
+      await expect(reader).toContainText(paragraphText(answer, 0)); await expect(reader).toContainText(paragraphText(answer, CONVERSATION.lengths[answer - 1] - 1));
+      for (const other of [1, 2, 3].filter(number => number !== answer)) await expect(reader).not.toContainText(`Answer ${other} paragraph`);
+      for (const noise of ['Sidebar conversation', 'Message composer note', CLAUDE.notice]) await expect(reader).not.toContainText(noise);
+      await f.page.getByRole('button', { name: 'Exit reader mode' }).click(); await expect(reader).toHaveCount(0);
+    }
+    // The same record served every press: the site was not asked again.
+    expect(asked).toHaveLength(2);
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
 test('Esc opens reader mode at the same block and double-click returns to the live page at the clicked block', async () => {
   test.setTimeout(90_000);
   const f = await fixture(false);
@@ -1320,6 +1438,16 @@ test('web articles share native Markdown typography and theme styles without aff
     const shell = () => f.page.locator('.location-bar').evaluate(el => ({
       size: getComputedStyle(el).fontSize, padding: getComputedStyle(el).padding,
     }));
+    // The display's real pointer rests wherever the test before left it, or in the middle of the screen, and a
+    // native preview takes its hover from that pointer, not from this driver's. In the middle it lies on the
+    // probed link in the night theme alone, whose hover colour then fails the comparison (seen 2026-12-02).
+    // It is put on the tab strip, which is shell chrome whichever tab shows.
+    const strip = (await f.page.getByRole('tab', { name: /notes.md/ }).boundingBox())!;
+    const origin = await f.app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0], bounds = window.getContentBounds();
+      return { x: bounds.x, y: bounds.y, zoom: window.webContents.getZoomFactor() };
+    });
+    await nativeInput({ pointer: [{ x: origin.x + (strip.x + strip.width / 2) * origin.zoom, y: origin.y + (strip.y + strip.height / 2) * origin.zoom }] });
     const shellBefore = await shell();
     const differences: { theme: string; selector: string; property: string; expected: string; actual: string }[] = [];
     // Lengths match within half of 0.01em. Comparing strings rounded to 0.01em splits equal

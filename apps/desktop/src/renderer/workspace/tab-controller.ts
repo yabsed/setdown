@@ -3,7 +3,8 @@ import { documentIdentity, sharedTextDocument, type DocumentContent } from '../.
 import { sameDiskVersion } from '../../core/document/document';
 import { editorInputKey } from '../../core/workspace/workspace-state';
 import { copyDisplayOptions } from '../editor/tools/view-display';
-import { applyTextZoom } from '../editor/text-zoom';
+import { applyTextZoom, showZoomPrograms } from '../editor/text-zoom';
+import { tabZoomKey, zoomProgram } from '../../core/zoom';
 import { TabNavigationController } from './tab-navigation-controller';
 import type { DocumentSessions } from './document-sessions';
 import { isNotebookDocument } from '../../core/document/document-profile';
@@ -339,8 +340,13 @@ export class TabController {
     view.folderTabs = workspace.tabs.filter((tab): tab is FolderTab => tab.kind === 'folder').map(tab => ({ id: tab.id, path: tab.path,
       view: { ...tab.view }, selection: tab.selection ? [...tab.selection] : undefined, picker: tab.picker, revision: tab.revision ?? 0 }));
     const review = this.options.reviewZoomId?.() ?? null;
+    // Each tab's program goes with it: a tab keeps a zoom for every program it has shown. This window takes
+    // a tab's zoom for its new program here, before the surface is drawn; main does the same on the report.
+    const programs = workspace.tabs.map(tab => [tab.id, zoomProgram(tab)] as const);
+    showZoomPrograms(new Map(programs.map(([id, program]) => [tabZoomKey(id), program])));
     desktop.setZoomTabs?.([...workspace.tabs.map(tab => tab.id), ...(review ? [review] : [])], review ?? workspace.activeId,
-      Object.fromEntries(workspace.documents.filter(tab => !tab.document.isUntitled).map(tab => [tab.id, tab.document.path])));
+      Object.fromEntries(workspace.documents.filter(tab => !tab.document.isUntitled).map(tab => [tab.id, tab.document.path])),
+      Object.fromEntries(programs));
     void tick().then(() => this.options.groupsChanged?.());
     view.mediaTabs = this.media.sync([...workspace.documents, ...workspace.tabs.flatMap(tab => webPdfMedia(tab, webPdfPositions))], workspace.activeId, workspace.groups.groups.flatMap(g => g.activeId ? [g.activeId] : []));
     desktop.updateMemoryContext?.({ visible: workspace.groups.groups.flatMap(group => group.activeId ? [group.activeId] : []),

@@ -1,4 +1,4 @@
-import { tabZoomKey, type ZoomSnapshot } from '../../core/zoom';
+import { tabZoomKey, zoomForPrograms, type ZoomProgram, type ZoomSnapshot } from '../../core/zoom';
 import type { DesktopPort } from '../ports/desktop-port';
 
 /** Every content surface uses its owning tab's factor. Listeners receive the
@@ -9,9 +9,30 @@ let revision = -1;
 let tabs: Record<string, number> = {};
 const listeners = new Set<(id?: string) => void>();
 const terminalListeners = new Set<(id?: string) => void>();
+/** What main last sent, the program each tab shows in this window (by tabZoomKey), and who else is told. */
+let sent: ZoomSnapshot | undefined;
+let shown: ReadonlyMap<string, ZoomProgram> = new Map();
+let told: ((value: ZoomSnapshot) => void) | undefined;
 export function applyTextZoom(value: ZoomSnapshot) {
   if (!value || value.revision < revision) return;
-  revision = value.revision;
+  revision = value.revision; sent = value;
+  take(zoomForPrograms(value, shown));
+}
+/**
+ * The programs this window's tabs show, said before they are drawn and before main hears of them. A tab
+ * that shows another program now takes its percentage for that program at once (zoomForPrograms): its
+ * surface is never drawn at the percentage of the program before it.
+ */
+export function showZoomPrograms(programs: ReadonlyMap<string, ZoomProgram>): void {
+  let same = programs.size === shown.size;
+  if (same) for (const [key, program] of programs) if (shown.get(key) !== program) { same = false; break; }
+  if (same) return;
+  shown = new Map(programs);
+  if (!sent) return;
+  const value = zoomForPrograms(sent, shown);
+  take(value); told?.(value);
+}
+function take(value: ZoomSnapshot) {
   const next = value.tabs ?? {};
   const changed = new Set([...Object.keys(tabs), ...Object.keys(next)].filter(id => tabs[id] !== next[id]));
   tabs = next;
@@ -31,10 +52,11 @@ export function applyTextZoom(value: ZoomSnapshot) {
 }
 // Subscribe before requesting the snapshot; revision ordering also covers reloads.
 export function installTextZoom(desktop: DesktopPort, changed?: (value: ZoomSnapshot) => void) {
+  told = changed;
   const apply = (value: ZoomSnapshot) => {
     if (!value || value.revision < revision) return;
     applyTextZoom(value);
-    changed?.(value);
+    changed?.(zoomForPrograms(value, shown));
   };
   const unsubscribe = desktop.onZoomChanged(apply);
   void desktop.getZoom().then(apply);

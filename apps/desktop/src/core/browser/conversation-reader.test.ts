@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { anonymousConversation, CONVERSATION, paragraphText, signedInConversation, signedOutConversation, UNNAMED, unnamedConversation, EXCHANGES, exchangeConversation } from '../../../test/support/browser/conversation-fixture';
-import { conversationArticleRoot, conversationExchange, conversationPieces, conversationScope, conversationSpeakers, conversationTurns, isConversationHost, READER_INLINE, READER_LINES, READER_ROW, READER_TURN, READER_UNLISTED, READER_UNSEEN, stampConversation, windowLetters } from './conversation-reader';
+import { CONVERSATION_PATH, conversationArticleRoot, conversationExchange, conversationPieces, conversationScope, conversationSpeakers, conversationTurns, isConversationHost, READER_INLINE, READER_LINES, READER_ROW, READER_TURN, READER_UNLISTED, READER_UNSEEN, stampConversation, windowLetters } from './conversation-reader';
 import { readerBlocks } from './namu-reader';
+import { CLAUDE, claudeConversation } from '../../../test/support/browser/claude-fixture';
 
 const BLOCKS = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,figure,figcaption,img,table,dd,dt';
 const page = (html: string) => new DOMParser().parseFromString(html, 'text/html');
@@ -462,5 +463,100 @@ describe('conversation pages in web Reader', () => {
     expect(text(line)).toBe(`${paragraphText(3, 1)} Example +2`);
     expect(text(blocks[Number(line.getAttribute('data-setdown-block'))])).toContain(paragraphText(3, 1));
     expect([...answer.querySelectorAll('p')].map(text)).toContain('Other source +2');
+  });
+});
+
+describe('Claude conversation pages in web Reader', () => {
+  /** As `read`, for a page whose names say what a turn says and not which element the turn is. */
+  function readClaude(html: string, at: number) {
+    const live = page(html), copy = live.cloneNode(true) as Document;
+    document.documentElement.replaceWith(live.documentElement);
+    readerBlocks(copy, true, BLOCKS).forEach((el, index) => el.setAttribute('data-setdown-block', String(index)));
+    const turns = conversationTurns(document, 'names'), roles = conversationSpeakers(turns);
+    stand(turns, at * 1000 + 50);
+    const exchange = conversationExchange(turns, WINDOW, roles);
+    stampConversation(document, copy, exchange, roles);
+    return { root: conversationArticleRoot(copy, 'Claude'), turns, roles, exchange };
+  }
+
+  it('reads claude.ai, and takes a reader\'s own conversation and a shared one for a conversation by its path', () => {
+    expect(isConversationHost('https://claude.ai/chat/1')).toBe(true);
+    expect(isConversationHost('https://claude.ai.example.com/chat/1')).toBe(false);
+    for (const path of ['/chat/1', '/share/1', '/c/1', '/g/g-1/c/1']) expect(CONVERSATION_PATH.test(path)).toBe(true);
+    for (const path of ['/', '/new', '/recents', '/chats', '/settings/chat']) expect(CONVERSATION_PATH.test(path)).toBe(false);
+  });
+
+  for (const names of ['response', 'message'] as const) {
+    it(`finds the six turns by the ${names} names: each the element around one named text, with what stands beside it`, () => {
+      const { turns, roles } = readClaude(claudeConversation(names), 0);
+      expect(turns).toHaveLength(6);
+      expect(turns.map(turn => roles.get(turn))).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+      CONVERSATION.prompts.forEach((prompt, index) => expect(text(turns[index * 2])).toContain(prompt.split('\n')[0]));
+      CONVERSATION.lengths.forEach((length, index) => expect(text(turns[index * 2 + 1])).toContain(paragraphText(index + 1, length - 1)));
+      turns.forEach((turn, index) => turns.forEach((other, at) => { if (at !== index) expect(turn.contains(other)).toBe(false); }));
+      // What was attached to a question is no part of its named text. It is a part of the turn.
+      expect(text(document.querySelector('[data-testid="user-message"]'))).not.toContain(CLAUDE.file);
+      expect(text(turns[0])).toContain(CLAUDE.file);
+      // No turn reaches the page around the conversation: its list of conversations, its notice, its box to type in.
+      for (const turn of turns) {
+        for (const noise of ['Sidebar conversation', 'Message composer note', CLAUDE.notice]) expect(text(turn)).not.toContain(noise);
+        expect(turn.querySelector('[contenteditable]')).toBeNull();
+      }
+    });
+
+    it(`shows the answer the window shows, whole, with its question, by the ${names} names`, () => {
+      for (const answer of [1, 2, 3]) {
+        const { root } = readClaude(claudeConversation(names), answer * 2 - 1);
+        const sections = [...root!.children];
+        // The page has no heading that says who speaks: Reader writes one, with the host's name for its assistant.
+        expect(sections.map(section => text(section.querySelector('h4')))).toEqual(['You said:', 'Claude said:']);
+        expect(text(sections[0])).toContain(CONVERSATION.prompts[answer - 1].split('\n')[0]);
+        const shown = paragraphs(sections[1]);
+        for (let index = 0; index < CONVERSATION.lengths[answer - 1]; index++) expect(shown).toContain(paragraphText(answer, index));
+        expect(text(sections[1].querySelector('h2'))).toBe(`Heading of answer ${answer}`);
+        for (const other of [1, 2, 3]) if (other !== answer) expect(root!.textContent).not.toContain(`Answer ${other} paragraph`);
+      }
+    });
+  }
+
+  it('shows a question with the answer it got', () => {
+    const { root } = readClaude(claudeConversation(), 2);
+    expect([...root!.children].map(section => text(section.querySelector('h4')))).toEqual(['You said:', 'Claude said:']);
+    expect(root!.textContent).toContain(CONVERSATION.prompts[1]);
+    expect(paragraphs(root)).toContain(paragraphText(2, 29));
+    expect(root!.textContent).not.toMatch(/Answer [13] paragraph/);
+  });
+
+  it('drops a turn\'s controls and the note about thinking, and keeps the answer as the page wrote it', () => {
+    const { root } = readClaude(claudeConversation(), 1);
+    for (const noise of [...CLAUDE.noise, CLAUDE.notice, CLAUDE.thought]) expect(root!.textContent).not.toContain(noise);
+    expect(root!.querySelector('button, svg, [contenteditable], fieldset')).toBeNull();
+    expect(root!.textContent).toContain(CLAUDE.file);
+    expect(text(root!.querySelector('strong'))).toBe(CONVERSATION.bold);
+    expect(text(root!.querySelector('p code'))).toBe('resize()');
+    expect(root!.querySelector('pre > code')!.textContent).toBe(CONVERSATION.code);
+    expect(text(root!.querySelector('h3'))).toBe('A');
+    expect(root!.querySelectorAll('hr')).toHaveLength(1);
+    const prompt = [...root!.querySelectorAll('p')].find(p => text(p).startsWith('First question'))!;
+    expect(prompt.querySelectorAll('br')).toHaveLength(1);
+  });
+
+  it('writes the heading in the page\'s language', () => {
+    const { root } = readClaude(claudeConversation('response', 'ko'), 3);
+    expect([...root!.children].map(section => text(section.querySelector('h4')))).toEqual(['나의 말:', 'Claude의 말:']);
+  });
+
+  it('takes one named text alone for its turn, where no other says where a turn ends', () => {
+    const only = page(claudeConversation());
+    [...only.querySelectorAll('[data-test-render-count]')].slice(1).forEach(turn => turn.remove());
+    const turns = conversationTurns(only, 'names');
+    expect(turns).toHaveLength(1);
+    expect(turns[0].getAttribute('data-testid')).toBe('user-message');
+  });
+
+  it('finds no turn by names or headings on a page that has neither', () => {
+    const bare = page(claudeConversation('none'));
+    expect(conversationTurns(bare, 'names')).toEqual([]);
+    expect(conversationTurns(bare, 'headings')).toEqual([]);
   });
 });

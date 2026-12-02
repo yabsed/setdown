@@ -57,12 +57,21 @@ export function autoScale(mode: AutoZoom, view: Size, picture: Size, margin = 0)
 /**
  * The zoom a picture starts with. A step to another picture keeps what the last one had, as gThumb does
  * (ImageView.vala:6-35): a way of fitting is applied to the new picture, an explicit zoom stays the same
- * factor, so a detail can be compared from shot to shot. A picture opened afresh comes back as it was left:
- * fitted the same way, or at an explicit zoom, which is then the tab's (the workspace remembers that for the
- * file and keeps it for a tab that navigates to it). One never seen before is fitted the way last chosen.
+ * factor, so a detail can be compared from shot to shot.
+ *
+ * A picture opened any other way in a tab that has shown pictures is shown as that tab last showed one
+ * (`last`): fitted the same way, or at the tab's picture percentage (`tabFactor`), whatever the tab showed in
+ * between. That is the tab's zoom for pictures, as it has one for pages and one for folders (decided
+ * 2026-12-02; until then a picture seen before came back as that picture had been left, and one never seen
+ * was fitted, so a tab that returned to pictures showed now the zoom before, now one from long ago).
+ *
+ * The first picture of a tab comes back as it was left: fitted the same way, or at an explicit zoom, which
+ * is then the tab's (the workspace remembers that for the file and starts a new tab with it). One never seen
+ * before is fitted the way last chosen.
  */
-export function startingZoom(current: ImageZoom, stepped: boolean, saved: ImageZoom | undefined, tabFactor: number, preferred: AutoZoom = 'fit'): ImageZoom {
+export function startingZoom(current: ImageZoom, stepped: boolean, saved: ImageZoom | undefined, tabFactor: number, preferred: AutoZoom = 'fit', last?: ImageZoom): ImageZoom {
   if (stepped) return current;
+  if (last !== undefined) return isAutoZoom(last) ? last : clampScale(tabFactor);
   return saved === undefined ? preferred : isAutoZoom(saved) ? saved : clampScale(tabFactor);
 }
 

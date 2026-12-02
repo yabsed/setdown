@@ -231,7 +231,7 @@ export function startWorkspace(desktop: DesktopPort) {
     menuOverlay: desktop.menuOverlay,
     browserFindOverlay: desktop.browserFindOverlay,
     locationSuggestions: desktop.locationSuggestions,
-    showLocationLinkMenu: (path, point) => desktop.showLocationLinkMenu(path, point),
+    showLocationLinkMenu: (path, point, own) => desktop.showLocationLinkMenu(path, point, own),
     loadMenu: (id) => desktop.getApplicationMenu(id),
     executeMenuItem: (id) => desktop.executeApplicationMenuItem(id),
     resolveClosePrompt: (decision) => closePrompt.resolve(decision),
@@ -729,6 +729,7 @@ export function startWorkspace(desktop: DesktopPort) {
         window.dispatchEvent(new CustomEvent('setdown:explorer-command', { detail: command.slice('explorer:'.length) })); return;
       }
       if (command === 'language-support') { window.dispatchEvent(new Event('setdown:language-support')); return; }
+      if (command === 'web-theme-sites') { window.dispatchEvent(new Event('setdown:web-theme-sites')); return; }
       if (command === 'new-web-tab') { actions.newWebTab(); return; }
       if (command === 'new-folder-tab') { actions.newFolderTab(); return; }
       if (command === 'clear-browsing-data') {

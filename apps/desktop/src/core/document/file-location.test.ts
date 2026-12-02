@@ -55,6 +55,16 @@ test.each([
 ])('the parts of an address read as the address: %s', path => {
   expect(fileLocationParts(path).map(part => part.text).join('')).toBe(readableFileLocation(fileLocation(path)));
 });
+test('the name of the location itself is marked, and nothing else that is not a link', () => {
+  const own = (path: string) => fileLocationParts(path).filter(part => part.own).map(part => part.text);
+  expect(own('/home/user/Documents/build.py')).toEqual(['build.py']);
+  expect(own('/home')).toEqual(['home']);
+  expect(own('/')).toEqual(['/']);
+  expect(own('C:\\Users\\A B\\한글.pdf')).toEqual(['한글.pdf']);
+  expect(own('C:\\')).toEqual(['C:']);
+  expect(own('Untitled-1')).toEqual([]);
+  for (const path of ['/home/user/Documents/build.py', 'C:\\Users\\a.md']) expect(fileLocationParts(path).some(part => part.own && part.path !== undefined)).toBe(false);
+});
 test('a link names the folder as the filesystem does, whatever its address had to escape', () => {
   expect(marked('/tmp/a # ?/ends with space /한글.md')).toBe('file://[/][tmp]/[a %23 %3F]/[ends with space ]/한글.md');
   expect(links('/tmp/a # ?/ends with space /한글.md')).toEqual(['/', '/tmp', '/tmp/a # ?', '/tmp/a # ?/ends with space ']);

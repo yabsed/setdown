@@ -33,8 +33,9 @@ export function readableFileLocation(location: string): string {
   return (rest ? readable : readable.replace(/ $/, '%20')) + rest;
 }
 
-/** One run of a file's address-bar text. `path` is set on the name of a folder above the file. */
-export type FileLocationPart = { text: string; path?: string };
+/** One run of a file's address-bar text. `path` is set on the name of a folder above the file, `own` on the
+ *  name of the location itself: the file's, or a folder tab's folder. */
+export type FileLocationPart = { text: string; path?: string; own?: true };
 
 /**
  * A file's address-bar text split at its folders, so that each folder's name can be a link to it.
@@ -52,7 +53,7 @@ export function fileLocationParts(path: string): FileLocationPart[] {
   const [before, rootName, after] = named ? named.slice(1) : [rootText.slice(0, -1), rootText.slice(-1), ''];
   const names = text.slice(rootText.length).split('/');
   if (!text.startsWith(rootText) || names.filter(Boolean).length !== below.length) return [{ text }];
-  const part = (text: string, path: string, here: boolean): FileLocationPart => here ? { text } : { text, path };
+  const part = (text: string, path: string, here: boolean): FileLocationPart => here ? { text, own: true } : { text, path };
   const parts = [{ text: before }, part(rootName, root.path, !below.length), { text: after }];
   let folder = 0;
   names.forEach((name, index) => {

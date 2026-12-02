@@ -1,5 +1,5 @@
 /**
- * A conversation as ChatGPT itself holds it, asked of the page's own server.
+ * A conversation as the site itself holds it (ChatGPT, Claude), asked of the page's own server.
  *
  * Reader takes a conversation's markup from what the page has drawn (conversation-reader.ts): tables,
  * formulas, charts and cards are markup, and the text ChatGPT stores is Markdown with markers. But which
@@ -14,6 +14,13 @@
  * How the conversation is fetched and which of its records are messages a reader sees follow
  * pionxzh/chatgpt-exporter (MIT, © pionxzh; src/api.ts, src/page.ts, src/utils/citations.ts at 8104dec).
  *
+ * Claude (claude.ai, since 2026-12-02) is read the same way. Its page draws only the turns near the window
+ * of a long conversation too, and its names change as often. How its conversation is fetched and read
+ * follows agarwalvishal/claude-chat-exporter (MIT, © Vishal Agarwal; claude-chat-exporter.js at 3cc9afc) and
+ * agoramachina/claude-exporter (MIT, © agoramachina; chrome/content.js and chrome/utils.js at d5adf03): the
+ * organisation from the `lastActiveOrg` cookie or the list of organisations, the conversation as a tree of
+ * `chat_messages`, the branch shown from `current_leaf_message_uuid`, and of a message its `text` blocks.
+ *
  * The functions are self-contained, also serialized into the remote main frame, so they name no module
  * binding (see namu-reader.ts). The page's document is never changed.
  */
@@ -22,9 +29,9 @@ export type ConversationMessage = { role: 'user' | 'assistant'; text: string; so
 
 /**
  * The conversation this page shows, or null: a shared one from the data the page was served with or the
- * share API, the reader's own from the conversation API with the session's token. Every request goes to
- * the page's own origin. One answer is kept per page state, so entering Reader twice asks once, and two
- * callers at the same time share one request.
+ * share API, the reader's own from the conversation API with the session's token (ChatGPT) or the session
+ * itself (Claude). Every request goes to the page's own origin. One answer is kept per page state, so
+ * entering Reader twice asks once, and two callers at the same time share one request.
  *
  * `kept` never asks the site: the answer is the conversation the page already holds, or null. Reader's key
  * asks this way first. Until 2026-12-02 it asked the site at once and waited: the first press on a page
@@ -42,10 +49,13 @@ export type ConversationMessage = { role: 'user' | 'assistant'; text: string; so
  * may be another part of it.
  */
 export async function loadConversation(within?: Element | null, kept?: boolean): Promise<unknown> {
-  const match = location.pathname.match(/^\/(?:(share)(?:\/[a-z]+)?|c|g\/[a-z0-9-]+\/c)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+  const claude = location.hostname === 'claude.ai';
+  const match = location.pathname.match(claude ? /^\/(?:(share)|chat)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
+    : /^\/(?:(share)(?:\/[a-z]+)?|c|g\/[a-z0-9-]+\/c)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
   if (!match || /\/continue$/.test(location.pathname)) return null;
   const shared = !!match[1], id = match[2];
   const whole = (value: unknown): unknown => {
+    if (claude) return Array.isArray((value as { chat_messages?: unknown } | null)?.chat_messages) ? value : null;
     const mapping = (value as { mapping?: unknown } | null)?.mapping;
     return mapping && typeof mapping === 'object' ? value : null;
   };
@@ -62,14 +72,34 @@ export async function loadConversation(within?: Element | null, kept?: boolean):
   if (before?.state === state && (before.data || Date.now() - before.at < 60_000)) return before.data;
   const RECENT = 20_000;
   if (before?.data && !before.pending && (kept || Date.now() - before.at < RECENT)) return before.data;
-  if (shared) {
+  if (shared && !claude) {
     const routes = (window as unknown as { __reactRouterContext?: { state?: { loaderData?: Record<string, { serverResponse?: { data?: unknown } } | null> } } }).__reactRouterContext?.state?.loaderData;
     for (const key of Object.keys(routes ?? {})) {
       const served = whole(routes![key]?.serverResponse?.data);
       if (served) { store[slot] = { id, state, data: served, at: Date.now() }; return served; }
     }
   }
+  // Claude: the session is the page's own cookie. A shared conversation is a snapshot anyone with the link is
+  // served; a reader's own belongs to an organisation, named by a cookie or first in the session's list.
+  const askedClaude = async (): Promise<unknown> => {
+    const read = async (path: string): Promise<unknown> => {
+      try {
+        const response = await fetch(path, { credentials: 'include', headers: { Accept: 'application/json' } });
+        return response.ok ? await response.json() : null;
+      } catch { return null; }
+    };
+    const options = 'rendering_mode=messages&render_all_tools=true';
+    if (shared) return whole(await read(`/api/chat_snapshots/${id}?${options}`));
+    let organisation = document.cookie.match(/(?:^|;)\s*lastActiveOrg\s*=\s*([0-9a-f-]{36})/i)?.[1];
+    if (!organisation) {
+      const listed = await read('/api/organizations') as { uuid?: unknown; capabilities?: unknown }[] | null;
+      const list = Array.isArray(listed) ? listed.filter(one => typeof one?.uuid === 'string') : [];
+      organisation = (list.find(one => Array.isArray(one.capabilities) && one.capabilities.includes('chat')) ?? list[0])?.uuid as string | undefined;
+    }
+    return organisation ? whole(await read(`/api/organizations/${organisation}/chat_conversations/${id}?tree=True&${options}`)) : null;
+  };
   const asked = async (): Promise<unknown> => {
+    if (claude) return askedClaude();
     const headers: Record<string, string> = {};
     try {
       const session = await (await fetch('/api/auth/session')).json() as { accessToken?: unknown } | null;
@@ -119,6 +149,39 @@ export function conversationMessages(data: unknown): { role: 'user' | 'assistant
       model_dil_v2?: { fallbackMarkdown?: unknown }; content_references?: Reference[] };
   };
   type Node = { message?: Message | null; parent?: string | null; children?: string[] };
+  // Claude: a list of messages that name their parents; the branch shown ends at `current_leaf_message_uuid`.
+  // A message is its `text` blocks in order. Left out: its thoughts, what it says to a tool and gets back,
+  // and a message without text (the site keeps hidden ones). The sources an answer names are not read here:
+  // neither project this follows reads them, and the page draws them where a copy does read them.
+  type Block = { type?: string; text?: unknown };
+  type Said = { uuid?: string; parent_message_uuid?: string | null; sender?: string; index?: number; text?: unknown; content?: Block[] };
+  const said = (data as { chat_messages?: Said[]; current_leaf_message_uuid?: string } | null)?.chat_messages;
+  if (Array.isArray(said)) {
+    const byId = new Map<string, Said>();
+    for (const one of said) if (one && typeof one.uuid === 'string') byId.set(one.uuid, one);
+    let path: Said[] = [];
+    const seen = new Set<Said>();
+    for (let at = byId.get((data as { current_leaf_message_uuid?: string }).current_leaf_message_uuid ?? ''); at && !seen.has(at); at = at.parent_message_uuid ? byId.get(at.parent_message_uuid) : undefined) {
+      seen.add(at); path.unshift(at);
+    }
+    // A snapshot of a shared conversation is the branch that was shown, in order.
+    if (!path.length) path = said.filter(one => !!one).sort((one, other) => (one.index ?? 0) - (other.index ?? 0));
+    const read: { role: 'user' | 'assistant'; text: string; sources: string }[] = [];
+    for (const one of path) {
+      const role = one.sender === 'human' ? 'user' : one.sender === 'assistant' ? 'assistant' : '';
+      if (!role) continue;
+      const blocks = Array.isArray(one.content) ? one.content.filter(block => block?.type === 'text' && typeof block.text === 'string') : [];
+      let text = blocks.length ? blocks.map(block => block.text as string).join('\n\n') : typeof one.text === 'string' ? one.text : '';
+      // An older record keeps a document the answer wrote inside its text, between tags; the page shows a card.
+      text = text.replace(/<antArtifact\b[^>]*>[\s\S]*?<\/antArtifact>/g, '');
+      if (!text.trim()) continue;
+      const previous = read[read.length - 1];
+      // What the assistant says around a tool's work is one turn on the page.
+      if (role === 'assistant' && previous?.role === 'assistant') previous.text += '\n\n' + text;
+      else read.push({ role, text, sources: '' });
+    }
+    return read;
+  }
   const whole = data as { mapping?: Record<string, Node>; current_node?: string } | null, mapping = whole?.mapping;
   if (!mapping || typeof mapping !== 'object') return [];
   let at: string | null | undefined = whole?.current_node;

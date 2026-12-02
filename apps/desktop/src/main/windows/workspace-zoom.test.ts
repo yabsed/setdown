@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { WorkspaceZoom, nativeZoomBounds } from './workspace-zoom';
 import { WheelZoomAccumulator, isTextZoomTarget, wheelZoomScope } from '../../preload/wheel-zoom';
 import { ContentZoomInput } from '../../core/wheel-zoom';
-import { appZoomStep } from '../../core/zoom';
+import { appZoomStep, zoomForPrograms, zoomProgram, type ZoomProgram } from '../../core/zoom';
 import { installZoomSettings } from './zoom-settings';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -76,6 +76,141 @@ test('document history seeds only new tabs and records zoom, departure and last 
   assert.equal(zoom.settings.documents['/one.ts'], 85.25);
   assert.equal(zoom.ownsTab(2, 'b'), false);
   assert.equal(zoom.tabFactor('c'), .7);
+});
+
+test('a tab\'s program is what it shows: a page, a PDF wherever it is read from, a folder, a picture, text', () => {
+  assert.equal(zoomProgram({ kind: 'web', surface: 'web', page: {} }), 'web');
+  assert.equal(zoomProgram({ kind: 'web', surface: 'web', page: { pdf: { token: 't' } } }), 'pdf');
+  assert.equal(zoomProgram({ kind: 'folder', surface: 'folder' }), 'folder');
+  assert.equal(zoomProgram({ kind: 'terminal', surface: 'terminal' }), 'terminal');
+  assert.equal(zoomProgram({ kind: 'diff', surface: 'diff' }), 'text');
+  for (const surface of ['viewer', 'editor']) assert.equal(zoomProgram({ surface }), 'text');
+  for (const surface of ['pdf', 'image', 'video', 'office', 'notebook'] as const) assert.equal(zoomProgram({ kind: 'document', surface }), surface);
+});
+
+test('a tab keeps one zoom for each program it shows, and returns to it', () => {
+  const zoom = new WorkspaceZoom(), view = target(31);
+  let changes = 0;
+  zoom.onChange = () => { changes++; };
+  zoom.track(view, undefined, () => zoom.tabFactor('a'));
+  // A picture at 60 %.
+  zoom.initializeTab('a', '/shot.png');
+  zoom.context(1, ['a'], 'a', { a: '/shot.png' }, { a: 'image' });
+  zoom.changeTab('a', { percent: 60 });
+  assert.equal(view.factors.at(-1), .6);
+  // The tab goes to a page: a program it has not shown, so 100 %. The picture's 60 % is neither the page's nor lost.
+  const before = changes;
+  zoom.context(1, ['a'], 'a', {}, { a: 'web' });
+  assert.equal(zoom.tabFactor('a'), 1);
+  assert.equal(view.factors.at(-1), 1);
+  assert.equal(changes, before + 1);
+  assert.equal(zoom.settings.documents['/shot.png'], 60);
+  zoom.changeTab('a', { percent: 130 });
+  // A folder, which is another program again, and then a picture never seen: the tab's picture zoom.
+  zoom.context(1, ['a'], 'a', {}, { a: 'folder' });
+  assert.equal(zoom.tabFactor('a'), 1);
+  zoom.changeTab('a', { percent: 90 });
+  zoom.context(1, ['a'], 'a', { a: '/other.png' }, { a: 'image' });
+  assert.equal(zoom.tabFactor('a'), .6);
+  assert.equal(zoom.settings.documents['/other.png'], 60);
+  // Back to the page and to the folder: each as the tab left it.
+  zoom.context(1, ['a'], 'a', {}, { a: 'web' });
+  assert.equal(zoom.tabFactor('a'), 1.3);
+  zoom.context(1, ['a'], 'a', {}, { a: 'folder' });
+  assert.equal(zoom.tabFactor('a'), .9);
+  assert.equal(zoom.programPercent('a', 'image'), 60);
+  assert.equal(zoom.programPercent('a', 'web'), 130);
+  assert.equal(zoom.programPercent('a', 'folder'), 90);
+  assert.equal(zoom.programPercent('a', 'pdf'), undefined);
+  // The same program again changes nothing and tells nobody.
+  const quiet = changes, applied = view.factors.length;
+  zoom.context(1, ['a'], 'a', {}, { a: 'folder' });
+  assert.equal(changes, quiet); assert.equal(view.factors.length, applied);
+  // Another tab is not touched by any of it, and an unknown program is no program.
+  zoom.context(1, ['a', 'b'], 'b', {}, { a: 'folder', b: 'nonsense' });
+  assert.equal(zoom.tabFactor('b'), 1);
+  assert.equal(zoom.programPercent('b', 'text'), undefined);
+});
+
+test('the first time a tab shows a program it starts at 100 %: a file\'s recorded zoom starts new tabs only', () => {
+  const zoom = new WorkspaceZoom();
+  zoom.initializeTab('seed', '/paper.pdf');
+  zoom.context(1, ['seed'], 'seed', { seed: '/paper.pdf' }, { seed: 'pdf' });
+  zoom.changeTab('seed', { percent: 150 });
+  zoom.initializeTab('a', '/notes.md');
+  zoom.context(2, ['a'], 'a', { a: '/notes.md' }, { a: 'text' });
+  zoom.changeTab('a', { percent: 80 });
+  // The tab navigates to the PDF, a program it has not shown: 100 %. Neither the text's 80 % nor the 150 %
+  // the file was once left at in another tab, which is a zoom from another time.
+  zoom.context(2, ['a'], 'a', { a: '/paper.pdf' }, { a: 'pdf' });
+  assert.equal(zoom.tabFactor('a'), 1);
+  assert.equal(zoom.settings.documents['/notes.md'], 80);
+  // Seen in this tab at 100 %, the file is recorded so: main's event order, as for every navigation.
+  assert.equal(zoom.settings.documents['/paper.pdf'], 100);
+  zoom.changeTab('a', { percent: 140 });
+  // And back to text, to another file: the tab's text zoom, as navigation within a program always kept it.
+  zoom.context(2, ['a'], 'a', { a: '/other.md' }, { a: 'text' });
+  assert.equal(zoom.tabFactor('a'), .8);
+  assert.equal(zoom.settings.documents['/other.md'], 80);
+  // A PDF again in the tab: the tab's PDF zoom, whatever the file was left at elsewhere since.
+  zoom.changeTab('seed', { percent: 200 });
+  zoom.context(2, ['a'], 'a', { a: '/paper.pdf' }, { a: 'pdf' });
+  assert.equal(zoom.tabFactor('a'), 1.4);
+  // A new tab on the file starts with the file's record, which is the latest event on it.
+  zoom.initializeTab('new', '/paper.pdf');
+  assert.equal(zoom.tabFactor('new'), 1.4);
+});
+
+test('the shell works out a tab\'s zoom for another program as main does, from main\'s snapshot', () => {
+  const zoom = new WorkspaceZoom();
+  zoom.context(1, ['a', 'b'], 'a', {}, { a: 'image', b: 'text' });
+  zoom.changeTab('a', { percent: 60 });
+  zoom.context(1, ['a', 'b'], 'a', {}, { a: 'web', b: 'text' });
+  zoom.changeTab('a', { percent: 130 });
+  const before = zoom.snapshot;
+  const shown = new Map<string, ZoomProgram>([['a', 'image'], ['b', 'text'], ['unknown', 'pdf']]);
+  const predicted = zoomForPrograms(before, shown);
+  zoom.context(1, ['a', 'b'], 'a', {}, { a: 'image', b: 'text' });
+  assert.deepEqual(predicted.tabs, zoom.snapshot.tabs);
+  assert.equal(predicted.tabs?.a, 60);
+  assert.deepEqual(before.tabs, { a: 130, b: 100 }); // The snapshot itself is not written to.
+  // Nothing to work out: the same object, so nothing is told again.
+  assert.equal(zoomForPrograms(zoom.snapshot, shown).tabs?.a, 60);
+  const settled = zoom.snapshot;
+  assert.equal(zoomForPrograms(settled, shown), settled);
+  // A program the tab has not shown: 100 %. A snapshot without programs (an older main) is left as it is.
+  assert.equal(zoomForPrograms(settled, new Map<string, ZoomProgram>([['a', 'folder']])).tabs?.a, 100);
+  const plain = { app: 100, text: 100, terminal: 100, revision: 1, tabs: { a: 70 } };
+  assert.equal(zoomForPrograms(plain, shown), plain);
+});
+
+test('the zoom of each program survives a restart, and settings written before programs keep the tab\'s one zoom', () => {
+  const zoom = new WorkspaceZoom();
+  zoom.context(1, ['a'], 'a', {}, { a: 'web' });
+  zoom.changeTab('a', { percent: 130 });
+  zoom.context(1, ['a'], 'a', { a: '/shot.png' }, { a: 'image' });
+  zoom.changeTab('a', { percent: 60 });
+  const restored = new WorkspaceZoom(); restored.restore(JSON.parse(JSON.stringify(zoom.settings)));
+  assert.equal(restored.tabFactor('a'), .6);
+  restored.context(1, ['a'], 'a', { a: '/shot.png' }, { a: 'image' });
+  assert.equal(restored.tabFactor('a'), .6);
+  restored.context(1, ['a'], 'a', {}, { a: 'web' });
+  assert.equal(restored.tabFactor('a'), 1.3);
+  // Settings from before 2026-12-02: one number a tab. It stays the tab's, for the program it turns out to show.
+  const older = new WorkspaceZoom(); older.restore({ app: 100, text: 100, tabs: { a: 70 }, documents: {} });
+  older.context(1, ['a'], 'a', {}, { a: 'web' });
+  assert.equal(older.tabFactor('a'), .7);
+  older.context(1, ['a'], 'a', {}, { a: 'folder' });
+  assert.equal(older.tabFactor('a'), 1);
+  older.context(1, ['a'], 'a', {}, { a: 'web' });
+  assert.equal(older.tabFactor('a'), .7);
+  // Malformed entries are not trusted.
+  const bad = new WorkspaceZoom(); bad.restore({ tabs: { a: 80 }, programs: { a: 'nonsense', b: 'web' }, others: { 'a\nweb': 5000, 'a\nnonsense': 120, 'a\nfolder': 'x', 'a\npdf': 140 } });
+  bad.context(1, ['a'], 'a', {}, { a: 'text' });
+  bad.context(1, ['a'], 'a', {}, { a: 'web' });
+  assert.equal(bad.tabFactor('a'), 1);
+  bad.context(1, ['a'], 'a', {}, { a: 'pdf' });
+  assert.equal(bad.tabFactor('a'), 1.4);
 });
 
 test('document zoom survives a disk round trip without coupling open tabs or trusting malformed history', () => {
@@ -237,7 +372,7 @@ test('terminal zoom is independent of app/text zoom and never touches native tar
   zoom.change(0, 'terminal');
   assert.equal(zoom.terminalFactor, 1);
   assert.equal(zoom.textFactor, 1.1);
-  assert.deepEqual(zoom.snapshot, { app: 100, text: 110, terminal: 100, revision: 3, tabs: {} });
+  assert.deepEqual(zoom.snapshot, { app: 100, text: 110, terminal: 100, revision: 3, tabs: {}, programs: {}, others: {} });
 });
 
 test('tab zoom persists fractional values without coupling files, native views or legacy preferences', () => {

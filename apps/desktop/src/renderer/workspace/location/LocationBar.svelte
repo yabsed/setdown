@@ -41,7 +41,7 @@ import type { AppActions } from '../../ports/ui-actions';
   // The compact panel has its own field. This is the last of its edits taken in here.
   let panelEdit = $state(0);
   let error = $state('');
-  let selectOnClick = false;
+  let selectOnClick = false, pressedFrom: number | null = null;
   // A file's address stays the text it is, and each folder in it has a menu that goes to that folder: a file
   // tab reaches the folders above it as a folder tab's path bar does. Editing shows the plain field again.
   const filePath = $derived(review ? review.filePath : tab && tab.kind !== 'web' && tab.kind !== 'terminal' && !tab.isUntitled ? tab.path : '');
@@ -55,8 +55,13 @@ import type { AppActions } from '../../ports/ui-actions';
   function scrolled() {
     if (links) cut = { start: links.scrollLeft > 0.5, end: links.scrollWidth - links.clientWidth - links.scrollLeft > 0.5 };
   }
-  // The wheel turns over the field beneath as often as over a link, so the field listens for both.
-  function wheel(event: WheelEvent) { if (links && scrollSideways(links, event)) scrolled(); }
+  // The wheel turns over the field beneath as often as over a link, so the field listens for both. While the
+  // address is edited the links are gone and the field holds the text itself: the wheel scrolls that. Until
+  // 2026-12-02 it scrolled the links alone, and an address stopped scrolling once it had been clicked.
+  function wheel(event: WheelEvent) {
+    if (links) { if (scrollSideways(links, event)) scrolled(); }
+    else if (input && editing) scrollSideways(input, event);
+  }
   // It first shows its end: the name of the file and the folders nearest to it.
   $effect(() => { void parts; void placement; if (links) { links.scrollLeft = links.scrollWidth; scrolled(); } });
   /** Empties the field and leaves the caret in it, wherever the keyboard was. */
@@ -166,22 +171,64 @@ import type { AppActions } from '../../ports/ui-actions';
     void actions.openFolder(folder, { groupId, newTab: true, side, selection: cameFrom(folder) }).catch(reason => { error = String(reason); });
   };
   const newTab = (event: MouseEvent) => event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey));
-  /** A folder name is the address's own text: pressing it edits the whole address, as the first click anywhere
-   *  else in the field does. A click meant to open a tab leaves the field as it is. */
-  function press(event: MouseEvent) {
+  /** The part of its address a file's field shows before an edit: the links' own scroll, its end at first. An
+   *  edit begins with the field showing the same part. Until 2026-12-02 it began at the address's start, and
+   *  on an address longer than the field the name under the pointer was another one after the click. */
+  const shownFrom = () => (!editing && links ? links.scrollLeft : null);
+  function keepShown(left: number | null) {
+    if (left === null || !input) return;
+    input.scrollLeft = left;
+    // Once more after the links have left the field.
+    void tick().then(() => { if (editing && input) input.scrollLeft = left; });
+  }
+  /** The place in the address under the pointer, counted in the links' text; null where that is not the field's text. */
+  function pressedAt(event: MouseEvent): number | null {
+    if (!links || !input || links.textContent !== input.value) return null;
+    const range = document.caretRangeFromPoint(event.clientX, event.clientY);
+    if (!range || !links.contains(range.startContainer)) return null;
+    const lead = document.createRange();
+    lead.setStart(links, 0); lead.setEnd(range.startContainer, range.startOffset);
+    return lead.toString().length;
+  }
+  /** The location's own name, the last one of the address, is no link: it has no folder to go to. It takes the
+   *  pointer as the folder names do, so it is marked under the pointer and a press on it puts the caret there.
+   *  Until 2026-12-02 this name alone showed no mark and, a moment later, the field's tooltip. */
+  /** The other button on the location's own name copies its path: a menu of that one row (2026-12-02; until then
+   *  the field's cut-and-paste menu opened there). The rows of a folder name that open it are not offered: the
+   *  tab is already there, and a file cannot always be opened a second time. The main process copies the path. */
+  async function ownMenu(event: MouseEvent) {
     event.preventDefault();
-    if (event.button !== 0 || newTab(event)) return;
-    editing = true; input?.focus(); input?.select(); search();
+    const path = filePath, turn = ++menuTurn;
+    menuFolder = path;
+    try { await actions.showLocationLinkMenu(path, { x: event.clientX, y: event.clientY }, true); }
+    catch (reason) { error = String(reason); }
+    finally { if (turn === menuTurn) menuFolder = null; }
+  }
+  /** A folder name is the address's own text, and the pointer over it is a text cursor: pressing it edits the
+   *  address with the caret where it was pressed, and the text stays where it is. Until 2026-12-02 the press
+   *  selected the whole address, as the first click elsewhere in the field does: a name that had been aimed at
+   *  was lost in the selection. A click meant to open a tab leaves the field as it is. */
+  function press(event: MouseEvent, own = false) {
+    event.preventDefault();
+    if (event.button !== 0 || (!own && newTab(event))) return;
+    const left = shownFrom(), at = pressedAt(event);
+    editing = true; input?.focus({ preventScroll: true });
+    if (at === null) input?.select(); else input?.setSelectionRange(at, at);
+    search(); keepShown(left);
   }
   /** A middle or Ctrl/Cmd click opens the folder in a tab, as on a browser link. Going there in this tab is in the menu. */
   function follow(event: MouseEvent, folder: string) {
     event.preventDefault();
     if (newTab(event)) openFolder(folder);
   }
+  /** The folder whose menu is open. Its name stays filled until the menu closes, wherever the pointer goes meanwhile. */
+  let menuFolder = $state<string | null>(null), menuTurn = 0;
   async function linkMenu(event: MouseEvent, folder: string) {
     event.preventDefault();
     try {
-      const command = await actions.showLocationLinkMenu(folder, { x: event.clientX, y: event.clientY });
+      // A second name's menu replaces the first before the first reports that it closed.
+      const turn = ++menuTurn; menuFolder = folder;
+      const command = await actions.showLocationLinkMenu(folder, { x: event.clientX, y: event.clientY }).finally(() => { if (turn === menuTurn) menuFolder = null; });
       if (command === 'open') await go(fileLocation(folder), cameFrom(folder));
       else if (command === 'open-tab' || command === 'open-side') openFolder(folder, command === 'open-side');
     } catch (reason) { error = String(reason); }
@@ -197,7 +244,7 @@ import type { AppActions } from '../../ports/ui-actions';
       if (cancel && request === generation) blur();
     }).catch(() => { if (request === generation) blur(); });
   }
-  async function focus() { if (groupId !== view.focusedGroupId) return; await tick(); if (compact) openPanel(); else { input?.focus(); input?.select(); } }
+  async function focus() { if (groupId !== view.focusedGroupId) return; await tick(); if (compact) openPanel(); else { const left = shownFrom(); input?.focus({ preventScroll: true }); input?.select(); keepShown(left); } }
   function openPanel() {
     if (popupRequested) actions.locationSuggestions.hide(popupToken);
     popupToken = crypto.randomUUID(); panelMode = 'address'; editing = true; selected = -1; panelEdit = 0;
@@ -284,11 +331,16 @@ import type { AppActions } from '../../ports/ui-actions';
   <button class="location-icon location-search" hidden={!compact} aria-label="Open address and search" title="Search or enter an address" onclick={openPanel}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="m15.5 15.5 5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
   </button>
-    <div bind:this={field} class="location-field" class:linked onwheel={wheel}>
+    <div bind:this={field} class="location-field" class:linked onwheel={wheel} role="presentation">
     <input bind:this={input} aria-label="Address or file path" placeholder="Search or enter an address" spellcheck="false" autocomplete="off"
-      bind:value={draft} title={location} onfocus={() => { editing = true; input?.select(); search(); }} onblur={inputBlur}
-      onpointerdown={() => { selectOnClick = document.activeElement !== input || !document.hasFocus(); if (!editing) { editing = true; search(); } }}
-      onmouseup={event => { if (selectOnClick) { event.preventDefault(); input?.select(); selectOnClick = false; } }}
+      bind:value={draft} onfocus={() => { const left = shownFrom(); editing = true; input?.select(); search(); keepShown(left); }} onblur={inputBlur}
+      onpointerdown={() => {
+        selectOnClick = document.activeElement !== input || !document.hasFocus();
+        // The field shows what the links showed before the press takes the keyboard and after the release selects the address.
+        pressedFrom = shownFrom(); keepShown(pressedFrom);
+        if (!editing) { editing = true; search(); }
+      }}
+      onmouseup={event => { if (selectOnClick) { event.preventDefault(); input?.select(); selectOnClick = false; keepShown(pressedFrom); } pressedFrom = null; }}
       oninput={search} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; search(); }}
       onkeydown={event => {
         if (event.isComposing || composing) return;
@@ -304,8 +356,9 @@ import type { AppActions } from '../../ports/ui-actions';
         }
       }} />
     {#if linked}
-      <!-- Only the folder names take the pointer, for their menu: a click on one edits the address as a click anywhere else does. -->
-      <div bind:this={links} class="location-links" class:cut-start={cut.start} class:cut-end={cut.end}>{#each parts as part}{#if part.path === undefined}{part.text}{:else}{@const folder = part.path}<a href={fileLocation(folder)} title={folder} tabindex="-1" draggable="false"
+      <!-- Only the names take the pointer, for their menu. A press on a name, the location's own included, puts the caret there. -->
+      <div bind:this={links} class="location-links" class:cut-start={cut.start} class:cut-end={cut.end}>{#each parts as part}{#if part.own}<span class="own-name" class:menu-open={menuFolder !== null && menuFolder === filePath} role="presentation"
+        onmousedown={event => press(event, true)} oncontextmenu={event => void ownMenu(event)}>{part.text}</span>{:else if part.path === undefined}{part.text}{:else}{@const folder = part.path}<a href={fileLocation(folder)} class:menu-open={menuFolder === folder} tabindex="-1" draggable="false"
         onmousedown={press} onclick={event => follow(event, folder)} onauxclick={event => follow(event, folder)}
         oncontextmenu={event => void linkMenu(event, folder)}>{part.text}</a>{/if}{/each}</div>
     {/if}
@@ -404,7 +457,7 @@ import type { AppActions } from '../../ports/ui-actions';
   {/if}
   {#if tab || review}
     {#if web && !reading}
-      <ZoomControls label="Website" percent={web.zoomPercent}
+      <ZoomControls label="Website" percent={zoomState.tabs?.[tab?.id ?? ''] ?? web.zoomPercent}
         change={step => actions.browserCommand(tab!.id, step === 0 ? 'zoom-reset' : step < 0 ? 'zoom-out' : 'zoom-in')} />
     {:else}
       <ZoomControls label={zoomScope === 'terminal' ? 'Terminal' : folder ? 'Folder' : media?.document.kind === 'video' ? 'Video' : media?.document.kind === 'office' ? 'Document' : media?.document.kind === 'pdf' ? 'PDF' : media?.document.kind === 'image' ? 'Image' : 'Text'}
@@ -420,24 +473,28 @@ import type { AppActions } from '../../ports/ui-actions';
 <BrowserFind {actions} {groupId} tab={web ? tab : undefined} {bar} />
 
 <style>
-  .location-bar { position: relative; z-index: 15; display: flex; align-items: center; gap: 3px; height: 34px; padding: 3px 9px; box-sizing: border-box; background: var(--app-chrome); border-bottom: 1px solid var(--app-border); color: var(--app-text); }
+  /* The bar is its 25px field with 2px above and below, and the line under it (`--location-bar-height`, style.css). */
+  .location-bar { position: relative; z-index: 15; display: flex; align-items: center; gap: 3px; height: var(--location-bar-height, 30px); padding: 2px 9px; box-sizing: border-box; background: var(--app-chrome); border-bottom: 1px solid var(--app-border); color: var(--app-text); }
   .location-controls { display:flex; align-items:center; gap:3px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
   .location-search { margin-left:auto; }
   .location-search[hidden], .compact .location-field, .tight .save-pdf-button { display:none; }
   .location-field { position: relative; display: flex; flex: 1; width: 0; min-width: 0; }
-  button { flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; min-width: 26px; height: 26px; cursor: pointer; font-size: 16px; }
+  button { flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; min-width: 25px; height: 25px; cursor: pointer; font-size: 16px; }
   button:hover { background: var(--app-hover); } button:disabled { opacity: var(--app-disabled-opacity, .4); cursor: default; }
   input { width: 0; flex: 1; height: 25px; padding: 0 26px 0 9px; border: 1px solid transparent; border-radius: 5px; background: var(--app-canvas); color: inherit; font: 12px/1.4 var(--app-font-family); outline: none; text-overflow: ellipsis; }
   input:focus { border-color: var(--app-muted-text); }
   /* The links are the field's own text, drawn where the field draws it. */
-  .linked input { color: transparent; }
+  .linked input { color: transparent; text-overflow: clip; }
   .location-links { --cut-start: 0px; --cut-end: 0px; position: absolute; inset: 0 27px 0 10px; overflow: hidden; font: 12px/25px var(--app-font-family); white-space: pre; pointer-events: none;
     mask-image: linear-gradient(to right, transparent, #000 var(--cut-start), #000 calc(100% - var(--cut-end)), transparent); }
   .location-links.cut-start { --cut-start: 18px; }
   .location-links.cut-end { --cut-end: 18px; }
-  .location-links a { color: inherit; text-decoration: none; cursor: text; pointer-events: auto; }
-  /* The underline marks the folder its menu, or a middle click, acts on. */
-  .location-links a:hover { text-decoration: underline; }
+  /* The fill behind a name marks the folder its menu, or a middle click, acts on. An inline box's padding above
+     and below paints without taking room, so the name stays where the field draws it. The fill is a share of the
+     text colour: --app-hover is chosen against the bar, and on the field it is faint or, in Night Owl, the same colour. */
+  .location-links a, .location-links .own-name { padding-block: 3px; border-radius: 3px; cursor: text; pointer-events: auto; }
+  .location-links a { color: inherit; text-decoration: none; }
+  .location-links :is(a, .own-name):is(:hover, .menu-open) { background: color-mix(in srgb, var(--app-text) 16%, transparent); }
   .location-clear { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; min-width: 19px; width: 19px; height: 19px; padding: 0; border-radius: 50%; color: var(--app-muted-text); }
   .location-clear[hidden] { display: none; }
   .location-clear:hover { color: var(--app-text); }
@@ -445,8 +502,8 @@ import type { AppActions } from '../../ports/ui-actions';
   .location-error { color: var(--app-danger-text); }
   .bookmarked { color: var(--app-text); }
   .loading { box-shadow: inset 0 -2px var(--app-muted-text); }
-  .location-error { position: absolute; top: 34px; left: 10px; right: 10px; background: var(--app-chrome); padding: 8px; font-size: 12px; }
-  .location-icon { display: grid; place-items: center; flex: 0 0 28px; height: 28px; padding: 5px; border-radius: 7px; color: var(--app-muted-text); }
+  .location-error { position: absolute; top: var(--location-bar-height, 30px); left: 10px; right: 10px; background: var(--app-chrome); padding: 8px; font-size: 12px; }
+  .location-icon { display: grid; place-items: center; flex: 0 0 26px; height: 25px; padding: 3.5px 4px; border-radius: 7px; color: var(--app-muted-text); }
   .location-icon svg { width: 18px; height: 18px; fill: currentColor; }
   .location-reload svg { width: 16px; height: 16px; }
   .bookmark-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }

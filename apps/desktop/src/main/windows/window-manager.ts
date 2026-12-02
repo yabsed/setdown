@@ -1,4 +1,5 @@
 import { appZoomStep } from '../../core/zoom';
+import { TAB_STRIP_HEIGHT } from '../../core/ui/chrome-metrics';
 import { BrowserWindow } from 'electron';
 import type { Event as ElectronEvent } from 'electron';
 import path from 'node:path';
@@ -42,7 +43,7 @@ export class WindowManager {
       titleBarOverlay: {
         color: profile.palette.chrome,
         symbolColor: profile.palette.text,
-        height: 36,
+        height: TAB_STRIP_HEIGHT,
       },
       show: false,
       title: 'Setdown',
@@ -73,7 +74,7 @@ export class WindowManager {
     this.options.registry.add(state, showWhenReady);
     this.options.previews.zoom.track(window.webContents, () => {
       if (!window.isDestroyed()) window.setTitleBarOverlay({
-        height: Math.round(36 * this.options.previews.zoom.factor),
+        height: Math.round(TAB_STRIP_HEIGHT * this.options.previews.zoom.factor),
       });
     });
     window.setMenuBarVisibility(false);

@@ -97,7 +97,7 @@ for (const extension of ['md', 'txt']) test(`text wheel zoom and app shortcuts h
   }
 });
 
-for (const extension of ['ts', 'pdf', 'svg']) test(`new ${extension} tabs restore the last zoom while navigation keeps and records the existing tab factor`, async () => {
+for (const extension of ['ts', 'pdf', 'svg']) test(`new ${extension} tabs restore the last zoom while navigation keeps and records the tab's zoom for that program`, async () => {
   test.setTimeout(90_000);
   const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-document-zoom-'));
   const file = path.join(root, `remembered.${extension}`), neighbor = path.join(root, 'neighbor.txt');
@@ -138,14 +138,33 @@ for (const extension of ['ts', 'pdf', 'svg']) test(`new ${extension} tabs restor
     await page.getByRole('button', { name: 'Zoom text in', exact: true }).click({ clickCount: 2 });
     await expect(page.getByRole('button', { name: 'Reset text zoom', exact: true })).toHaveText('120%');
     const existingId = await active().getAttribute('data-tab-id');
-    await go(file); // Remembered 70% must not replace the existing tab's 120%.
-    await expect(reset()).toHaveText('120%'); await renderedFactor(1.2);
+    const textReset = page.getByRole('button', { name: 'Reset text zoom', exact: true });
+    await go(file);
+    // Text after text: the remembered 70% must not replace the existing tab's 120%. A PDF or a picture is another
+    // program, which this tab shows for the first time: 100%, neither the text's 120% nor the 70% the file was
+    // left at in a tab that is gone. (Until 2026-12-02 a tab had one zoom for whatever it showed: 120%.)
+    const sameProgram = extension === 'ts', carried = sameProgram ? 120 : 100;
+    await expect(reset()).toHaveText(`${carried}%`); await renderedFactor(carried / 100);
     await expect(active()).toHaveAttribute('data-tab-id', existingId!);
-    await go(neighbor); // Departure records 120%, even without a zoom gesture on this document.
+    // From here on the tab's zoom for that program is its own: 90%, while its text stays at 120%.
+    if (!sameProgram) {
+      await page.getByRole('button', { name: `Zoom ${scope} out`, exact: true }).click();
+      await expect(reset()).toHaveText('90%'); await renderedFactor(.9);
+    }
+    await go(neighbor); // Departure records the percentage, even without a zoom gesture on this document.
+    await expect(textReset).toHaveText('120%');
+    if (!sameProgram) {
+      // The tab returns to the program and finds the zoom it left there, whatever it showed in between.
+      await go(file);
+      await expect(reset()).toHaveText('90%'); await renderedFactor(.9);
+      await go(neighbor);
+      await expect(textReset).toHaveText('120%');
+    }
     await open(file);
-    await expect(reset()).toHaveText('120%'); await renderedFactor(1.2);
+    const recorded = sameProgram ? 120 : 90;
+    await expect(reset()).toHaveText(`${recorded}%`); await renderedFactor(recorded / 100);
     await expect(active()).not.toHaveAttribute('data-tab-id', existingId!);
-    await page.getByRole('button', { name: `Zoom ${scope} out`, exact: true }).click({ clickCount: 5 });
+    await page.getByRole('button', { name: `Zoom ${scope} out`, exact: true }).click({ clickCount: sameProgram ? 5 : 2 });
     await expect(reset()).toHaveText('70%'); await close();
     await expect(page.getByRole('button', { name: 'Reset text zoom', exact: true })).toHaveText('120%');
     await disposeApplication(app);

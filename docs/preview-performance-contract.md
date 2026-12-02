@@ -191,10 +191,40 @@ Set `SETDOWN_TEST_PDF_FILE` to an absolute PDF path when running that test to
 repeat the same visual and clipboard checks against a real document; it copies
 the file into its temporary workspace before opening it.
 
-Content zoom belongs exclusively to the workspace tab ID. Website, web Reader,
-Markdown/source, code/plain text, notebooks, PDF/image (including image editing),
-video, terminal and folder surfaces all consume that same value. Address navigation and
-Back/Forward and Explorer preview replacement retain it when the tab's resource or surface changes. Files of the
+Content zoom belongs exclusively to the workspace tab ID, and a tab keeps one
+value for each program it shows (decided 2026-12-02; `ZOOM_PROGRAMS` in
+`core/zoom.ts`): text (Markdown reader and source, code and plain text, a Git
+review of them), a web page with its Reader, PDF (a file or one read from the
+web), picture (including image editing), video, office document, notebook,
+folder and terminal. Address navigation, Back/Forward and Explorer preview
+replacement retain the value while the tab stays in a program, and switch to the
+tab's value for the other program when it changes: the one the tab last had
+there, or 100% the first time. A file's recorded percentage starts a new tab
+only; a tab that navigates to the file is not given a zoom from another time.
+A picture seen at 40% therefore does not make the folder
+that follows it 40%, and a tab that returns to a picture, a page or a folder
+finds the zoom it left there. Until then a tab had one value for whatever it
+showed: a page opened at the zoom of the picture before it, and a picture came
+back at the page's zoom or, in a new tab, at one recorded long before. No
+browser, file manager or viewer examined carries a zoom from one kind of
+content to another (Firefox's FullZoom keeps a zoom per site and starts media
+documents at 1, `FullZoom.sys.mjs:289`; Chromium's `HostZoomMap` is per host and
+its PDF viewport has its own zoom and fit; gThumb and Nautilus keep one per
+view; read in Firefox at `124a6f502643` and Chromium at `1bdb8478ca6d`); they key web zoom by
+site, which this app does not: the tab is the owner here, and the kinds divide
+it. The shell reports each tab's program with its tab list
+(`workspace:zoom-tabs`); main puts the value in use away and takes the other
+(`WorkspaceZoom.context`), re-applies native targets and publishes the tab's
+value in use, so surfaces read one number per tab as before. Main's snapshot is
+one message behind at the moment a tab starts to show another program, and the
+surface for that program is drawn before the answer: the snapshot therefore
+carries each tab's program and kept values, and the shell takes the tab's value
+for the program it shows from them in the same task that changes the tab
+(`zoomForPrograms`, `showZoomPrograms` in `text-zoom.ts`), with the arithmetic
+main uses. No surface is drawn at the percentage of the program before it, and
+main's answer changes nothing the shell shows. Settings written
+before programs hold one number a tab, which stays that tab's for the program it
+is first reported to show. Files of the
 same type and different views of the same file do not share zoom. The two panes
 of a Git review share its review tab's factor, including the two image versions.
 Image comparisons are shell-rendered, read-only views of bounded version bytes;
@@ -207,8 +237,9 @@ these surfaces; all existing transition and timing guarantees remain required.
 Transferred tabs retain their ID
 and factor. A newly allocated file tab starts at that document's last recorded
 percentage, or 100% without history. Each zoom change and tab/window close records
-the current percentage. Navigation records both the outgoing and incoming file
-at the retained tab percentage. Main
+the current percentage. Navigation records the outgoing file at the percentage
+of the program it was shown in and the incoming file at the percentage the tab
+has for its program. Main
 process event order decides the latest value across independent tabs/windows;
 ordinary rendering, focusing and scrolling do not overwrite it. Existing tab
 navigation (including Explorer preview replacement) never reapplies file history.
@@ -219,8 +250,8 @@ Initial zoom is resolved before mounting a new file's editor/reader/media surfac
 Ctrl+plus/minus and Ctrl+0 still change/reset persisted app zoom in every window.
 Ctrl+wheel/pinch and location controls address only the pointed-to tab. Native
 previews compose app × tab zoom (within Chromium's native 25–500% effective zoom
-limits); native bounds use app zoom alone. All tab surfaces store 10–1000% (including fractional fit values), so changing
-resource type does not change the stored percentage. Native Chromium rendering
+limits); native bounds use app zoom alone. All tab surfaces store 10–1000% (including fractional fit values), one
+range for every program. Native Chromium rendering
 clamps effective zoom to 25–500%; that platform limit does not rewrite tab state. App zoom retains its existing 50–300% range.
 
 PDF/image 100% means original size. Fit controls explicitly calculate and publish
@@ -239,18 +270,23 @@ pane and is never enlarged to fill it. The ways of fitting (gThumb's six:
 Automatic, Full Image, Maximize Size, Fill Space, Maximize Width, Maximize
 Height) are scales the
 viewer calculates: they follow the viewport, are saved with the picture's reading
-position, and are not written to the tab, so a tab that carries 120% shows a
-fitted picture and still carries 120% to the resource that follows. Only an
-explicit zoom is the tab's percentage: the viewer's list, its zoom keys,
+position, and are not written to the tab. Only an
+explicit zoom is the tab's percentage for pictures: the viewer's list, its zoom keys,
 Ctrl+wheel, a pinch and the location bar's buttons, all of which step from the
 scale the picture is seen at. Wheel and pinch keep the point under the cursor;
-the others keep the middle of the view. A picture
-whose saved position holds an explicit zoom opens at its tab's percentage, so a
-new tab restores the file's last zoom and an existing tab that navigates to the
-file keeps its own. The location bar shows the scale the picture is seen at
-(`image-viewer-state.svelte.ts`), which for a fitted picture is not the tab's
-percentage. A step to another picture of the folder keeps a fitting mode and
-returns an explicit zoom to Fit. Opening the image editor from a fitted picture
+the others keep the middle of the view. A tab shows a picture as it last
+showed one (`startingZoom` in `core/image/image-zoom.ts`, `lastPictureZoom` in
+`image-viewer-state.svelte.ts`): fitted the same way, or at the tab's picture
+percentage, whether the picture was reached by a step, by an address or after a
+page or a folder, and whatever that picture's own saved position says. Only the
+first picture of a tab comes back as it was left (its way of fitting, or an
+explicit zoom at the tab's picture percentage: the file's record in a new tab,
+100% in a tab that came to it from another program), and one never
+seen is then fitted the way last chosen. Until 2026-12-02 every picture opened
+afresh came back as it had been left, so a tab that returned to pictures showed
+now the zoom before, now one from long ago. The location bar shows the scale
+the picture is seen at (`image-viewer-state.svelte.ts`), which for a fitted
+picture is not the tab's percentage. Opening the image editor from a fitted picture
 writes the scale seen to the tab, which is the percentage the editor draws at.
 `workspace-zoom.spec.ts`, `browser/navigation.spec.ts`, `media/image-reader.spec.ts`
 and `media/image-viewer.spec.ts` cover this.
@@ -483,15 +519,30 @@ their existing cancellation behavior. The real native-click/slow-typing case in
 `test/e2e/browser/*.spec.ts` covers this boundary.
 
 A file's address stays the text it is, and each folder in it has a menu
-(`fileLocationParts` in `core/document/file-location.ts`). A click on a folder
-name edits the address, as a click anywhere else in the field does; it goes
-nowhere. Open in the name's menu, in the native menu layer, takes the tab to
-that folder with the folder or file it came from selected; a middle or Ctrl/Cmd
-click, or the menu, opens it in a new tab. The names are drawn where the field
-draws its text and only they take the pointer; editing shows the plain field.
+(`fileLocationParts` in `core/document/file-location.ts`). A click on a name
+edits the address and goes nowhere: the caret stands at the letter that was
+pressed, and nothing is selected. A first click elsewhere in the field, and
+Ctrl+L, select the whole address. In each case the field keeps showing the part
+of the address it showed. (Until 2026-12-02 a click on a name selected the whole
+address and showed it from its start: the name that had been aimed at was lost
+in the selection, and another name stood under the pointer.) Open in a folder
+name's menu, in the native menu layer, takes the tab to that folder with the
+folder or file it came from selected; a middle or Ctrl/Cmd click, or the menu,
+opens it in a new tab. The location's own name, the last one, has a menu of
+Copy Path alone: the tab is already there, and a file cannot always be opened a
+second time (one tab in a group; a PDF, a picture or a notebook one in the
+window), and a row that works for one location and not for the next is not
+shown. The names are drawn where the field draws its text and only they take
+the pointer; editing shows the plain field.
+Every name under the pointer, the own name included, and the name whose menu is
+open, is marked by a fill behind it (decided 2026-12-02, replacing an underline
+and a tooltip that covered the address; the field has no tooltip). The fill
+takes no room and is a share of the text colour, so it shows against the field
+in every theme: the bar's hover colour is the field's own colour in Night Owl.
 An address longer than its field first shows its end (the name and the folders
-nearest to it), scrolls under the wheel and fades where it is cut off. The clear button at the end of the field empties it and leaves the caret
-in it; the compact panel's field has the same button.
+nearest to it), scrolls under the wheel, also while it is being edited, and
+fades where it is cut off. The clear button at the end of the field empties it
+and leaves the caret in it; the compact panel's field has the same button.
 `workspace/location-links.spec.ts` and `browser/compact-location.spec.ts` cover
 these.
 

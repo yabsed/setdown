@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { WebContents } from 'electron';
 import { readReaderSnapshot, type ReaderAnchor, type ReaderSnapshot } from '../../core/browser/reader-article';
 import { namuArticleRoot, readerBlocks, removeNamuSvg } from '../../core/browser/namu-reader';
-import { CONVERSATION_HOSTS, conversationArticleRoot, conversationExchange, conversationPieces, conversationScope, conversationSpeakers, conversationTurns, isConversationHost, readingSamples, stampConversation, stampFigures, windowLetters } from '../../core/browser/conversation-reader';
+import { CONVERSATION_HOSTS, CONVERSATION_PATH, conversationArticleRoot, conversationExchange, conversationPieces, conversationScope, conversationSpeakers, conversationTurns, isConversationHost, readingSamples, stampConversation, stampFigures, windowLetters } from '../../core/browser/conversation-reader';
 import { conversationMessages, loadConversation, locateMessages, readMessage } from '../../core/browser/conversation-data';
 import { carryMath } from '../../core/browser/reader-math';
 import { fillConversation } from './conversation-markdown';
@@ -19,6 +19,9 @@ const BLOCKS = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,figure,figcaption,img,tabl
  * Namu articles and conversation pages write paragraphs as divs: there a text-only div is a block too. */
 const NAMU = `(['namu.wiki', 'www.namu.wiki'].includes(location.hostname) && location.pathname.startsWith('/w/'))`;
 const CONVERSATION = `${JSON.stringify(CONVERSATION_HOSTS)}.includes(location.hostname)`;
+/** In the page: what the host calls its assistant, for the heading of a turn that has none of its own, and whether the path is a conversation's. */
+const ASSISTANT = `(location.hostname === 'claude.ai' ? 'Claude' : 'ChatGPT')`;
+const CONVERSATION_ADDRESS = `${CONVERSATION_PATH.toString()}.test(location.pathname)`;
 
 let library: Promise<string> | undefined;
 /** Mozilla Readability (vendor/readability, the Firefox Reader View library),
@@ -42,7 +45,7 @@ const extraction = `(async function () {
     var exchange = [], fills = [], way = '', tried = [], seen = [], article = null, scope = null, skeleton = null;
     // How long the page worked on this, and how long of that it waited for the site.
     var began = performance.now(), waited = 0;
-    // The conversation as ChatGPT stores it, used only where the page's own markup does not say enough
+    // The conversation as the site stores it, used only where the page's own markup does not say enough
     // (core/browser/conversation-data.ts): its messages, and where the page draws each of them.
     // Without the wait it is what the page already holds, at once: the page is asked ahead of the key
     // (prepareConversation). With it the site is asked, for no longer than a reader waits.
@@ -112,7 +115,7 @@ const extraction = `(async function () {
       // does not reach) gets the text ChatGPT stores for it: the message after the one its question draws, or
       // before the one its answer draws.
       var talk = async function (part, list, who, loose) {
-        var made = copyPage(part, who, loose), root = articleOf(made), filled = [];
+        var made = copyPage(part, who, loose), root = articleOf(made, ${ASSISTANT}), filled = [];
         if (root && root.children.length === part.length) try {
           var letters = function (node) { return ((node && node.textContent) || '').replace(/[\\s\\u00a0]/g, '').length; };
           var hollow = [];
@@ -142,7 +145,7 @@ const extraction = `(async function () {
       };
       // The ways of finding the turns, in the order they are asked. Each stands alone: one that fails, or
       // finds turns that are not the window's, leaves the next one as it was.
-      var address = /^\\/(?:share|c|g)\\//.test(location.pathname);
+      var address = ${CONVERSATION_ADDRESS};
       // The elements the page draws the stored messages in, and who speaks in each.
       var located = function (known) {
         var who = new Map(), list = [];
@@ -218,7 +221,7 @@ const extraction = `(async function () {
       // attributes and classes, counts and sizes. Nothing the page says is in it.
       if (/*SKELETON*/false) try {
         var shape = function (el) {
-          var keep = ['role', 'data-testid', 'data-turn', 'data-message-author-role', 'data-message-role', 'dir', 'aria-hidden'];
+          var keep = ['role', 'data-testid', 'data-turn', 'data-message-author-role', 'data-message-role', 'data-is-streaming', 'dir', 'aria-hidden'];
           var classes = (el.getAttribute('class') || '').split(/\\s+/).filter(function (token) { return /^[\\w:\\/\\-\\[\\].%!]{1,32}$/.test(token); }).slice(0, 8).join('.');
           var names = Array.prototype.map.call(el.attributes, function (attribute) {
             return keep.indexOf(attribute.name) >= 0 ? attribute.name + '=' + String(attribute.value).replace(/\\d+/g, 'N').slice(0, 40) : attribute.name;
@@ -272,7 +275,7 @@ const extraction = `(async function () {
     });
     article = namuRoot ? { title: doc.querySelector('h1')?.textContent || doc.title.replace(/ - 나무위키$/, ''),
       siteName: '나무위키', content: namuRoot.outerHTML, length: namuRoot.textContent.length }
-      : talkRoot ? { title: doc.title, siteName: 'ChatGPT', content: talkRoot.outerHTML, length: talkRoot.textContent.length }
+      : talkRoot ? { title: doc.title.replace(/ [-–|] Claude$/, ''), siteName: ${ASSISTANT}, content: talkRoot.outerHTML, length: talkRoot.textContent.length }
       : article || new Readability(clone).parse();
     // A conversation is readable from its first message; anything else needs an article's worth of text.
     if (!article || !article.content || (article.length || 0) < (talkRoot ? 1 : namuRoot ? 80 : 200)) return null;
@@ -355,7 +358,7 @@ const preparation = `(async function () {
     };
     var look = async function () {
       try {
-        if (!/^\\/(?:share|c|g)\\//.test(location.pathname)) { last = ''; return; }
+        if (!(${CONVERSATION_ADDRESS})) { last = ''; return; }
         var vh = window.innerHeight || 1, golden = vh * ${GOLDEN_TOP_RATIO}, scope = null;
         try { scope = scopeOf(doc, vh); } catch (_) {}
         var part = scope || doc.body, letters = (part.textContent || '').length;
@@ -460,7 +463,7 @@ const describePage = `(function () {
       names: Array.prototype.map.call(el.attributes, function (a) { return a.name; }).join(' ') }; };
   return { url: location.href, view: innerWidth + 'x' + innerHeight, markup: main.outerHTML,
     headings: Array.prototype.map.call(main.querySelectorAll('h1,h2,h3,h4,h5,h6'), drawn).slice(0, 400),
-    named: Array.prototype.map.call(document.querySelectorAll('[data-testid^="conversation-turn-"], [data-message-role], [data-message-author-role], [data-turn]'), drawn).slice(0, 400) };
+    named: Array.prototype.map.call(document.querySelectorAll('[data-testid^="conversation-turn-"], [data-message-role], [data-message-author-role], [data-turn], [data-testid="user-message"], [data-testid="assistant-message"], .font-claude-response, .font-claude-message'), drawn).slice(0, 400) };
 })()`;
 async function dumpReaderPage(directory: string, contents: WebContents, raw: unknown): Promise<void> {
   const seen = await bounded<Record<string, unknown> | null>(contents.mainFrame.executeJavaScript(describePage) as Promise<Record<string, unknown> | null>, null, 5_000);

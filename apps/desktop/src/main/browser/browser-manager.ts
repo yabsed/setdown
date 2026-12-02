@@ -110,6 +110,8 @@ export class BrowserManager {
   private readonly layouts = new Map<number, BrowserLayout>();
   /** Windows whose pages are hidden behind a shell overlay rather than replaced by another tab. */
   private readonly covered = new Set<number>();
+  /** Per window, the page that held the keyboard when a dialog of the shell took it (see dialogKeyboard). */
+  private readonly dialogKeyboards = new Map<number, Entry>();
   private readonly fullscreens = new Map<number, { entry: Entry; restoreWindow: boolean }>();
   private restored = false;
   private saved = new Map<string, BrowserPage>();
@@ -580,6 +582,37 @@ export class BrowserManager {
     else if (wc.isDevToolsOpened()) wc.closeDevTools();
     else wc.openDevTools({ mode: 'detach' });
   }
+  /** The site of the web page in front of a window, as the list of sites that keep their own colours names it. */
+  themeSite(owner: number): string | null {
+    const id = this.options.zoom.activeTab(owner), entry = id ? this.views.get(id) : undefined;
+    if (!entry || entry.owner !== owner || entry.contents.isDestroyed()) return null;
+    const url = entry.contents.getURL();
+    return isWebURL(url) ? new URL(url).origin : null;
+  }
+  /**
+   * A dialog of the shell that is typed into opens above a page that holds the keyboard. The page is hidden behind its
+   * picture and left alone (applyLayout), so no view would have the keyboard: the shell takes it for as long as the
+   * dialog stands, and the page has it back when it shows again.
+   */
+  dialogKeyboard(owner: number, held: boolean): void {
+    const state = this.options.stateFor(owner);
+    if (!state || state.window.isDestroyed() || state.window.webContents.isDestroyed()) return;
+    if (held) {
+      const page = [...this.views.values()].find(entry => entry.owner === owner && !entry.contents.isDestroyed() && entry.contents.isFocused());
+      if (page) this.dialogKeyboards.set(owner, page); else this.dialogKeyboards.delete(owner);
+      if (state.window.isFocused()) state.window.webContents.focus();
+      return;
+    }
+    const page = this.dialogKeyboards.get(owner);
+    this.dialogKeyboards.delete(owner);
+    // Only if nothing else took the keyboard meanwhile: the shell still has it and the page is back.
+    if (page && page.owner === owner && !page.contents.isDestroyed() && page.view.getVisible() && state.window.isFocused() && state.window.webContents.isFocused()) page.contents.focus();
+  }
+  /** View › Theme › Keep Original Colors for This Site: the site in front keeps its own colours, or wears the theme again. */
+  async toggleThemeSite(owner: number): Promise<void> {
+    const site = this.themeSite(owner), id = this.options.zoom.activeTab(owner);
+    if (site && id) await this.webThemes.update({ site: { tabId: id, original: !this.webThemes.snapshot().originalSites.includes(site) } }, site);
+  }
   /** The window's active tab decides the target: its page when it is a web tab, otherwise the caller opens the app's own tools. */
   toggleDevTools(owner: number): boolean {
     const id = this.options.zoom.activeTab(owner), entry = id ? this.views.get(id) : undefined;
@@ -749,7 +782,7 @@ export class BrowserManager {
     this.applyLayout(entry.owner);
   }
   private closeOwner(owner: number) {
-    this.fullscreens.delete(owner); this.layouts.delete(owner); this.covered.delete(owner);
+    this.fullscreens.delete(owner); this.layouts.delete(owner); this.covered.delete(owner); this.dialogKeyboards.delete(owner);
     this.options.fullscreenChanged?.(owner, false);
     const entries = [...this.views.values()].filter(entry => entry.owner === owner);
     // Retire every page before closing any native contents. Closing can emit
@@ -1555,6 +1588,7 @@ export class BrowserManager {
       await this.openLink(state.webContentsId, tabs[tabs.length - 1].url);
     });
     channels.on('browser:layout', (state, entries: Array<{ id: string; bounds: PreviewBounds }>, covered: unknown) => this.layout(state.webContentsId, entries, covered === true));
+    channels.on('browser:dialog-keyboard', (state, held: unknown) => this.dialogKeyboard(state.webContentsId, held === true));
     channels.handle('browser:capture', async (state, id: string) => {
       if (this.dormant.get(id) === state.webContentsId) return null;
       const entry = this.owned(state.webContentsId, id);

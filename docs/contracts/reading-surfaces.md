@@ -353,7 +353,8 @@ article. Readability keeps one candidate and the siblings that score like it: of
 a ChatGPT conversation it kept a single turn (the longest answer, or even a
 prompt), so Reader showed that turn whatever answer the page was showing.
 `core/browser/conversation-reader.ts` is the extraction adapter for
-`chatgpt.com` (`CONVERSATION_HOSTS`). Reader shows what the page shows:
+`chatgpt.com` and `claude.ai` (`CONVERSATION_HOSTS`). Reader shows what the page
+shows:
 
 - **Which turns.** The turn being read, with the question it answers; of a
   question, the answer it got. The turn being read is the one on the window's
@@ -397,7 +398,8 @@ prompt), so Reader showed that turn whatever answer the page was showing.
   scrolls); then the heading before each turn that says who speaks and that only
   a screen reader gets, which every front end seen has; then the conversation
   ChatGPT itself stores (below), whose messages are looked for on the page by
-  their text alone; then, on a conversation's address (`/c/`, `/share/`, `/g/`),
+  their text alone; then, on a conversation's address (`/c/`, `/share/`, `/g/`;
+  `/chat/` on Claude),
   the pieces of what the window shows (`conversationPieces`): the largest
   element down the middle of the page that holds no box to type in, cut at the
   first level where several elements with something to read stand one after
@@ -441,6 +443,38 @@ prompt), so Reader showed that turn whatever answer the page was showing.
   measured), which is why it is not asked for on every entry; the request may
   take four seconds at most. One that could not be read is not asked for again
   for a minute, or until the page changes.
+- **Claude** (`claude.ai`, since 2026-12-02; until then its conversations went
+  to Readability, and Reader held one answer whatever answer the window showed,
+  as it once did on ChatGPT). The same ways in the same order, held to the
+  window in the same way. What differs is what the site gives them:
+  - *Names.* The page names what a turn says and not the turn: a question's
+    text (`[data-testid="user-message"]`) and an answer's body
+    (`.font-claude-response`, earlier `.font-claude-message`), the names
+    kepano/defuddle reads (MIT). The turn is the largest element around one
+    such name that holds no other and no box to type in, so what was attached
+    to a question stays with it. The names also say who speaks. The page has
+    no speaker heading, so Reader writes one ("You said:", "Claude said:", in
+    the page's language).
+  - *The stored conversation.* A reader's own (`/chat/{id}`) is asked from
+    `/api/organizations/{organisation}/chat_conversations/{id}` with the
+    page's own session, the organisation from the `lastActiveOrg` cookie or
+    the session's list; a shared one (`/share/{id}`) from
+    `/api/chat_snapshots/{id}`. The branch shown is walked from
+    `current_leaf_message_uuid`; a snapshot names none and is read in order.
+    A message is its `text` blocks, without its thoughts and a tool's work.
+    The requests and the record's shape follow
+    agarwalvishal/claude-chat-exporter and agoramachina/claude-exporter (both
+    MIT), and the snapshot route the notes in daymade/claude-code-skills (MIT).
+    The sources an answer names are not read from the record.
+  - *What is verified.* The model page in `test/support/browser/claude-fixture.ts`
+    is put together from those projects, not reduced from a real page: a
+    reader's own conversation needs their session, which no test or probe
+    opens, and a shared link asked an empty profile to sign in. Where the real
+    page's names differ, the stored conversation and then the pieces of the
+    window decide, as on a ChatGPT page whose names are not known. A
+    development run notes which way served and a text-free skeleton of the
+    page around the reading line (`setdown-reader-trace.log` in the temporary
+    directory).
 
 Classes, styles, per-word spans and comment marks are dropped. A text-only `div`
 is a position block on these hosts, as on Namu, so a prompt carries the reading

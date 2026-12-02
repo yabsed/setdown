@@ -105,11 +105,22 @@ test('the top-left tab strip starts with Setdown and the menu, and its free end 
     await expect(identity).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('.product-identity')).toHaveCount(1);
     await expect(page.locator('.activity-bar .product-identity')).toHaveCount(0);
-    // The column of views is as wide as the tab strip is tall, and each view is a square of that size.
-    const stripHeight = (await box(page, '.tab-strip')).height;
-    expect((await box(page, '.activity-bar')).width).toBe(stripHeight);
-    expect(await box(page, '.activity-bar button')).toMatchObject({ width: stripHeight, height: stripHeight });
-    expect((await box(page, '.tab-strip')).x).toBeGreaterThanOrEqual(stripHeight);
+    // The column of views is 36px wide and each view is a square of that size. The two rows above a document are
+    // 30px each, thinner than the column is wide: a band across the whole window weighs more than a narrow column.
+    expect((await box(page, '.activity-bar')).width).toBe(36);
+    expect(await box(page, '.activity-bar button')).toMatchObject({ width: 36, height: 36 });
+    const opened = await box(page, '.tab-strip'), tab = await box(page, '.document-tab'), bar = await box(page, '.location-bar'), field = await box(page, '.location-bar input');
+    expect(opened.x).toBeGreaterThanOrEqual(36);
+    expect([opened.height, bar.height]).toEqual([30, 30]);
+    expect(bar.y).toBe(opened.y + opened.height);
+    // The strip is 4px of free edge and a 25px tab that stands on the strip's line; Setdown, the menu button and the
+    // new-tab buttons are as tall as the tab.
+    expect([tab.y - opened.y, tab.height, opened.y + opened.height - (tab.y + tab.height)]).toEqual([4, 25, 1]);
+    for (const selector of ['.product-identity', '.application-menu button', '.new-resource-button']) expect((await box(page, selector)).height, selector).toBe(25);
+    // The location bar is its 25px field with 2px above and below, and its line.
+    expect([field.y - bar.y, field.height, bar.y + bar.height - (field.y + field.height)]).toEqual([2, 25, 3]);
+    // A folder tool's title is as tall as the strip beside it.
+    await expect(page.locator('.side-view-title').first()).toHaveCSS('height', `${opened.height}px`);
     expect((await box(page, '.tab-row > :first-child')).x).toBe((await box(page, '.product-identity')).x);
 
     // The icon column's free space, from below its last view to the window's bottom edge, moves the

@@ -15,7 +15,7 @@ import { TabZoom } from '../editor/tab-zoom';
 import type { ImagePort } from '../ports/desktop-port';
 import type { AppActions } from '../ports/ui-actions';
 import { ImageLibrary, sameVersion, type LoadedImage } from './image-library';
-import { registerImageViewer, rememberViewerPreferences, viewerPreferences } from './image-viewer-state.svelte';
+import { lastPictureZoom, registerImageViewer, rememberPictureZoom, rememberViewerPreferences, viewerPreferences } from './image-viewer-state.svelte';
 
 /** What the viewer asks of the workspace: a step moves its tab, and file changes go through the queue that keeps open documents right. */
 export type ImageActions = Pick<AppActions, 'imageNavigate' | 'openFolder' | 'folderFiles'>;
@@ -154,6 +154,7 @@ export class ImageViewer {
     this.tabZoom = new TabZoom(tabId, desktop, factor => {
       if (this.own || this.dead || isAutoZoom(this.zoom)) return;
       this.zoom = this.scale = factor;
+      rememberPictureZoom(tabId, factor);
       void this.layout();
     });
     const wheel = (event: WheelEvent) => this.wheel(event);
@@ -228,7 +229,8 @@ export class ImageViewer {
       this.viewOf = loaded.path;
       this.orientation = readOrientation(saved);
       this.recorded = !!saved; this.touched = false;
-      this.zoom = startingZoom(this.zoom, stepped, saved?.zoom, this.tabZoom?.factor ?? 1, viewerPreferences.zoom);
+      this.zoom = startingZoom(this.zoom, stepped, saved?.zoom, this.tabZoom?.factor ?? 1, viewerPreferences.zoom, lastPictureZoom(this.options.tabId));
+      rememberPictureZoom(this.options.tabId, this.zoom);
       if (!isAutoZoom(this.zoom)) this.scale = this.zoom;
       // A picture opened afresh is seen from where it was left. After a step a fitted picture is seen from its
       // middle, and one at an explicit zoom from the same place as the picture before it (gThumb keeps the offsets).
@@ -292,6 +294,7 @@ export class ImageViewer {
     this.layoutRequest++; this.adjusting = false; this.restoring = false;
     // Commit geometry before the next wheel sample, including rapid pinch input.
     flushSync(() => { this.zoom = this.scale = scale; });
+    rememberPictureZoom(this.options.tabId, scale);
     const scroll = scrollFor(point, at, this.stage, scale);
     host.scrollLeft = scroll.x; host.scrollTop = scroll.y;
     this.own = true;
@@ -306,6 +309,7 @@ export class ImageViewer {
     if (!isAutoZoom(zoom)) { this.custom(zoom); return; }
     this.remember();
     this.zoom = zoom; this.touched = true;
+    rememberPictureZoom(this.options.tabId, zoom);
     if (viewerPreferences.zoom !== zoom) { viewerPreferences.zoom = zoom; rememberViewerPreferences(); }
     this.centerX = this.centerY = .5;
     void this.layout();

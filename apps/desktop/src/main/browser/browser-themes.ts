@@ -3,6 +3,7 @@ import { readFileSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ThemeId } from '../../core/theme/theme-catalog';
 import type { BrowserThemeSettings, BrowserThemeUpdate } from '../../protocol/browser-theme';
+import { themeSite } from '../../core/browser/theme-sites';
 
 type Entry = { contents: WebContents; document: number };
 type FrameState = { signature: string; token: number; document: number; url: string; requests: Set<AbortController>; bytes: number };
@@ -36,7 +37,14 @@ export class BrowserThemes {
       this.settings.originalSites = this.settings.originalSites.filter(site => site !== origin);
       if (update.site.original) this.settings.originalSites.push(origin);
     }
+    if (update.keepSite !== undefined) {
+      const origin = typeof update.keepSite === 'string' ? themeSite(update.keepSite) : null;
+      if (!origin) throw Error('That is not a website address.');
+      // The file keeps 500 sites when it is read: the oldest give way to a new one.
+      this.settings.originalSites = [...this.settings.originalSites.filter(site => site !== origin), origin].slice(-500);
+    }
     if (typeof update.restoreSite === 'string') this.settings.originalSites = this.settings.originalSites.filter(site => site !== update.restoreSite);
+    if (update.restoreAll === true) this.settings.originalSites = [];
     return this.commit();
   }
   /** Forget every per-site choice; the global mode is a preference, not site data. */

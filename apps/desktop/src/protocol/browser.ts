@@ -68,6 +68,8 @@ export type BrowserEvent =
 export type BrowserApi = {
   themeSettings(): Promise<import('./browser-theme').BrowserThemeSettings>;
   updateThemeSettings(update: import('./browser-theme').BrowserThemeUpdate): Promise<import('./browser-theme').BrowserThemeSettings>;
+  /** A dialog of the shell that is typed into takes the keyboard from the page in front (true), and gives it back when it closes (false). */
+  dialogKeyboard(held: boolean): void;
   ready(): void;
   create(id: string, input: string, history?: WebHistory): Promise<BrowserPage>;
   history(id: string): Promise<WebHistory>;

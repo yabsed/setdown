@@ -48,7 +48,7 @@ input, select, textarea { font-family: inherit; }
 .product-identity {
   flex: 0 0 auto;
   align-self: flex-start;
-  height: 28px;
+  height: var(--tab-height);
   margin: 0 5px 0 0;
   padding: 0 4px;
   color: var(--app-text);
@@ -63,13 +63,13 @@ input, select, textarea { font-family: inherit; }
   -webkit-app-region: no-drag;
 }
 .product-identity:hover, .product-identity:focus-visible { background: var(--app-hover); }
-.application-menu { display: flex; flex: 0 0 auto; align-items: center; align-self: flex-start; height: 28px; margin-right: 4px; -webkit-app-region: no-drag; }
+.application-menu { display: flex; flex: 0 0 auto; align-items: center; align-self: flex-start; height: var(--tab-height); margin-right: 4px; -webkit-app-region: no-drag; }
 .application-menu button {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 5px;
+  width: var(--tab-height);
+  height: var(--tab-height);
+  padding: 4px;
   color: var(--app-muted-text);
   border: 0;
   border-radius: 7px;
@@ -98,6 +98,8 @@ input, select, textarea { font-family: inherit; }
 :is(.application-menu-popup, .application-submenu-popup).context-menu { width: max-content; min-width: 210px; max-width: min(360px, calc(100vw - 12px)); border-radius: 5px; }
 .context-menu .product-menu-row > button { min-height: 26px; font-size: 13px; }
 .application-submenu-popup { z-index: 101; width: 226px; }
+/* A submenu of a menu grows for a long row, such as a site's name in View › Theme. */
+.application-submenu-popup:not(.is-menu, .context-menu) { width: max-content; min-width: 226px; max-width: min(340px, calc(100vw - 12px)); }
 .application-menu-popup[hidden],
 .application-submenu-popup[hidden] { display: none; }
 .product-menu-root,
@@ -145,7 +147,14 @@ input, select, textarea { font-family: inherit; }
 .shell.is-tab-dragging .window-drag-space, .shell.is-tab-dragging .activity-drag-space { -webkit-app-region: no-drag; }
 
 .shell {
-  --tab-strip-height: 36px;
+  /* The two rows above a document are 30px each: the strip is 4px of free edge, a 25px tab and the line under
+     it; the location bar is its 25px field with 2px above and below, and its line. The column of views keeps
+     its 36px squares. Until 2026-12-02 the rows were 36px and 34px, a band of 70px across the whole window
+     that read as much heavier than the 36px column beside it. */
+  --tab-strip-height: 30px;
+  --tab-height: 25px;
+  --location-bar-height: 30px;
+  --activity-bar-width: 36px;
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -224,7 +233,7 @@ input, select, textarea { font-family: inherit; }
 [data-appearance='dark'] [data-cluster-color='red'] { --cluster-color: #ff8998; --cluster-hover: #ed566e; --cluster-text: #211014; }
 /* The label is as tall as a tab, so the line under it meets the line under the tabs; the coloured
    name inside is the pill. A group without a name keeps a small blob of its colour. */
-.tab-cluster-label, .tab-cluster-more { position: relative; display: flex; align-items: center; flex: none; height: 28px; padding: 0 3px; color: inherit;
+.tab-cluster-label, .tab-cluster-more { position: relative; display: flex; align-items: center; flex: none; height: var(--tab-height); padding: 0 3px; color: inherit;
   border: 0; background: transparent; font: inherit; cursor: default; -webkit-app-region: no-drag; }
 .tab-cluster-name { box-sizing: border-box; min-width: 20px; max-width: 10em; height: 20px; padding: 0 8px; overflow: hidden; color: var(--cluster-text);
   border-radius: 5px; background: var(--cluster-color); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
@@ -249,7 +258,7 @@ input, select, textarea { font-family: inherit; }
   width: var(--tab-width);
   min-width: var(--tab-min-width);
   max-width: var(--tab-width);
-  height: 28px;
+  height: var(--tab-height);
   padding: 0 5px 0 11px;
   color: var(--app-muted-text);
   border: 0;
@@ -287,15 +296,15 @@ input, select, textarea { font-family: inherit; }
 .new-resource-button {
   display: grid;
   place-items: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
+  flex: 0 0 var(--tab-height);
+  width: var(--tab-height);
+  height: var(--tab-height);
   margin-left: 4px;
   color: var(--app-muted-text);
   border: 0;
   border-radius: 7px;
   background: transparent;
-  padding: 5px;
+  padding: 4px;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
@@ -303,14 +312,14 @@ input, select, textarea { font-family: inherit; }
 .new-resource-button:hover { color: var(--app-text); background: var(--app-hover); }
 /* Drawn inside the button: the scrolling row cuts off what is drawn outside it. */
 .new-resource-button:focus-visible { outline: 1px solid var(--app-accent); outline-offset: -1px; }
-.tab-creation-actions { display: flex; align-items: center; flex: 0 0 auto; height: 28px; -webkit-app-region: no-drag; }
+.tab-creation-actions { display: flex; align-items: center; flex: 0 0 auto; height: var(--tab-height); -webkit-app-region: no-drag; }
 .tab-creation-actions { padding-left: 4px; }
 .editor-action, .viewer-action {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 5px;
+  width: 25px;
+  height: 25px;
+  padding: 4px;
   color: var(--app-muted-text);
   border: 0;
   border-radius: 7px;
@@ -328,9 +337,9 @@ input, select, textarea { font-family: inherit; }
 .mode-toggle {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 5px;
+  width: 25px;
+  height: 25px;
+  padding: 3.5px;
   color: var(--app-muted-text);
   border: 0;
   border-radius: 7px;
@@ -383,14 +392,15 @@ input, select, textarea { font-family: inherit; }
   z-index: 18;
 }
 .project-sidebar[hidden] { display: none; }
-/* The column of views is as wide as the tab strip is tall, so the two bars read as one frame. */
-.project-sidebar.is-collapsed { width: var(--tab-strip-height); }
+/* The column of views is a row of squares. It is wider than a row above a document is tall: a narrow column
+   beside a band that crosses the window carries less weight at the same thickness. */
+.project-sidebar.is-collapsed { width: var(--activity-bar-width); }
 .side-view[hidden], .project-sidebar .panel-resize-handle[hidden] { display: none; }
 .activity-bar {
   display: flex;
   flex-direction: column;
-  flex: 0 0 var(--tab-strip-height);
-  width: var(--tab-strip-height);
+  flex: 0 0 var(--activity-bar-width);
+  width: var(--activity-bar-width);
   border-right: 1px solid var(--app-border);
   background: color-mix(in srgb, var(--app-chrome) 82%, var(--app-canvas));
 }
@@ -398,8 +408,8 @@ input, select, textarea { font-family: inherit; }
   position: relative;
   display: grid;
   place-items: center;
-  width: var(--tab-strip-height);
-  height: var(--tab-strip-height);
+  width: var(--activity-bar-width);
+  height: var(--activity-bar-width);
   padding: 0;
   color: var(--app-subtle-text);
   border: 0;
@@ -432,9 +442,10 @@ input, select, textarea { font-family: inherit; }
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 0 36px;
+  /* As tall as the tab strip beside it. */
+  flex: 0 0 var(--tab-strip-height);
   min-width: 0;
-  height: 36px;
+  height: var(--tab-strip-height);
   padding: 0 7px 0 14px;
   color: var(--app-muted-text);
   font-size: 10px;
@@ -1241,7 +1252,7 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
 /* Every group shows which tab it holds. As in VS Code, a group without focus keeps that tab's background
    and only quiets its title: the hover color is a shade off the strip in light themes (2/255 in Solarized Light). */
 .editor-group:not(.focused) .document-tab[aria-selected="true"] { color: var(--app-muted-text); }
-.group-body { position: absolute; inset: calc(var(--tab-strip-height) + 34px) 0 0; }
+.group-body { position: absolute; inset: calc(var(--tab-strip-height) + var(--location-bar-height)) 0 0; }
 .group-body[data-native-preview-frozen="true"] {
   background-repeat: no-repeat;
   background-position: top left;
@@ -1252,7 +1263,7 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
    must not shrink/wrap them afterward: the extra line can cover the hovered
    button and repeatedly dismiss/recreate its own tooltip. */
 .group-monaco-instance .workbench-hover-container { width: max-content; }
-.group-content { position: absolute; padding-top: calc(var(--tab-strip-height) + 34px); pointer-events: none; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+.group-content { position: absolute; padding-top: calc(var(--tab-strip-height) + var(--location-bar-height)); pointer-events: none; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); overflow: hidden; }
 .group-content > * { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; pointer-events: auto; }
 .group-content > .notice { grid-column: 1; grid-row: 1; }
 .editor-area .group-content > .git-review, .editor-area .group-content > .pdf-surface, .editor-area .group-content > .image-surface, .editor-area .group-content > .video-surface, .editor-area .group-content > .office-surface { grid-column: 1; grid-row: 2; }

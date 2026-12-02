@@ -1,5 +1,5 @@
 import { IMAGE_BACKGROUNDS, IMAGE_TRANSPARENCIES, type ImageBackground, type ImageTransparency } from '../../core/image/image-menu';
-import { AUTO_ZOOMS, type AutoZoom } from '../../core/image/image-zoom';
+import { AUTO_ZOOMS, type AutoZoom, type ImageZoom } from '../../core/image/image-zoom';
 import { slideshowInterval } from '../../core/image/slideshow';
 
 const KEY = 'setdown:image-viewer';
@@ -26,6 +26,15 @@ function restore(): Preferences {
     zoom: AUTO_ZOOMS.find(item => item === value.zoom) ?? 'fit',
     stripWidth: Number.isFinite(width) ? Math.max(STRIP_WIDTHS.least, Math.min(STRIP_WIDTHS.most, width)) : STRIP_WIDTHS.initial,
   };
+}
+/** How each tab last showed a picture: a way of fitting, or an explicit zoom, which is the tab's picture
+ *  percentage. It outlives the viewer, which is gone while the tab shows a page or a folder: the tab's next
+ *  picture is shown the same way (startingZoom). A launch starts without it; a picture then comes back as it was left. */
+const shownAt = new Map<string, ImageZoom>();
+export const lastPictureZoom = (tabId: string): ImageZoom | undefined => shownAt.get(tabId);
+export function rememberPictureZoom(tabId: string, zoom: ImageZoom): void {
+  shownAt.delete(tabId); shownAt.set(tabId, zoom);
+  if (shownAt.size > 2000) shownAt.delete(shownAt.keys().next().value!);
 }
 /** How pictures are shown. One set for every picture tab, remembered between launches like a viewer's settings. */
 export const viewerPreferences = $state(restore());

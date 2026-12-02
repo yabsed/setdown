@@ -56,3 +56,58 @@ test('cursor zoom applies immediately, ignores old acknowledgments and resumes e
     snapshot(4, 200); expect(zoom.factor).toBe(1.75);
   } finally { zoom.dispose(); off(); }
 });
+
+test('a tab that shows another program takes its zoom for it before main answers, and main\'s answer changes nothing', async () => {
+  vi.resetModules();
+  const { installTextZoom, showZoomPrograms, textZoomFactor, onTextZoom } = await import('./text-zoom');
+  const { WorkspaceZoom } = await import('../../main/windows/workspace-zoom');
+  // The real arithmetic of main on the other end, answering only when the test lets it.
+  const main = new WorkspaceZoom();
+  let publish!: (value: ZoomSnapshot) => void;
+  const seen: ZoomSnapshot[] = [];
+  const off = installTextZoom({ onZoomChanged: callback => { publish = callback; return () => {}; },
+    getZoom: async () => main.snapshot } as DesktopPort, value => seen.push(value));
+  const changes = vi.fn(), unsubscribe = onTextZoom(changes);
+  const report = (programs: Record<string, 'image' | 'web' | 'folder' | 'text'>) => {
+    showZoomPrograms(new Map(Object.entries(programs)));
+    return () => { main.context(1, Object.keys(programs), 'a', {}, programs); publish(main.snapshot); };
+  };
+  try {
+    report({ a: 'image', b: 'text' })(); main.changeTab('a', { percent: 60 }); main.changeTab('b', { percent: 150 }); publish(main.snapshot);
+    expect(textZoomFactor('a')).toBe(.6);
+    changes.mockClear(); seen.length = 0;
+    // The tab goes to a page. Before main has heard of it, the tab is at a page's 100 %, and the picture's 60 % is not lost.
+    let answer = report({ a: 'web', b: 'text' });
+    expect(textZoomFactor('a')).toBe(1);
+    expect(changes.mock.calls).toEqual([['a']]);
+    expect(seen.at(-1)?.tabs).toEqual({ a: 100, b: 150 });
+    answer();
+    expect(textZoomFactor('a')).toBe(1);
+    expect(changes.mock.calls).toEqual([['a']]); // Main's answer is what the shell already shows.
+    main.changeTab('a', { percent: 130 }); publish(main.snapshot);
+    // Back to a picture, then a folder, then the page: each at once at its own, the other tab untouched throughout.
+    answer = report({ a: 'image', b: 'text' });
+    expect(textZoomFactor('a')).toBe(.6);
+    answer(); expect(textZoomFactor('a')).toBe(.6);
+    answer = report({ a: 'folder', b: 'text' });
+    expect(textZoomFactor('a')).toBe(1);
+    answer();
+    answer = report({ a: 'web', b: 'text' });
+    expect(textZoomFactor('a')).toBe(1.3);
+    expect(seen.at(-1)?.tabs).toEqual({ a: 130, b: 150 });
+    answer(); expect(textZoomFactor('a')).toBe(1.3);
+    expect(textZoomFactor('b')).toBe(1.5);
+    expect(changes.mock.calls.every(([id]) => id === 'a')).toBe(true);
+    // Two changes of program before main answers the first: the shell shows the last, and main ends there too.
+    const first = report({ a: 'image', b: 'text' }), second = report({ a: 'folder', b: 'text' });
+    expect(textZoomFactor('a')).toBe(1);
+    first(); expect(textZoomFactor('a')).toBe(1);
+    second(); expect(textZoomFactor('a')).toBe(1);
+    expect(main.programPercent('a', 'image')).toBe(60);
+    expect(main.programPercent('a', 'web')).toBe(130);
+    // The same programs again tell nobody.
+    changes.mockClear(); const told = seen.length;
+    showZoomPrograms(new Map([['a', 'folder'], ['b', 'text']]));
+    expect(changes).not.toHaveBeenCalled(); expect(seen.length).toBe(told);
+  } finally { off(); unsubscribe(); }
+});

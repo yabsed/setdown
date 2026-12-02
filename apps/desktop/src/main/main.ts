@@ -337,6 +337,7 @@ else {
       webTheme: () => browsers.webThemes.snapshot().mode === 'app',
       toggleWebTheme: () => { void browsers.webThemes.update({ mode: browsers.webThemes.snapshot().mode === 'app' ? 'original' : 'app' })
         .catch(error => console.error('Could not save web theme settings:', error)); },
+      toggleWebThemeSite: state => { void browsers.toggleThemeSite(state.webContentsId).catch(error => console.error('Could not save web theme settings:', error)); },
       autoSave: () => autoSave.enabled,
       toggleAutoSave: () => {
         autoSave.set(!autoSave.enabled);

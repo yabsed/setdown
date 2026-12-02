@@ -14,6 +14,7 @@
   import ClosePrompt from './shell/ClosePrompt.svelte';
   import BrowserAuthDialog from './browser/BrowserAuthDialog.svelte';
   import BrowserPageDialog from './browser/BrowserPageDialog.svelte';
+  import WebThemeSitesDialog from './browser/WebThemeSitesDialog.svelte';
   import { webPdfPositions } from './browser/web-pdf-positions';
   import { webPdfPort } from './browser/web-pdf-port';
   import { view } from './workspace/workspace-view.svelte';
@@ -149,6 +150,7 @@ import type { AppActions } from './ports/ui-actions';
   <ClosePrompt prompt={view.closePrompt} choose={actions.resolveClosePrompt} />
   <BrowserAuthDialog api={desktop.browser} />
   <BrowserPageDialog api={desktop.browser} />
+  <WebThemeSitesDialog api={desktop.browser} />
 </section>
 
 <style>

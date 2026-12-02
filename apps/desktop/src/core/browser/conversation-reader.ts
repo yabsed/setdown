@@ -26,10 +26,19 @@
  * and Reader showed an answer that was not on the screen. What belongs to a turn is decided by what the
  * page shows, not by names.
  *
+ * Claude (claude.ai) is read by the same ways since 2026-12-02; until then its conversations went to the
+ * article finder, and Reader showed one answer whatever answer the window showed. Its page names what a
+ * turn says, not the turn: the question's text (`[data-testid="user-message"]`) and the answer's body
+ * (`.font-claude-response`; the names kepano/defuddle reads, MIT, src/extractors/claude.ts at 1cac0b0).
+ * It has no heading that says who speaks. Where the names find nothing that the window shows, the
+ * conversation Claude stores is asked as ChatGPT's is, and after that the pieces of the window.
+ *
  * The functions are self-contained DOM code, also serialized into the remote main frame, so they name
  * no module binding (see namu-reader.ts). The page itself is never changed.
  */
-export const CONVERSATION_HOSTS: readonly string[] = ['chatgpt.com'];
+export const CONVERSATION_HOSTS: readonly string[] = ['chatgpt.com', 'claude.ai'];
+/** Whether a path of a conversation host is a conversation's: a shared one, or the reader's own. */
+export const CONVERSATION_PATH = /^\/(?:share|c|g|chat)\//;
 export function isConversationHost(url: string): boolean {
   try { return CONVERSATION_HOSTS.includes(new URL(url).hostname); } catch { return false; }
 }
@@ -54,6 +63,21 @@ export const READER_INLINE = 'data-setdown-inline';
  */
 export function conversationTurns(doc: Document, by?: 'names' | 'headings', within?: HTMLElement | null): HTMLElement[] {
   const named = by === 'headings' ? [] : Array.from(doc.querySelectorAll<HTMLElement>('[data-testid^="conversation-turn-"], [data-conversation-transcript] > [data-message-role]'));
+  if (!named.length && by !== 'headings') {
+    // Claude names what a turn says, not the turn. The turn is the largest element around one such name that
+    // holds no other and no box to type in: what was attached to a question stands beside its text.
+    const said = '[data-testid="user-message"], [data-testid="assistant-message"], .font-claude-response, .font-claude-message';
+    const marks = Array.from(doc.querySelectorAll<HTMLElement>(said)).filter(mark => !mark.parentElement?.closest(said));
+    const held = new Map<Element, number>();
+    for (const mark of marks) for (let node = mark.parentElement; node; node = node.parentElement) held.set(node, (held.get(node) ?? 0) + 1);
+    const typed = 'textarea, input, select, [contenteditable]:not([contenteditable="false"])';
+    for (const mark of marks) {
+      let turn = mark;
+      // One turn alone has no other to stop at: it is what the page names.
+      while (marks.length > 1 && turn.parentElement && turn.parentElement !== doc.body && held.get(turn.parentElement) === 1 && !turn.parentElement.querySelector(typed)) turn = turn.parentElement;
+      named.push(turn);
+    }
+  }
   if (named.length || by === 'names') return named;
   // Markup this code does not know: the headings that say who speaks, hidden from the eye.
   const view = doc.defaultView, scope = within ?? doc.querySelector('main, [role="main"]') ?? doc.body;
@@ -100,13 +124,21 @@ export function conversationTurns(doc: Document, by?: 'names' | 'headings', with
 }
 
 /**
- * Who speaks in turns whose markup does not say: by the heading before each turn that a screen reader gets.
+ * Who speaks in turns whose markup does not say: by the page's names for what a turn says (Claude), or by the
+ * heading before each turn that a screen reader gets.
  * A conversation has two of them, one per speaker, in the reader's language. The assistant's holds its
  * name; where that does not tell them apart, the assistant is the one who says more. Empty where the
  * markup says who speaks, and where the headings are not of two kinds.
  */
 export function conversationSpeakers(turns: readonly HTMLElement[]): Map<Element, string> {
   const roles = new Map<Element, string>(), kinds = new Map<string, HTMLElement[]>();
+  // Claude's names say whose words a turn holds.
+  const asks = '[data-testid="user-message"]', answers = '[data-testid="assistant-message"], .font-claude-response, .font-claude-message';
+  const holds = (turn: HTMLElement, names: string) => turn.matches(names) || !!turn.querySelector(names);
+  if (turns.some(turn => holds(turn, asks) || holds(turn, answers))) {
+    for (const turn of turns) { if (holds(turn, asks)) roles.set(turn, 'user'); else if (holds(turn, answers)) roles.set(turn, 'assistant'); }
+    return roles;
+  }
   for (const turn of turns) {
     if (turn.matches('[data-turn], [data-message-role]') || turn.querySelector('[data-message-author-role]')) return roles;
     const heading = turn.querySelector('h1,h2,h3,h4,h5,h6');
@@ -654,14 +686,15 @@ export function stampFigures(page: Document, copy: Document, exchange: readonly 
 /**
  * The article of the stamped turns, built from the copy: each turn as a section, what the page does not
  * show and its controls removed, layout wrappers unwrapped and text-only wrappers made paragraphs.
- * Position stamps (`data-setdown-block`) stay on the blocks that carry them.
+ * Position stamps (`data-setdown-block`) stay on the blocks that carry them. `assistant` is the host's name
+ * for its assistant, written over an answer that has no heading of its own.
  *
  * Nothing the page shows as text may be lost to a guess about markup. A button is content when it holds
  * blocks (a choice card, a picture that opens) or is all the text of its paragraph or list item (a
  * suggested question). The other buttons and what is marked as decoration are dropped only while they
  * are a small part of the turn; in a turn made of them, they are kept as text.
  */
-export function conversationArticleRoot(doc: Document): HTMLElement | null {
+export function conversationArticleRoot(doc: Document, assistant = 'ChatGPT'): HTMLElement | null {
   const turns = Array.from(doc.querySelectorAll<HTMLElement>('[data-setdown-turn]'));
   if (!turns.length) return null;
   const root = doc.createElement('div');
@@ -702,7 +735,7 @@ export function conversationArticleRoot(doc: Document): HTMLElement | null {
     // A turn found by its text has no such heading of its own.
     if (!said.length && (speaks === 'user' || speaks === 'assistant')) {
       const heading = doc.createElement('h4');
-      heading.textContent = speaks === 'user' ? (korean ? '나의 말:' : 'You said:') : (korean ? 'ChatGPT의 말:' : 'ChatGPT said:');
+      heading.textContent = speaks === 'user' ? (korean ? '나의 말:' : 'You said:') : (korean ? `${assistant}의 말:` : `${assistant} said:`);
       section.prepend(heading);
     }
     // A source named inside a line is a pressable label that opens a list; Reader keeps the name.

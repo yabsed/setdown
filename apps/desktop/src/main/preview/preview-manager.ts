@@ -666,8 +666,8 @@ export class PreviewManager {
   }
 
   registerIpc() {
-    ipcMain.on('workspace:zoom-tabs', (event, ids: unknown, active: unknown, files: unknown) => {
-      if (this.options.stateFor(event.sender.id) && event.senderFrame === event.sender.mainFrame) this.zoom.context(event.sender.id, ids, active, files);
+    ipcMain.on('workspace:zoom-tabs', (event, ids: unknown, active: unknown, files: unknown, programs: unknown) => {
+      if (this.options.stateFor(event.sender.id) && event.senderFrame === event.sender.mainFrame) this.zoom.context(event.sender.id, ids, active, files, programs);
     });
     ipcMain.handle('workspace:initialize-tab-zoom', (event, id: unknown, file: unknown) => {
       if (!this.options.stateFor(event.sender.id) || event.senderFrame !== event.sender.mainFrame

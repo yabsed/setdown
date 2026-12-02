@@ -21,6 +21,8 @@ type MenuContext = {
   theme: () => PreviewThemeId;
   webTheme: () => boolean;
   toggleWebTheme: () => void;
+  /** The site of the web page in front of the window keeps its own colours, or wears the theme again. */
+  toggleWebThemeSite: (state: WindowState) => void;
   autoSave: () => boolean;
   toggleAutoSave: () => boolean;
   markdownWordWrap: () => boolean;
@@ -184,7 +186,11 @@ export function installApplicationMenu(context: MenuContext) {
           })), { type: 'separator' }, {
             id: 'menu-theme-web', label: 'Apply Theme to Web Pages', type: 'checkbox',
             checked: context.webTheme(), click: () => context.toggleWebTheme(),
-          }],
+          }, {
+            // Whether it is checked, and whether there is a site to keep, is told per window when the menu is read (web-theme-menu.ts).
+            id: 'menu-theme-web-site', label: 'Keep Original Colors for This Site', type: 'checkbox', checked: false,
+            click: () => { const current = state(); if (current) context.toggleWebThemeSite(current); },
+          }, { id: 'menu-theme-web-sites', label: 'Sites Keeping Original Colors…', click: () => command('web-theme-sites') }],
         },
         { id: 'menu-markdown-word-wrap', label: 'Markdown Word Wrap', type: 'checkbox', checked: context.markdownWordWrap(),
           click: (item) => { item.checked = context.toggleMarkdownWordWrap(); } },

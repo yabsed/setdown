@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { fixture, evaluatePage } from '../../support/browser/browser-fixture';
 import { THEME_IDS, themeProfile } from '../../../src/core/theme/theme-catalog';
 import { openApplicationMenu } from '../../support/electron/application-menu';
@@ -112,6 +112,123 @@ test('Theme menu toggles web colors live, preserves site exceptions and persists
     expect(await f.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('menu-theme-web')!.checked)).toBe(false);
     await f.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('menu-theme-web')!.click());
     await expect.poll(() => f.page.evaluate(() => window.marktex.browser.themeSettings())).toEqual({ mode: 'app', originalSites: [] });
+    expect(f.errors).toEqual([]);
+  } finally { await f.dispose(); }
+});
+
+test('the Theme menu keeps the site in front in its own colours, and a dialog manages the list of such sites', async () => {
+  const f = await fixture();
+  try {
+    await externalStyles(f);
+    await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/theme`);
+    await expect(f.page.getByRole('tab', { name: /Theme fixture/ })).toBeVisible();
+    await f.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('preview-theme-solarized-light')!.click());
+    const themed = rgb(themeProfile('solarized-light').palette.surface);
+    const background = () => evaluatePage(f.app, f.origin, 'getComputedStyle(document.querySelector("#article")).backgroundColor');
+    await expect.poll(background).toBe(themed);
+    const settings = () => f.page.evaluate(() => window.marktex.browser.themeSettings());
+    /** View › Theme, opened from the menu button: in the layer above a web page, in the window itself otherwise. */
+    const themeMenu = async (): Promise<Page> => {
+      await openApplicationMenu(f.page, 'View');
+      const layers = () => [f.page, ...f.app.windows().filter(layer => layer !== f.page && layer.url().includes('menu-overlay=1'))];
+      let menu: Page | undefined;
+      await expect.poll(async () => {
+        for (const layer of layers()) if (await layer.getByRole('menuitem', { name: /^Theme/ }).isVisible().catch(() => false)) { menu = layer; return true; }
+        return false;
+      }).toBe(true);
+      await menu!.getByRole('menuitem', { name: /^Theme/ }).hover();
+      await expect(menu!.getByRole('menuitemcheckbox', { name: /Apply Theme to Web Pages$/ })).toBeVisible();
+      return menu!;
+    };
+    const keep = (menu: Page) => menu.getByRole('menuitemcheckbox', { name: /Keep Original Colors for This Site$/ });
+    const manage = (menu: Page) => menu.getByRole('menuitem', { name: /Sites Keeping Original Colors…$/ });
+    let dialog = f.page.getByRole('dialog', { name: 'Sites Keeping Original Colors' });
+    /** The names in the list, in its order. */
+    let rows = dialog.getByRole('listitem').locator('span');
+    const address = dialog.getByRole('textbox', { name: 'Site address' });
+    const openList = async () => { await manage(await themeMenu()).click(); await expect(dialog).toBeVisible(); };
+    const done = async () => { await dialog.getByRole('button', { name: 'Done' }).click(); await expect(dialog).toBeHidden(); };
+
+    // The menu holds the switch for the site in front and the way to the list, not the list.
+    let menu = await themeMenu();
+    await expect(keep(menu)).toBeEnabled();
+    await expect(keep(menu)).toHaveAttribute('aria-checked', 'false');
+    // Its rows are shown whole: the submenu grows for them.
+    for (const row of [keep(menu), manage(menu)]) expect(await row.locator('.product-menu-label').evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
+    await expect(menu.getByRole('menuitem', { name: /Clear List/ })).toHaveCount(0);
+    await keep(menu).click();
+    await expect.poll(background).toBe('rgb(255, 255, 255)');
+    expect(await settings()).toEqual({ mode: 'app', originalSites: [f.origin] });
+    menu = await themeMenu();
+    await expect(keep(menu)).toHaveAttribute('aria-checked', 'true');
+    await expect(menu.getByRole('menuitemcheckbox', { name: f.origin })).toHaveCount(0);
+
+    // The list is a dialog of its own. It names the site, and the address field is ready for another.
+    await manage(menu).click();
+    await expect(dialog).toBeVisible();
+    await expect(rows).toHaveText([f.origin]);
+    await expect(address).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+    await dialog.screenshot({ path: test.info().outputPath('theme-sites-dialog.png') });
+    // A row's button takes its site off the list; the page wears the theme again.
+    await dialog.getByRole('button', { name: `Remove ${f.origin}` }).click();
+    await expect(rows).toHaveCount(0);
+    await expect(dialog.getByText('No site keeps its own colors.')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Remove All' })).toBeDisabled();
+    expect(await settings()).toEqual({ mode: 'app', originalSites: [] });
+    await done();
+    await expect.poll(background).toBe(themed);
+
+    // A site is added by its address: any page of it names it, and a host alone is an HTTPS site.
+    await openList();
+    await address.fill('two words');
+    await address.press('Enter');
+    await expect(dialog.getByRole('alert')).toHaveText('Enter a website address, such as example.com.');
+    await expect(rows).toHaveCount(0);
+    await address.fill(`${f.origin}/theme?page=2#top`);
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await address.press('Enter');
+    await expect(rows).toHaveText([f.origin]);
+    await expect(address).toHaveValue('');
+    await address.fill('mail.example.com');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await address.fill('https://mail.example.com/mail/u/0/');
+    await address.press('Enter');
+    await expect(rows).toHaveText([f.origin, 'mail.example.com']);
+    expect(await settings()).toEqual({ mode: 'app', originalSites: [f.origin, 'https://mail.example.com'] });
+    // Escape closes it like Done, and the page in front has lost the theme.
+    await f.page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect.poll(background).toBe('rgb(255, 255, 255)');
+    menu = await themeMenu();
+    await expect(keep(menu)).toHaveAttribute('aria-checked', 'true');
+
+    // One button empties the list.
+    await manage(menu).click();
+    await expect(rows).toHaveCount(2);
+    await dialog.getByRole('button', { name: 'Remove All' }).click();
+    await expect(rows).toHaveCount(0);
+    expect(await settings()).toEqual({ mode: 'app', originalSites: [] });
+    await address.fill(f.origin);
+    await address.press('Enter');
+    await expect(rows).toHaveText([f.origin]);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toBeHidden();
+
+    // The list is kept across a restart. With a document in front there is no site to keep, and the list is still at hand.
+    await f.restart();
+    expect(await settings()).toEqual({ mode: 'app', originalSites: [f.origin] });
+    // The window is a new one, and so is its dialog.
+    dialog = f.page.getByRole('dialog', { name: 'Sites Keeping Original Colors' }); rows = dialog.getByRole('listitem').locator('span');
+    await f.page.getByRole('tab', { name: /notes\.md/ }).click();
+    menu = await themeMenu();
+    await expect(keep(menu)).toBeDisabled();
+    await expect(keep(menu)).toHaveAttribute('aria-checked', 'false');
+    await manage(menu).click();
+    await expect(rows).toHaveText([f.origin]);
+    await dialog.getByRole('button', { name: `Remove ${f.origin}` }).click();
+    await expect.poll(settings).toEqual({ mode: 'app', originalSites: [] });
+    await done();
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });

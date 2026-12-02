@@ -29,10 +29,23 @@ const list = (page: Page) => page.locator('.folder-content:not(.inactive) [data-
 const labels = (page: Page) => list(page).locator('.folder-row .folder-label').allTextContents();
 const selected = (page: Page) => list(page).locator('[role="option"][aria-selected="true"] .folder-label').allTextContents();
 const tabs = (page: Page) => page.locator('.tab-strip .tab-name');
-/** Where the last run of text in the address is: the name of the file or folder itself, which is not a link. */
-const ownName = (page: Page) => bar(page).locator('.location-links').evaluate(element => {
-  const range = document.createRange(); range.selectNodeContents([...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent).at(-1)!);
-  const rect = range.getBoundingClientRect(); return { x: rect.right - 8, y: rect.top + rect.height / 2 };
+/** Where the last name in the address is: the name of the file or folder itself, which is not a link. */
+const own = (page: Page) => bar(page).locator('.location-links .own-name');
+const ownName = (page: Page) => own(page).evaluate(element => {
+  const rect = element.getBoundingClientRect(); return { x: rect.right - 8, y: rect.top + rect.height / 2 };
+});
+/** A point on a letter in the middle of a name, in the half of the letter nearer to its start, and that letter's place in the address. */
+const letterOf = (name: Locator) => name.evaluate(element => {
+  const strip = element.closest('.location-links')!, text = element.firstChild as Text, index = Math.floor(text.length / 2);
+  const letter = document.createRange(); letter.setStart(text, index); letter.setEnd(text, index + 1);
+  const lead = document.createRange(); lead.setStart(strip, 0); lead.setEnd(text, index);
+  const box = letter.getBoundingClientRect();
+  return { x: box.left + box.width * 0.25, y: box.top + box.height / 2, at: lead.toString().length };
+});
+/** What the address field shows: how far its text is scrolled, as the links or as the field being edited. */
+const scrolled = (page: Page) => bar(page).evaluate(element => {
+  const strip = element.querySelector('.location-links'), input = element.querySelector('input')!;
+  return Math.round(strip ? strip.scrollLeft : input.scrollLeft);
 });
 /** The largest difference in any colour channel between two screenshots of one size. */
 const difference = (app: TestApplication, first: Buffer, second: Buffer) => app.evaluate(({ nativeImage }, images) => {
@@ -41,6 +54,12 @@ const difference = (app: TestApplication, first: Buffer, second: Buffer) => app.
   for (let index = 0; index < Math.min(a.length, b.length); index++) worst = Math.max(worst, Math.abs(a[index] - b[index]));
   return worst;
 }, [first.toString('base64'), second.toString('base64')]);
+/** One element as the window draws it. Playwright's own screenshot takes the pointer off the page, and with it the hover. */
+const drawn = async (app: TestApplication, target: Locator) => {
+  const box = (await target.boundingBox())!;
+  return Buffer.from(await app.evaluate(async ({ BrowserWindow }, rect) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(rect)).toPNG().toString('base64'),
+    { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.width), height: Math.ceil(box.height) }), 'base64');
+};
 const menuViews = (app: TestApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children
   .filter(view => view.getVisible() && (view as WebContentsView).webContents.getURL().includes('menu-overlay=1')).length);
 /** Opens a folder name's menu. It opens at the name, in the native menu layer. */
@@ -65,12 +84,29 @@ test('each folder in a file address has a menu that takes the tab to that folder
     const plain = await field.screenshot();
     await field.evaluate(element => { element.classList.add('linked'); element.querySelector<HTMLElement>('.location-links')!.style.visibility = ''; });
     expect(await difference(app, linked, plain)).toBeLessThan(96);
+    // A folder name is text to click for editing, like the rest of the address. Under the pointer its background
+    // fills, which alone says which folder the menu is for: no underline, and no tooltip that covers the address.
+    await expect(link(page, 'alpha')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await link(page, 'alpha').hover();
-    await expect(link(page, 'alpha')).toHaveCSS('text-decoration-line', 'underline');
-    // A folder name is text to click for editing, like the rest of the address; the underline marks whose menu it is.
+    await expect(link(page, 'alpha')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(link(page, 'home')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(link(page, 'alpha')).toHaveCSS('text-decoration-line', 'none');
     await expect(link(page, 'alpha')).toHaveCSS('cursor', 'text');
-    await expect(link(page, 'alpha')).toHaveAttribute('title', alpha);
-    await bar(page).screenshot({ path: test.info().outputPath('hovered-link.png') });
+    expect(await link(page, 'alpha').getAttribute('title')).toBeNull();
+    await writeFile(test.info().outputPath('hovered-link.png'), await drawn(app, bar(page)));
+    // The fill shows against the field in a light theme, a pale one and a dark one whose hover colour is the field's own.
+    for (const theme of ['github-light', 'solarized-light', 'night-owl']) {
+      await app.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(`preview-theme-${id}`)!.click(), theme);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.mouse.move(5, 300);
+      await expect(link(page, 'alpha')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const rest = await drawn(app, link(page, 'alpha'));
+      await link(page, 'alpha').hover();
+      await expect.poll(async () => difference(app, rest, await drawn(app, link(page, 'alpha'))), { message: theme }).toBeGreaterThanOrEqual(16);
+      await writeFile(test.info().outputPath(`hovered-link-${theme}.png`), await drawn(app, bar(page)));
+    }
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('preview-theme-github-light')!.click());
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'github-light');
 
     // Open in the menu takes the tab to the file's folder with the file selected, and the file is one step Back.
     await choose(app, link(page, 'alpha'), 'Open');
@@ -122,9 +158,15 @@ test('a folder link opens a new tab from a middle click, a Ctrl click or its men
     await open('home');
     const menu = app.windows().find(window => window.url().includes('menu-overlay=1'))!;
     await expect(menu.getByRole('menuitem')).toHaveText(['Open', 'Open in New Tab', 'Open to the Side', 'Copy Path']);
+    // While its menu is open the name stays filled, wherever the pointer is; the other names are not.
+    await menu.getByRole('menuitem', { name: 'Copy Path' }).hover();
+    await expect(link(page, 'home')).toHaveClass(/menu-open/);
+    await expect(link(page, 'home')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(link(page, 'alpha')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await menu.screenshot({ path: test.info().outputPath('link-menu.png') });
     await chooseNativeMenu(app, ['Copy Path']);
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(home);
+    await expect(link(page, 'home')).not.toHaveClass(/menu-open/);
     await expect.poll(() => menuViews(app)).toBe(0);
     await expect(page.getByRole('tab', { name: /build\.txt/ })).toHaveAttribute('aria-selected', 'true');
     await open('home'); await chooseNativeMenu(app, ['Open in New Tab']);
@@ -140,36 +182,125 @@ test('a folder link opens a new tab from a middle click, a Ctrl click or its men
   } finally { await disposeApplication(app); await rm(root, { recursive: true, force: true }); }
 });
 
-test('the address is edited by clicking it anywhere, a folder name included', async () => {
+test('the location\'s own name is marked under the pointer like a folder name, and its menu copies its path', async () => {
+  const { root, alpha, file, app, page } = await launch();
+  try {
+    await expect(own(page)).toHaveText('build.txt');
+    // No tooltip covers the address: the field has none. (Until 2026-12-02 this name alone showed no mark, and the field's tooltip.)
+    expect(await address(page).getAttribute('title')).toBeNull();
+    await page.mouse.move(5, 300);
+    await expect(own(page)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const rest = await drawn(app, own(page)), name = await ownName(page);
+    await page.mouse.move(name.x, name.y);
+    await expect(own(page)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(own(page)).toHaveCSS('cursor', 'text');
+    await expect.poll(async () => difference(app, rest, await drawn(app, own(page)))).toBeGreaterThanOrEqual(16);
+    await writeFile(test.info().outputPath('hovered-own-name.png'), await drawn(app, bar(page)));
+    // It is the fill of a folder name, and one name is filled at a time.
+    const fill = await own(page).evaluate(element => getComputedStyle(element).backgroundColor);
+    expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+    await link(page, 'alpha').hover();
+    await expect(link(page, 'alpha')).toHaveCSS('background-color', fill);
+    await expect(own(page)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    // The other button opens a menu of Copy Path alone: the tab is already there, and a file cannot always be
+    // opened a second time. The field is not edited, and the name stays filled while its menu is open.
+    await app.evaluate(({ clipboard }) => clipboard.writeText(''));
+    await page.mouse.click(name.x, name.y, { button: 'right' });
+    await expect.poll(() => menuViews(app)).toBe(1);
+    const rows = (await app.windows().find(window => window.url().includes('menu-overlay=1'))!.getByRole('menuitem').allTextContents()).map(row => row.trim());
+    expect(rows).toEqual(['Copy Path']);
+    await expect(address(page)).not.toBeFocused();
+    await expect(links(page)).not.toHaveCount(0);
+    await page.mouse.move(5, 300);
+    await expect(own(page)).toHaveClass(/menu-open/);
+    await expect(own(page)).toHaveCSS('background-color', fill);
+    await chooseNativeMenu(app, ['Copy Path']);
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(file);
+    await expect.poll(() => menuViews(app)).toBe(0);
+    await expect(own(page)).not.toHaveClass(/menu-open/);
+    await expect(tabs(page)).toHaveText(['build.txt']);
+    await expect(address(page)).toHaveValue(`file://${file}`);
+    // A folder tab's own name has the same menu.
+    await choose(app, link(page, 'alpha'), 'Open');
+    await expect(page.getByRole('tab', { name: /alpha/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(own(page)).toHaveText('alpha');
+    const folder = await ownName(page);
+    await page.mouse.click(folder.x, folder.y, { button: 'right' });
+    await expect.poll(() => menuViews(app)).toBe(1);
+    expect((await app.windows().find(window => window.url().includes('menu-overlay=1'))!.getByRole('menuitem').allTextContents()).map(row => row.trim())).toEqual(['Copy Path']);
+    await chooseNativeMenu(app, ['Copy Path']);
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(alpha);
+    await expect.poll(() => menuViews(app)).toBe(0);
+    await expect(tabs(page)).toHaveText(['alpha']);
+  } finally { await disposeApplication(app); await rm(root, { recursive: true, force: true }); }
+});
+
+test('the address is edited by clicking it anywhere: a name takes the caret where it was pressed, and the text stays where it was', async () => {
   const { root, alpha, file, app, page } = await launch();
   try {
     await expect(links(page)).not.toHaveCount(0);
-    // A click on a folder name goes nowhere. It selects the whole address for editing, as a first click on the field does.
-    const whole = () => address(page).evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
-    for (const name of ['alpha', 'home']) {
-      await link(page, name).click();
+    const whole = `file://${file}`, strip = bar(page).locator('.location-links');
+    const selection = () => address(page).evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
+    const still = async (before: number) => expect(Math.abs(await scrolled(page) - before)).toBeLessThanOrEqual(1);
+    /** A press on a name goes nowhere. The caret stands at the letter pressed; the address is not selected and is not moved. */
+    const pressName = async (name: Locator) => {
+      await expect(name).toBeVisible();
+      const before = await scrolled(page), pressed = await letterOf(name);
+      await page.mouse.click(pressed.x, pressed.y);
       await expect(address(page)).toBeFocused();
-      expect(await whole()).toEqual([0, `file://${file}`.length]);
-      await expect(bar(page).locator('.location-links')).toHaveCount(0);
+      expect(await selection()).toEqual([pressed.at, pressed.at]);
+      await expect(strip).toHaveCount(0);
       await expect(address(page)).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)');
-      await expect(address(page)).toHaveValue(`file://${file}`);
+      await expect(address(page)).toHaveValue(whole);
+      await still(before);
       await expect(tabs(page)).toHaveText(['build.txt']);
-      // A second click places the caret where it lands, and what is typed there edits the address.
-      const box = (await address(page).boundingBox())!;
-      await page.mouse.click(box.x + box.width - 40, box.y + box.height / 2);
-      expect(await whole()).toEqual([`file://${file}`.length, `file://${file}`.length]);
+      // What is typed there edits the address at that letter.
+      await page.keyboard.type('X');
+      await expect(address(page)).toHaveValue(whole.slice(0, pressed.at) + 'X' + whole.slice(pressed.at));
       await address(page).press('Escape');
       await expect(address(page)).not.toBeFocused();
-      await expect(address(page)).toHaveValue(`file://${file}`);
+      await expect(address(page)).toHaveValue(whole);
+      await expect(links(page)).not.toHaveCount(0);
+      await expect.poll(async () => Math.abs(await scrolled(page) - before)).toBeLessThanOrEqual(1);
+    };
+    // An address that fits its field: a folder far from the end, and the location's own name, which is the same text.
+    await pressName(link(page, 'home'));
+    await pressName(own(page));
+    // A field too narrow for the address shows its end. (Until 2026-12-02 a press on a name selected the whole
+    // address and showed it from its start: the name that had been aimed at was no longer under the pointer.)
+    const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(640, 600));
+    await expect.poll(() => strip.evaluate(element => element.scrollWidth > element.clientWidth && element.scrollLeft > 0)).toBe(true);
+    await pressName(link(page, 'alpha'));
+    await pressName(own(page));
+    // A first click anywhere else in the field selects the whole address, and the field still shows what it showed.
+    {
+      const before = await scrolled(page), box = (await address(page).boundingBox())!;
+      expect(before).toBeGreaterThan(0);
+      await page.mouse.click(box.x + 4, box.y + box.height / 2);
+      await expect(address(page)).toBeFocused();
+      expect(await selection()).toEqual([0, whole.length]);
+      await still(before);
+      // A second click places the caret where it lands.
+      await page.mouse.click(box.x + 4, box.y + box.height / 2);
+      const [from, to] = await selection();
+      expect(from).toBe(to);
+      await still(before);
+      await address(page).press('Escape');
       await expect(links(page)).not.toHaveCount(0);
     }
-    // The file's own name is text, as is everything after the address.
-    const name = await ownName(page);
-    await page.mouse.click(name.x, name.y);
-    await expect(address(page)).toBeFocused();
-    expect(await address(page).evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, `file://${file}`.length]);
-    await expect(bar(page).locator('.location-links')).toHaveCount(0);
-    await expect(address(page)).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+    // So does the keyboard's way to the address.
+    {
+      const before = await scrolled(page);
+      await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('menu-location')!.click());
+      await expect(address(page)).toBeFocused();
+      expect(await selection()).toEqual([0, whole.length]);
+      await still(before);
+      await address(page).press('Escape');
+      await expect(links(page)).not.toHaveCount(0);
+    }
+    await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setSize(width, height), size);
+    await expect.poll(() => strip.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     // An edited address still goes where it says, and Escape brings the links back.
     await address(page).fill(alpha); await address(page).press('Enter');
     await expect(page.getByRole('tab', { name: /alpha/ })).toHaveAttribute('aria-selected', 'true');
@@ -196,7 +327,8 @@ test('the address is edited by clicking it anywhere, a folder name included', as
     await expect(page.getByRole('tab', { name: /build\.txt/ })).toHaveAttribute('aria-selected', 'true');
     await expect(address(page)).toHaveValue(`file://${file}`);
     // While the address is edited it clears what was typed and the field keeps the keyboard.
-    await address(page).click(); await address(page).fill('~/Proj');
+    // At the field's edge, beside the names: a name takes the press itself, as the tests above say.
+    await address(page).click({ position: { x: 4, y: 12 } }); await address(page).fill('~/Proj');
     await clear.click();
     await expect(address(page)).toBeFocused();
     await expect(address(page)).toHaveValue('');
@@ -214,7 +346,7 @@ test('an address longer than its field shows its end and scrolls under the wheel
     /** Whether a part of the address is inside what the field shows. */
     const shown = (index: 'first' | 'last') => strip.evaluate((element, index) => {
       const texts = [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent);
-      const range = document.createRange(); range.selectNodeContents(index === 'first' ? texts[0] : texts.at(-1)!);
+      const range = document.createRange(); range.selectNodeContents(index === 'first' ? texts[0] : element.querySelector('.own-name')!);
       const part = range.getBoundingClientRect(), box = element.getBoundingClientRect();
       return part.left >= box.left - 0.5 && part.right <= box.right + 0.5;
     }, index);
@@ -238,6 +370,17 @@ test('an address longer than its field shows its end and scrolls under the wheel
     const name = await ownName(page);
     await page.mouse.click(name.x, name.y);
     await expect(address(page)).toBeFocused();
+    // The wheel scrolls the address while it is being edited as well. (Until 2026-12-02 it scrolled the links
+    // alone, and an address stopped scrolling once the field had the keyboard.)
+    const edited = () => address(page).evaluate((input: HTMLInputElement) => input.scrollLeft);
+    const end = await edited();
+    expect(end).toBeGreaterThan(0);
+    for (let turn = 0; turn < 12 && await edited() > 0; turn++) await page.mouse.wheel(0, -200);
+    expect(await edited()).toBe(0);
+    await page.mouse.wheel(0, 100000);
+    await expect.poll(edited).toBeGreaterThanOrEqual(end - 1);
+    await expect(address(page)).toBeFocused();
+    await expect(address(page)).toHaveValue(`file://${file}`);
     await address(page).press('Escape');
     await bar(page).getByRole('button', { name: 'Clear address', exact: true }).click();
     await expect(address(page)).toBeFocused();
