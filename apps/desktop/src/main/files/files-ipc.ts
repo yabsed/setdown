@@ -65,9 +65,10 @@ export function installFilesIpc(channels: WindowIpc, files: FileBrowserService, 
   channels.handle('files:bookmark', (_state, folder: unknown, present: unknown) => setBookmark(absolute(folder), present === true));
   channels.handle('files:extract', (_state, archive: unknown) => extractArchive(absolute(archive)));
   channels.handle('files:compress', (_state, paths: unknown) => compressFiles(list(paths)));
-  // A folder tab drags files as an OS file drag: an HTML drag cannot hand real
-  // files to web pages or other applications. Electron runs the drag inside
-  // this call, so the reply reaches the renderer when the drag has ended.
+  // The Explorer and folder tabs drag files as an OS file drag: an HTML drag
+  // cannot hand real files to web pages or other applications. Electron runs
+  // the drag inside this call, so the reply reaches the renderer when the drag
+  // has ended.
   const dragIcons = new Map<string, NativeImage>(), dragReleased = new Set<number>();
   // On a Wayland desktop the drag runs in Setdown's own XDND source (x11-file-drag.ts):
   // Chromium's reaches other X11 windows, but no native Wayland application.

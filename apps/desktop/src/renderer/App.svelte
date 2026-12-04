@@ -43,7 +43,7 @@ import type { AppActions } from './ports/ui-actions';
 </script>
 
 <section class="shell" data-surface="empty" data-tabs="false">
-  <ProjectSidebar {actions} languageApi={desktop.language} />
+  <ProjectSidebar {actions} languageApi={desktop.language} files={desktop.files} />
   <div class="editor-area" class:split={view.groups.length > 1}>
   {#if view.recoveryCount && view.tabs.length === 0}
     <div class="notice recovery-notice"><span>{view.recoveryCount} unsaved workspace recovery {view.recoveryCount === 1 ? 'snapshot is' : 'snapshots are'} available.</span><button type="button" onclick={actions.restoreWorkspace}>Review Recovery</button></div>

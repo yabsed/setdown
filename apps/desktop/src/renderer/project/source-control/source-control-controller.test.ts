@@ -376,6 +376,26 @@ test('readers lost while the review is on screen are prepared again at once', as
   assert.equal(project.error, '');
 });
 
+test('a reader lost on screen gives up its place before the next reader of that name is prepared', async () => {
+  const f = fixture(); await f.activate();
+  f.controller.showRendered(); f.controller.layoutDiff(bounds); f.ack();
+  const lost = f.tab.previewId!;
+  assert.deepEqual(f.calls.at(-1), { kind: 'show', id: lost, bounds });
+  // The place on screen at the moment each later preparation is asked for.
+  const places: Array<string | null> = [];
+  const prepare = f.desktop.prepareGitDiffPreview.bind(f.desktop);
+  f.desktop.prepareGitDiffPreview = (id, diff, theme) => {
+    const place = f.calls.filter(call => call.kind === 'show').at(-1);
+    places.push(place?.kind === 'show' ? place.id : null);
+    return prepare(id, diff, theme);
+  };
+  f.controller.previewMessage({ tabId: lost, message: { type: 'marktex:discarded', failure: 'The preview process stopped (crashed).', retry: true } });
+  await flush();
+  assert.deepEqual(places, [null], 'the lost reader no longer holds a place when its successor is prepared');
+  assert.ok(f.tab.previewId);
+  assert.equal(project.error, '');
+});
+
 test('a preparation whose hidden page was taken is repeated without a word', async () => {
   const taken: GitDiffPreviewResult = { revision: 0, url: null, themeId: 'paper', supported: false, interrupted: true };
   const f = fixture(), seen = requests(f, count => count === 1 ? Promise.resolve(taken) : undefined);

@@ -83,7 +83,10 @@ export class ExplorerController {
 
   toggle = async (directoryPath: string): Promise<void> => {
     if (this.expanded.delete(directoryPath)) {
-      if (under(tree.focused, directoryPath)) selectPaths([directoryPath]);
+      // The folder takes over what closing it hides: the focused entry, or selected ones. A folder closed by its
+      // arrow while the selection lies elsewhere hides nothing, and that selection stays.
+      const hidden = (path: string) => path !== directoryPath && under(path, directoryPath);
+      if (hidden(tree.focused) || tree.selection.paths.some(hidden)) selectPaths([directoryPath]);
       return this.render();
     }
     this.expanded.add(directoryPath);

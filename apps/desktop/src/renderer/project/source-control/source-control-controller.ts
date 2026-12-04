@@ -318,6 +318,10 @@ export class SourceControlController {
       if (!shown) this.coldTabs.add(tab);
       if (this.activeTab()?.id === tab.id) {
         this.presentation.cancel(); this.copyPreviewState(tab);
+        // The next readers take the names of the lost ones. The place on screen held under such a name is given
+        // up with them: asked for again by any later layout, it would show the next reader while it is still
+        // being prepared, and a page on screen is not prepared.
+        if (shown) this.options.desktop.showPreview(null, null);
         if (message.retry === false) {
           this.showSource(this.readingState(tab).source);
           this.state.error = `${String(message.failure)} View source or switch to rendered view to retry.`;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openFilesWithSingleClick } from '../../support/project/explorer-clicks';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1052,6 +1053,8 @@ test('the explorer preview tab shows each notebook it opens, and a second pane s
     const file = (name: string) => page.getByRole('treeitem', { name: `${name}.ipynb`, exact: true });
     const visible = page.locator('.notebook-content:not(.inactive)');
     const status = page.getByRole('button', { name: /^Language status: Python/ });
+    // The preview slot is filled by a first click where files open on a single click.
+    await openFilesWithSingleClick(page);
     // One preview slot, reused under one tab: each notebook replaces the last one's content.
     for (const name of ['first', 'second', 'first', 'third', 'second']) {
       await file(name).click();

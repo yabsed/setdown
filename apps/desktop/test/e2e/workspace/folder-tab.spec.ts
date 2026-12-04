@@ -10,6 +10,7 @@ import { chooseNativeMenu } from '../../support/browser/browser-fixture';
 import { clearAddress } from '../../support/browser/location-controls';
 import { pngFixture } from '../../support/media/png-fixture';
 import { THEME_IDS } from '../../../src/core/theme/theme-catalog';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 /** Folder tabs and the in-app chooser run with a temporary HOME and the platform dialog disabled. */
 async function launch(): Promise<{ root: string; home: string; app: TestApplication; page: Page }> {
@@ -284,7 +285,7 @@ test('a folder tab’s menu leaves a website in another group running, and Open 
   try {
     const alpha = await realpath(path.join(home, 'Projects', 'alpha'));
     await page.evaluate(url => window.marktex.openLink(url), `${origin}/`);
-    await expect(page.getByRole('tab', { name: /Live page/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Live page/ })).toBeVisible(FIRST_WEB_PAGE);
     // The folder tab moves to a group of its own, beside the website.
     await page.getByRole('button', { name: 'New folder tab', exact: true }).click();
     const folder = page.locator('.document-tab[aria-selected="true"]').filter({ hasText: 'home' });
@@ -485,7 +486,7 @@ test('with two groups a chooser opens beside the tab in use, and closing it give
     const alpha = path.join(home, 'Projects', 'alpha');
     await writeFile(path.join(alpha, 'later.md'), '# Later\n');
     await page.evaluate(url => window.marktex.openLink(url), `${origin}/`);
-    await expect(page.getByRole('tab', { name: /Live page/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Live page/ })).toBeVisible(FIRST_WEB_PAGE);
     await page.getByRole('button', { name: 'Toggle Folder Tools', exact: true }).click();
     await page.getByRole('button', { name: 'Explorer', exact: true }).click();
     // A second group to the right of the website. Its selected document has a tab after it,

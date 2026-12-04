@@ -10,9 +10,10 @@
   import type { FolderView } from '../../core/workspace/workspace-state';
   import type { FolderMenuCommand, FolderMenuContext } from '../../core/files/folder-menu';
   import { folderCrumbs, formatModified, formatSize, kindLabel, parentFolder, presentFolder, type FolderSort } from '../../core/files/folder-presentation';
-  import { listMarqueeLayout, marqueeCorner, marqueeIndexes, marqueeMode, marqueeScroll, marqueeSelection, marqueeSpan, type MarqueeLayout, type MarqueeMode } from '../../core/files/folder-marquee';
+  import { listMarqueeLayout, type MarqueeLayout } from '../../core/files/folder-marquee';
+  import { createMarqueeDrag } from '../files/marquee-drag';
   import { acceptedPaths, activationAccepts, canAccept, canAcceptSelection, checkName, nameSelection, visibleInPicker, withFilterExtension } from '../../core/files/picker-rules';
-  import { draggedPaths, PROJECT_ENTRIES, selectEntry, topLevelPaths, type ExplorerSelection } from '../project/explorer/explorer-selection';
+  import { selectEntry, topLevelPaths, type ExplorerSelection } from '../project/explorer/explorer-selection';
   import { typeaheadMatch } from '../project/explorer/explorer-presentation';
   import { fileCommandTarget } from '../files/file-command-target';
   import { fileDrag, FILE_DRAG_END } from '../files/file-drag';
@@ -355,10 +356,10 @@
   }
 
   // Rubber band: a press on the background that then moves draws a box and selects what it touches.
-  // An item's icon and name are its handle for a file drag; the rest of a row is background, as in Nautilus and Finder.
-  type Band = { startX: number; startY: number; x: number; y: number; anchorX: number; anchorY: number; mode: MarqueeMode;
-    before: { selection: ExplorerSelection; focusedPath: string }; drawn: boolean; ended: boolean; span: string; frame: number; time: number; carry: number };
-  let band: Band | null = null;
+  // A row or a grid cell is its item from edge to edge and carries the files: a press on it never draws a box.
+  // The background is the strip on either side of the items and the room below them. Nautilus gives every
+  // cell of a row a drag source and keeps 24px beside the rows for the box (nautilus-list-base.c, style.css);
+  // Dolphin's rows do the same with their side padding (kitemlistcontroller.cpp).
   /** The drawn box, in the coordinates of the rows' viewport, and where that viewport lies in the list. */
   let marquee = $state<{ left: number; top: number; width: number; height: number; layerTop: number; layerWidth: number } | null>(null);
   const marqueeLayout = $derived<MarqueeLayout>(grid
@@ -375,89 +376,27 @@
     observer.observe(viewport);
     return () => observer.disconnect();
   });
-  const NOT_BACKGROUND = '.folder-item, .folder-label, .folder-link, .folder-columns, .folder-row.editing, button, input, select';
-  function marqueePress(event: MouseEvent) {
-    marqueeStop();
-    const viewport = rowsViewport();
-    if (event.button !== 0 || !multiple || !viewport || !(event.target instanceof Element) || event.target.closest(NOT_BACKGROUND)) return;
-    const rect = viewport.getBoundingClientRect();
-    // The scrollbar is not background.
-    if (event.clientX >= rect.left + viewport.clientWidth) return;
-    // The press keeps its default: the pointer focuses the list as any click does. What it must not
-    // start is a file drag (see dragStart) or a text selection (the list is `user-select: none`).
-    band = { startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
-      anchorX: Math.max(0, Math.min(viewport.clientWidth, event.clientX - rect.left)), anchorY: Math.max(0, event.clientY - rect.top) + viewport.scrollTop,
-      mode: marqueeMode(event), before: { selection, focusedPath }, drawn: false, ended: false, span: 'unset', frame: 0, time: 0, carry: 0 };
-    window.addEventListener('mousemove', marqueeMove); window.addEventListener('mouseup', marqueeRelease);
-    window.addEventListener('blur', marqueeCancel); window.addEventListener('keydown', marqueeKey, true);
-  }
-  function marqueeMove(event: MouseEvent) {
-    if (!band) return;
-    // A release this window never saw (over a menu, another window) still ends the drag.
-    if (!(event.buttons & 1)) { marqueeRelease(); return; }
-    band.x = event.clientX; band.y = event.clientY;
-    // A press that barely moves is a click: it selects the row under it or clears the selection.
-    if (band.drawn || band.ended || Math.hypot(band.x - band.startX, band.y - band.startY) < 4) return;
-    band.drawn = true; band.time = performance.now();
+  const band = createMarqueeDrag({
+    viewport: rowsViewport,
+    layout: () => marqueeLayout,
+    paths: () => paths,
+    read: () => ({ selection, focused: focusedPath }),
+    write: (next, focus) => { selection = next; focusedPath = focus; },
+    draw: box => {
+      const viewport = rowsViewport();
+      if (!box || !viewport || !listElement) { marquee = null; return; }
+      const next = { ...box, layerTop: viewport.getBoundingClientRect().top - listElement.getBoundingClientRect().top, layerWidth: viewport.clientWidth };
+      if (!marquee || (Object.keys(next) as (keyof typeof next)[]).some(name => marquee![name] !== next[name])) marquee = next;
+    },
     // The press may have focused a row, which scrolls away; the click that would hand the list the keyboard is swallowed.
-    listElement?.focus({ preventScroll: true });
-    marqueeFrame(band.time);
+    begun: () => listElement?.focus({ preventScroll: true }),
+  });
+  const NOT_BACKGROUND = '.folder-row, .folder-cell, .folder-columns, button, input, select';
+  function marqueePress(event: MouseEvent) {
+    band.stop();
+    if (multiple && event.target instanceof Element && !event.target.closest(NOT_BACKGROUND)) band.press(event);
   }
-  /** Runs every frame of a drag: the box also grows while the list scrolls under a still pointer. */
-  function marqueeFrame(now: number) {
-    const viewport = rowsViewport();
-    if (!band || band.ended || !viewport || !listElement) return;
-    const rect = viewport.getBoundingClientRect();
-    band.carry += marqueeScroll(band.y - rect.top, rect.height, now - band.time); band.time = now;
-    const step = Math.trunc(band.carry);
-    if (step) { viewport.scrollTop += step; band.carry -= step; }
-    const scroll = viewport.scrollTop, width = viewport.clientWidth;
-    const x = Math.max(0, Math.min(width, band.x - rect.left)), y = Math.max(0, Math.min(rect.height, band.y - rect.top)) + scroll;
-    const box = { left: Math.min(band.anchorX, x), top: Math.min(band.anchorY, y), right: Math.max(band.anchorX, x), bottom: Math.max(band.anchorY, y) };
-    const next = { left: box.left, top: box.top - scroll, width: box.right - box.left, height: box.bottom - box.top,
-      layerTop: rect.top - listElement.getBoundingClientRect().top, layerWidth: width };
-    if (!marquee || (Object.keys(next) as (keyof typeof next)[]).some(name => marquee![name] !== next[name])) marquee = next;
-    const count = paths.length, columns = marqueeLayout.columns, toward = { down: y >= band.anchorY, right: x >= band.anchorX };
-    const span = marqueeSpan(box, marqueeLayout, count);
-    const touched = span ? `${span.firstLine}:${span.lastLine}:${span.firstColumn}:${span.lastColumn}:${toward.down}:${toward.right}:${count}` : '';
-    if (touched !== band.span) {
-      band.span = touched;
-      const hits = marqueeIndexes(span, columns, count).map(index => paths[index]);
-      // Shift+arrows afterwards extend from where the drag began; the keyboard focus follows the pointer.
-      const from = span ? paths[marqueeCorner(span, columns, count, { down: !toward.down, right: !toward.right })] : '';
-      selection = { paths: marqueeSelection(band.before.selection.paths, hits, band.mode),
-        anchor: from || (band.mode === 'replace' ? '' : band.before.selection.anchor) };
-      if (span) focusedPath = paths[marqueeCorner(span, columns, count, toward)];
-    }
-    band.frame = requestAnimationFrame(marqueeFrame);
-  }
-  function marqueeRelease() {
-    const dragged = band?.drawn;
-    marqueeStop();
-    if (!dragged) return;
-    // The click that ends a drag is not a click on whatever lies under the pointer.
-    const swallow = (event: Event) => { event.stopPropagation(); event.preventDefault(); };
-    window.addEventListener('click', swallow, { capture: true, once: true });
-    setTimeout(() => window.removeEventListener('click', swallow, true));
-  }
-  /** Escape or a lost window gives the selection back. The press stays owned until its release, so that release is not a click. */
-  function marqueeCancel() {
-    if (!band || band.ended) return;
-    if (band.drawn) { selection = band.before.selection; focusedPath = band.before.focusedPath; }
-    band.ended = true; cancelAnimationFrame(band.frame); marquee = null;
-  }
-  function marqueeKey(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !band?.drawn || band.ended) return;
-    event.preventDefault(); event.stopPropagation();
-    marqueeCancel();
-  }
-  function marqueeStop() {
-    if (!band) return;
-    cancelAnimationFrame(band.frame);
-    band = null; marquee = null;
-    window.removeEventListener('mousemove', marqueeMove); window.removeEventListener('mouseup', marqueeRelease);
-    window.removeEventListener('blur', marqueeCancel); window.removeEventListener('keydown', marqueeKey, true);
-  }
+  function marqueeStop() { band.stop(); }
   // A box belongs to the folder it was drawn in, and only a visible folder is drawn in.
   $effect(() => { if (!active) untrack(marqueeStop); });
 
@@ -588,32 +527,30 @@
   function dragStart(event: DragEvent, entry: FolderEntry) {
     // Always an OS file drag (file-drag.ts): web pages and other applications receive the files themselves.
     event.preventDefault();
-    // A press beside the name draws a selection box (marqueePress): only the icon and the name carry the file.
-    if (busy || band) return;
+    if (busy) return;
+    // A press on a selected item keeps the selection until its release, so the whole selection is carried;
+    // a press on another item carries that one alone.
     if (!selected.has(entry.path)) select(entry.path);
     const documents = selectedEntries.filter(item => item.kind === 'document').map(item => item.path);
     void fileDrag.start(desktop.files, topLevelPaths(selection.paths), documents).catch(failure => { error = message(failure); });
   }
   function dragOver(event: DragEvent, target: string) {
     const data = event.dataTransfer;
-    if (busy || !data?.types.some(type => type === 'Files' || type === PROJECT_ENTRIES)) return;
-    const own = fileDrag.owns(event), files = data.types.includes('Files') && !data.types.includes(PROJECT_ENTRIES);
+    if (busy || !data?.types.includes('Files')) return;
+    const own = fileDrag.owns(event);
     const invalid = own && fileDrag.paths.some(path => target === path || target.startsWith(`${path}/`) || target.startsWith(`${path}\\`));
     event.preventDefault(); event.stopPropagation();
     // Naming an action the source does not offer refuses the drop, and an OS drag
     // may not offer "move" (Setdown's own offers copy and link). That only limits
     // the cursor: what happens to the files is decided at the drop.
-    const copy = copying(event), offers = (action: RegExp) => !files || action.test(data.effectAllowed);
+    const copy = copying(event), offers = (action: RegExp) => action.test(data.effectAllowed);
     const copyable = offers(/copy|all|uninitialized/i), movable = offers(/move|all/i);
     data.dropEffect = invalid ? 'none' : (copy || !movable) && copyable ? 'copy' : movable ? 'move' : 'link';
     dropTarget = invalid ? '' : target;
-    dropHint = invalid ? '' : `${copy ? 'Copy' : files && !own ? 'Drop' : 'Move'} into “${folderName(target)}”${copy ? '' : ` · hold ${/Mac/i.test(navigator.platform) ? 'Option' : 'Ctrl'} to copy`}`;
+    dropHint = invalid ? '' : `${copy ? 'Copy' : own ? 'Move' : 'Drop'} into “${folderName(target)}”${copy ? '' : ` · hold ${/Mac/i.test(navigator.platform) ? 'Option' : 'Ctrl'} to copy`}`;
   }
   async function drop(event: DragEvent, target: string) {
-    const data = event.dataTransfer;
-    const files = !!data?.types.includes('Files') && !data.types.includes(PROJECT_ENTRIES);
-    const sources = files ? actions.pathsForDroppedFiles([...data?.files ?? []])
-      : draggedPaths(data, PROJECT_ENTRIES, 'application/x-setdown-project-entry');
+    const sources = actions.pathsForDroppedFiles([...event.dataTransfer?.files ?? []]);
     const copy = copying(event), move = event.shiftKey;
     clearDrop();
     if (busy || !sources.length) return;
@@ -621,7 +558,7 @@
     // Setdown's own drags move (Ctrl copies). Files from another application follow
     // the desktop convention, which main decides from the volumes involved.
     let kind: ExplorerTransfer['kind'];
-    if (!files || fileDrag.dropped(sources)) kind = copy ? 'copy' : 'move';
+    if (fileDrag.dropped(sources)) kind = copy ? 'copy' : 'move';
     else if (copy) kind = 'import';
     else if (move) kind = 'move';
     else {
@@ -988,7 +925,7 @@
   .folder-row.drop-target, .folder-cell.drop-target { box-shadow: inset 0 0 0 1px var(--app-accent); }
   .folder-row.cut, .folder-row.hidden-entry, .folder-cell.cut, .folder-cell.hidden-entry { opacity: .55; }
   .folder-name, .folder-item { display: flex; align-items: center; gap: 8px; min-width: 0; height: 100%; }
-  /* The icon and the name are the item; a rename field takes the rest of the column. */
+  /* A rename field takes the rest of the name column. */
   .folder-item.editing { flex: 1; }
   .folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .folder-link { color: var(--app-muted-text); font-size: .85em; }

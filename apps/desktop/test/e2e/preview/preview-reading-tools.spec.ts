@@ -66,7 +66,7 @@ test('uses the rendered document for TOC, search, and Crossnote themes', async (
     // There is no title bar: the Setdown button and one menu button sit on the window's top-left.
     await expect(window.locator('.product-titlebar')).toHaveCount(0);
     await expect(window.locator('.product-identity')).toHaveText('Setdown');
-    await expect(window.locator('.tab-strip > .application-menu button')).toHaveCount(1);
+    await expect(window.locator('.tab-strip .tab-row > .application-menu button')).toHaveCount(1);
     expect(await application.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]?.isMenuBarVisible())).toBe(false);
     await openApplicationMenu(window, 'View');

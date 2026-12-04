@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture, evaluatePage } from '../../support/browser/browser-fixture';
 import { nativeInput } from '../../support/electron/native-input';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 test('a recent-folder refresh cannot move the pressed menu item before mouse release', async () => {
   const f = await fixture(false);
@@ -56,7 +57,7 @@ test('recent folder native clicks keep the active website and Browser library', 
     await f.page.getByRole('button', { name: 'Browser', exact: true }).click();
     await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/first`);
     const tab = f.page.getByRole('tab', { name: /Research page/ });
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(tab).toHaveAttribute('aria-selected', 'true', FIRST_WEB_PAGE);
     const tabId = await tab.getAttribute('data-tab-id');
     const contentsId = await f.app.evaluate(({ webContents }, origin) =>
       webContents.getAllWebContents().find(wc => wc.getURL() === `${origin}/first`)!.id, f.origin);
@@ -153,7 +154,7 @@ test('Reload retains the current folder and live pages; restarting keeps only fo
     await f.page.locator('.empty-folder').click();
     await expect(f.page.getByRole('button', { name: 'Workspace folder', exact: true })).toHaveAttribute('title', f.root);
     await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/first`);
-    await expect(f.page.getByRole('tab', { name: /Research page/ })).toBeVisible();
+    await expect(f.page.getByRole('tab', { name: /Research page/ })).toBeVisible(FIRST_WEB_PAGE);
     await evaluatePage(f.app, f.origin, 'document.querySelector("#draft").value="LIVE_AFTER_RELOAD";true');
     const contentsId = await f.app.evaluate(({ webContents }, origin) => webContents.getAllWebContents().find(wc => wc.getURL() === `${origin}/first`)!.id, f.origin);
     await f.page.reload();

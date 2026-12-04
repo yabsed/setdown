@@ -1,10 +1,10 @@
 import type { DragLabel, FilesApi } from '../../protocol/files';
 
 /**
- * A folder tab drags its files as an OS file drag, not an HTML drag: only that
- * hands real files to a web page, the desktop or another application. The OS
- * payload is just `Files`, so targets in this window recognize their own drag,
- * and keep its move/open meaning, through this record.
+ * The Explorer and folder tabs drag their files as an OS file drag, not an HTML
+ * drag: only that hands real files to a web page, the desktop or another
+ * application. The OS payload is just `Files`, so targets in this window
+ * recognize their own drag, and keep its move/open meaning, through this record.
  */
 const record = { paths: [] as string[], documents: [] as string[], serial: 0 };
 
@@ -54,7 +54,15 @@ export const fileDrag = {
     record.paths = paths; record.documents = documents;
     // Once the OS drag holds the pointer this window sees no mouseup. Seeing one
     // means the button went up before the drag began, so it must not begin.
-    const released = () => files.cancelDrag();
+    // Setdown's own X11 source holds nothing: there the window sees the release of
+    // every drag, and after it a click on whatever holds both ends of the gesture
+    // (the row itself, or the list behind two rows). The end of a drag is no click.
+    const released = () => {
+      files.cancelDrag();
+      const swallow = (event: Event) => { event.stopPropagation(); event.preventDefault(); };
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallow, true));
+    };
     // Chromium's drag loop takes Escape itself. Setdown's own X11 source (a Wayland
     // desktop) grabs nothing, so this window still has the keyboard and says so.
     const abandoned = (event: KeyboardEvent) => { if (event.key === 'Escape') files.cancelDrag(true); };

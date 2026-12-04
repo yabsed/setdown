@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { disposeApplication, electron, focusApplication, type TestApplication } from '../../support/electron/electron-app';
 import { nativeInput } from '../../support/electron/native-input';
+import { carryFile, releaseFile, screenPoint as windowPoint } from '../../support/electron/native-file-drag';
 import { clearAddress } from '../../support/browser/location-controls';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 /**
  * Folder-tab drags are OS file drags, so these specs use real pointer input:
@@ -34,32 +36,14 @@ const row = (page: Page, name: string) => list(page).locator('.folder-row').filt
 const labels = (page: Page) => list(page).locator('.folder-row .folder-label').allTextContents();
 const status = (page: Page) => page.locator('.folder-content:not(.inactive) .folder-status');
 
-async function screenPoint(fixture: Fixture, point: { x: number; y: number }) {
-  const owner = await fixture.app.browserWindow(fixture.page);
-  return owner.evaluate((window, point) => {
-    const bounds = window.getContentBounds(), zoom = window.webContents.getZoomFactor();
-    return { x: bounds.x + point.x * zoom, y: bounds.y + point.y * zoom };
-  }, point);
-}
+const screenPoint = (fixture: Fixture, point: { x: number; y: number }) => windowPoint(fixture.app, fixture.page, point);
 const center = async (locator: Locator) => { const box = (await locator.boundingBox())!; return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
-/** Press on a row and carry it to a screen position; the caller asserts the hover feedback, then releases. */
-async function carry(fixture: Fixture, name: string, to: { x: number; y: number }) {
+/** Press on a row (70px in, or `at` pixels from its left edge) and carry it to a screen position; the caller asserts the hover feedback, then releases. */
+async function carry(fixture: Fixture, name: string, to: { x: number; y: number }, at = 70) {
   const box = (await row(fixture.page, name).boundingBox())!;
-  const from = await screenPoint(fixture, { x: box.x + 70, y: box.y + box.height / 2 });
-  await nativeInput({ pointer: [from], button: 'down' });
-  await nativeInput({ pointer: [{ x: from.x + 10, y: from.y + 6 }, { x: from.x + 22, y: from.y + 14 },
-    { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, { x: to.x - 4, y: to.y - 3 }, to] });
-  return to;
+  return carryFile(await screenPoint(fixture, { x: box.x + at, y: box.y + box.height / 2 }), to);
 }
-/**
- * An X11 drag source drops with the answer to its previous pointer position.
- * A hand keeps producing positions over the target; do the same once the
- * target has shown that it accepts, then let go.
- */
-async function release(over: { x: number; y: number }) {
-  await nativeInput({ pointer: [{ x: over.x + 2, y: over.y + 1 }, { x: over.x + 1, y: over.y }, over] });
-  await nativeInput({ button: 'up' });
-}
+const release = releaseFile;
 
 test('a folder tab drags files into folders, onto a web page as real files, and onto a tab strip', async () => {
   test.setTimeout(120_000);
@@ -110,7 +94,7 @@ test('a folder tab drags files into folders, onto a web page as real files, and 
     await row(page, 'sub').dblclick();
     await expect.poll(() => labels(page)).toEqual(['alpha.md', 'data.bin']);
     await page.evaluate(url => window.marktex.openLink(url), `http://127.0.0.1:${(server.address() as { port: number }).port}/`);
-    await expect(page.getByRole('tab', { name: /Drop page/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: /Drop page/ })).toHaveAttribute('aria-selected', 'true', FIRST_WEB_PAGE);
     const transfer = await page.evaluateHandle(() => new DataTransfer());
     await page.getByRole('tab', { name: /^sub/ }).dispatchEvent('dragstart', { dataTransfer: transfer });
     const body = (await page.locator('.group-body').first().boundingBox())!;
@@ -122,11 +106,14 @@ test('a folder tab drags files into folders, onto a web page as real files, and 
     await expect.poll(() => labels(page)).toEqual(['alpha.md', 'data.bin']);
 
     // The page receives the files themselves, including a document that could also open as a tab.
+    // A row carries the whole selection from any part of it: this press is far beside the name, in the Kind column.
     const title = () => app.evaluate(({ webContents }) => webContents.getAllWebContents()
       .find(contents => contents.getURL().startsWith('http://127.0.0.1'))?.getTitle());
     await row(page, 'alpha.md').click();
     await row(page, 'data.bin').click({ modifiers: ['Control'] });
-    over = await carry(fixture, 'data.bin', await screenPoint(fixture, await center(page.locator('.group-body').first())));
+    const kind = (await row(page, 'data.bin').boundingBox())!.width - 40;
+    expect(kind).toBeGreaterThan((await row(page, 'data.bin').locator('.folder-label').boundingBox())!.width + 120);
+    over = await carry(fixture, 'data.bin', await screenPoint(fixture, await center(page.locator('.group-body').first())), kind);
     await expect.poll(() => hovered).toBe(true);
     await release(over);
     await expect.poll(title).toBe('dropped alpha.md=# Alpha,data.bin=binary');
@@ -281,7 +268,7 @@ test('a folder tab outside the workspace copies its files into the Explorer fold
 const selectedNames = (page: Page) => list(page).locator('[role="option"][aria-selected="true"] .folder-label').allTextContents();
 const marquee = (page: Page) => list(page).locator('.folder-marquee');
 
-test('dragging on the background, or on a row beside its name, draws a box that selects what it touches', async () => {
+test('dragging on the background draws a box that selects what it touches, and a row carries its file from any part of it', async () => {
   test.setTimeout(120_000);
   const names = ['alpha.md', 'beta.md', 'delta.md', 'gamma.md'];
   const fixture = await launch(async home => {
@@ -317,24 +304,17 @@ test('dragging on the background, or on a row beside its name, draws a box that 
     await page.keyboard.press('Shift+ArrowUp');
     await expect.poll(() => selectedNames(page)).toEqual(names);
 
-    // The rest of a row is background too: a drag from the Kind column of "alpha.md" selects, and carries no file.
-    const beside = { x: Math.round(area.x + area.width - 60), y: Math.round(await middle('alpha.md')) };
-    await nativeInput({ pointer: [await screenPoint(fixture, beside)], button: 'down' });
-    await nativeInput({ pointer: [await screenPoint(fixture, { x: beside.x - 12, y: beside.y + 10 }), await screenPoint(fixture, { x: beside.x - 200, y: await middle('delta.md') })] });
-    await expect(marquee(page)).toBeVisible();
-    await expect.poll(() => selectedNames(page)).toEqual(['alpha.md', 'beta.md', 'delta.md']);
-    await expect(status(page)).not.toContainText('Move into');
-    await nativeInput({ button: 'up' });
-    await expect(marquee(page)).toHaveCount(0);
-    expect(await selectedNames(page)).toEqual(['alpha.md', 'beta.md', 'delta.md']);
-    expect((await readdir(home)).filter(name => !name.startsWith('.')).sort()).toEqual([...names, 'sub']);
-    // Without a drag the same press is a click on the row.
-    await nativeInput({ click: await screenPoint(fixture, { x: beside.x, y: await middle('gamma.md') }) });
-    await expect.poll(() => selectedNames(page)).toEqual(['gamma.md']);
-    // The name is still the handle that carries the file.
-    const over = await carry(fixture, 'gamma.md', await screenPoint(fixture, await center(row(page, 'sub'))));
+    // A row is its item from edge to edge, as in a file manager: a press on it never draws a box.
+    // Without a drag, a press in the Kind column far beside the name is a click on the row.
+    const beside = gamma.width - 40;
+    expect(beside).toBeGreaterThan((await row(page, 'gamma.md').locator('.folder-label').boundingBox())!.width + 120);
+    await nativeInput({ click: await screenPoint(fixture, { x: gamma.x + beside, y: await middle('delta.md') }) });
+    await expect.poll(() => selectedNames(page)).toEqual(['delta.md']);
+    // With a drag, such a press carries the file: the pressed row alone, because it was not part of the selection.
+    const over = await carry(fixture, 'gamma.md', await screenPoint(fixture, await center(row(page, 'sub'))), beside);
     await expect(status(page)).toContainText('Move into “sub”');
     await expect(marquee(page)).toHaveCount(0);
+    expect(await selectedNames(page)).toEqual(['gamma.md']);
     await release(over);
     await expect.poll(() => readdir(path.join(home, 'sub'))).toEqual(['gamma.md']);
     await expect.poll(() => labels(page)).toEqual(['sub', 'alpha.md', 'beta.md', 'delta.md']);
@@ -370,6 +350,19 @@ test('dragging on the background, or on a row beside its name, draws a box that 
     await expect(marquee(page)).toBeVisible();
     await expect.poll(() => selectedNames(page)).toEqual([]);
     await page.mouse.up();
+
+    // Grid: a cell is its item up to its edge. A press in the padding around the thumbnail carries the file too.
+    await page.keyboard.press('Control+2');
+    const cell = (name: string) => list(page).locator('.folder-cell').filter({ has: page.locator('.folder-label', { hasText: new RegExp(`^${name.replace('.', '\\.')}$`) }) });
+    await expect(cell('alpha.md')).toBeVisible();
+    const corner = (await cell('alpha.md').boundingBox())!;
+    const overCell = await carryFile(await screenPoint(fixture, { x: corner.x + 3, y: corner.y + 3 }), await screenPoint(fixture, await center(cell('sub'))));
+    await expect(status(page)).toContainText('Move into “sub”');
+    await expect(cell('sub')).toHaveClass(/drop-target/);
+    await expect(marquee(page)).toHaveCount(0);
+    await release(overCell);
+    await expect.poll(async () => (await readdir(path.join(home, 'sub'))).sort()).toEqual(['alpha.md', 'gamma.md']);
+    await expect(cell('alpha.md')).toHaveCount(0);
     expect(fixture.errors).toEqual([]);
   } finally {
     await nativeInput({ button: 'up' }).catch(() => {});
@@ -390,11 +383,11 @@ test('a box scrolls a folder longer than the pane to reach its rows, and selects
     await expect(row(page, 'file-00.txt')).toBeVisible();
     await expect(status(page)).toContainText('80 items');
     const area = (await list(page).boundingBox())!;
-    // Every row is under a name here: the only background is the rows themselves.
+    // The rows fill the pane here: the margin beside them is the only background in sight.
     const third = (await row(page, 'file-02.txt').boundingBox())!;
-    const start = { x: Math.round(area.x + area.width - 60), y: Math.round(third.y + third.height / 2) };
+    const start = { x: Math.round(third.x - 10), y: Math.round(third.y + third.height / 2) };
     await page.mouse.move(start.x, start.y); await page.mouse.down();
-    await page.mouse.move(start.x - 40, area.y + area.height + 30, { steps: 5 });
+    await page.mouse.move(start.x + 40, area.y + area.height + 30, { steps: 5 });
     await expect(marquee(page)).toBeVisible();
     // Held below the list, the pointer keeps the list scrolling to its end.
     await expect.poll(async () => { const top = await scrollTop(); return top > 0 && top === await scroller.evaluate(element => element.scrollHeight - element.clientHeight); }, { timeout: 15_000 }).toBe(true);
@@ -403,14 +396,14 @@ test('a box scrolls a folder longer than the pane to reach its rows, and selects
     // The box is anchored to the row it began on, which has scrolled out of view above.
     expect((await marquee(page).boundingBox())!.y).toBeLessThanOrEqual((await scroller.boundingBox())!.y);
     // Back up at the top edge the list scrolls the other way and the box shrinks to its first rows.
-    await page.mouse.move(start.x - 40, (await scroller.boundingBox())!.y - 30, { steps: 5 });
+    await page.mouse.move(start.x + 40, (await scroller.boundingBox())!.y - 30, { steps: 5 });
     await expect.poll(scrollTop, { timeout: 15_000 }).toBe(0);
     await expect(status(page)).toContainText('3 selected');
     await page.mouse.up();
     await expect(marquee(page)).toHaveCount(0);
     expect(await selectedNames(page)).toEqual(['file-00.txt', 'file-01.txt', 'file-02.txt']);
 
-    // The rows fill the pane, so the margin on either side of them is the background in sight:
+    // The margin on either side of the rows is that background:
     // a click there is a click on the background, and a drag from there draws a box.
     const pane = (await scroller.boundingBox())!, width = await scroller.evaluate(element => element.clientWidth);
     const second = (await row(page, 'file-01.txt').boundingBox())!, fifth = (await row(page, 'file-04.txt').boundingBox())!;
@@ -435,7 +428,7 @@ test('a box scrolls a folder longer than the pane to reach its rows, and selects
       expect(Math.abs(over.x + over.width - under.x - under.width), heading).toBeLessThanOrEqual(1);
     }
 
-    // Grid: the padding around a thumbnail is background, and a cell is taken once the box reaches its content.
+    // Grid: a cell is its item, so a box starts in the margin beside the cells, and a cell is taken once the box reaches its content.
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+2');
     const cell = (name: string) => list(page).locator('.folder-cell').filter({ has: page.locator('.folder-label', { hasText: new RegExp(`^${name.replace('.', '\\.')}$`) }) });
@@ -445,8 +438,8 @@ test('a box scrolls a folder longer than the pane to reach its rows, and selects
     const first = (await cell('file-00.txt').boundingBox())!, below = (await cell(names[columns + 1]).boundingBox())!;
     // The cells keep the same margin from the edge of the pane as the rows do.
     expect(first.x - pane.x).toBeGreaterThanOrEqual(second.x - pane.x - 1);
-    await page.mouse.move(first.x + 2, first.y + first.height / 2); await page.mouse.down();
-    await page.mouse.move(first.x + 5, first.y + first.height / 2 + 6, { steps: 2 });
+    await page.mouse.move(first.x - 8, first.y + first.height / 2); await page.mouse.down();
+    await page.mouse.move(first.x + 4, first.y + first.height / 2 + 6, { steps: 2 });
     await expect(marquee(page)).toBeVisible();
     await expect.poll(() => selectedNames(page)).toEqual([]);
     await page.mouse.move(below.x + below.width / 2, below.y + below.height / 2, { steps: 4 });

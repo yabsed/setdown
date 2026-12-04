@@ -903,10 +903,17 @@ web/terminal transfers between overlapping windows.
 
 ## Preview tabs
 
-VS Code's editor-group preview policy applies to document tabs. Explorer single
-clicks open one replaceable preview per group; double-clicks (file or tab), middle
-clicks on files, Enter, explicit Open, native/external opens and new files keep
-their tabs. Preview labels are italic. Reopening an existing pinned document never
+The Explorer follows a file manager's click policy (Nautilus `click-policy`,
+Dolphin's "Open files and folders"). By default one click selects a file and opens
+nothing; a double click, a middle click, Enter and explicit Open open it in a tab
+that stays. "Open Files with a Single Click" in the Explorer's More Actions menu
+chooses the other policy, kept across launches (`explorerClicks` in
+`explorer-tree-state.svelte.ts`): there the first click shows the file in one
+replaceable preview per group, VS Code's editor-group preview policy, while
+double-clicks (file or tab), middle clicks on files, Enter, explicit Open,
+native/external opens and new files keep their tabs. A folder opens and closes on
+one click under either policy; its arrow does so without changing the selection.
+Preview labels are italic. Reopening an existing pinned document never
 demotes it. Editing ordinary or shared Working Tree text pins the document; Save
 and Undo do not make it replaceable again. Dragging/moving a preview also pins it.
 
@@ -918,17 +925,20 @@ way to the requested one. Failed reads preserve the current tab; superseded
 project-file reads cannot override a newer open request. These rules do not change
 the preparation, focus, revision or visual guarantees above.
 
-`editor-groups.test.ts`, `text-workspace.test.ts` and `preview-tabs.spec.ts` cover
-replacement, promotion, resource release, saved edits, independent groups and
-explicit opens. They are included in the focused gate; ordinary and Git review
+`editor-groups.test.ts`, `text-workspace.test.ts` and `preview-tabs.spec.ts` (which
+first chooses single-click opening) cover replacement, promotion, resource
+release, saved edits, independent groups and explicit opens.
+`explorer-selection.spec.ts` covers the default policy and the switch between the
+two. They are included in the focused gate; ordinary and Git review
 latency retain the same 48-bucket comparison.
 
 ## What the side panel opens
 
 What the side panel opens goes to the focused group and takes command focus, as
 in VS Code and as every other command does. This holds with one group or several,
-and for every view of the panel: Explorer opens (click, double click, Enter,
-Open, "Reveal in Folder Tab", "Open in Terminal"), Search results, Source Control
+and for every view of the panel: Explorer opens (double click, Enter, Open,
+a click where files open on a single click, "Reveal in Folder Tab", "Open in
+Terminal"), Search results, Source Control
 changes and history entries, the Browser panel's new tab, bookmarks, history and
 a download's "Reveal in folder tab", and new and listed Terminal sessions. The group
 that is clicked into is the one the next item
@@ -959,21 +969,53 @@ the Side".
 
 ## Explorer selection and tab-strip drops
 
-Explorer file drags must release the shared workspace input shield on drag end,
-including cancellation and rejected/outside drops. These drags have no tab
-transfer token or tab-chrome completion callback. `workspace/input-regressions.spec.ts`
+Explorer rows drag as OS file drags, exactly as folder-tab rows do (see
+[File manager tabs](#file-manager-tabs-and-the-in-app-file-chooser) below; `renderer/files/file-drag.ts`): an HTML drag
+with Setdown's own types gave a web page in a web tab, another application or the
+desktop no files at all. A row carries the whole selection when it is pressed on a
+selected row, and itself alone otherwise. In this window the drag keeps its
+Explorer meaning through the drag record: onto a tree folder (or the indentation
+beside a row, which stands for that row's folder) it moves, Ctrl copies; onto a
+tab strip or a shell-drawn editor it places its documents like a tab. A native
+view takes such a drop itself, because main cannot capture native views while it
+runs the drag and a web page must receive the files: a web page gets the files,
+and a Markdown preview hands them back (`marktex:folder-drop`), where this
+window's own drag opens its documents in that preview's group after the tab
+shown there (`openOwnFiles` in `tab-drag.ts`) and a folder carried along never
+becomes the project folder. Split guides therefore appear over shell-drawn
+surfaces and tab strips, not over a native preview. These drags take no input
+shield, have no tab transfer token and no tab-chrome completion callback; their
+guide is released when main reports the end of the drag (`FILE_DRAG_END`),
+including cancellation and rejected/outside drops. Where Setdown runs the drag
+itself (a Wayland desktop) the window still sees the release of every drag; the
+click that follows it is swallowed, so it neither clears nor changes the
+selection and opens nothing. `workspace/input-regressions.spec.ts`
 uses native pointer input to cancel/reject them, then verifies tab selection and
 wheel scrolling without a corrective focus click.
 
-Explorer selection follows the [VS Code multi-selection model](https://code.visualstudio.com/docs/editing/getting-started/userinterface):
-Ctrl/Cmd toggles entries, Shift selects a visible range, Ctrl/Cmd+A selects visible
-entries, and modifier clicks do not replace the editor preview. Keyboard range
+Explorer selection follows a file manager, with the
+[VS Code multi-selection model](https://code.visualstudio.com/docs/editing/getting-started/userinterface)
+for modifiers: a click selects one entry, Ctrl/Cmd toggles entries, Shift selects a
+visible range, Ctrl/Cmd+A selects visible entries, and no selecting click opens a
+file or replaces the editor preview. A row begins at its icon and is its item from
+there to the right edge; the indentation to its left belongs to the tree, at every
+depth, and a folder's arrow stands in it. A press on that indentation, on an arrow
+or in the room below the rows that then moves draws a selection box
+(`renderer/files/marquee-drag.ts`, shared with folder tabs; arithmetic in
+`core/files/folder-marquee.ts`): it selects the rows it touches, Shift adds them,
+Ctrl toggles them, Escape gives the selection back, the tree scrolls while the
+pointer is held at an edge, and the release is not a click. A click there without
+a drag clears the selection. A press on a row never draws a box. Keyboard range
 selection and selected-item context menus operate on that same selection.
 A selected folder carries its selected descendants exactly once. Batch moves
 preflight paths and name conflicts before moving; unexpected disk failures report
 completed moves so live document paths and saved reading positions can follow.
 `explorer-selection.spec.ts` and selection/service unit tests cover the real
-multi-item drag, conflicts, pinned batch opens, and unsaved text after moving.
+multi-item drag, conflicts, pinned batch opens, unsaved text after moving, the
+click policy, the selection box, a web page receiving the dragged files, a drop
+on a native preview of another group and a split drop on a shell-drawn editor.
+`test/wayland/folder-drag.spec.ts` repeats the web-page drop on the Wayland
+desktop path for the Explorer and a folder tab.
 
 Like [Chrome tab movement](https://support.google.com/chrome/answer/2391819), tab
 strips accept drops over tabs, padding, and unused space, with an insertion marker
@@ -988,7 +1030,7 @@ A source drag keeps its native captures until drop/end/cancel: a null
 `dragleave.relatedTarget` can also denote a native child-surface boundary inside
 the window and must not restore native views over a pending split drop. Incoming
 drags still release a destination window's captures when leaving it.
-`editor-groups.spec.ts` checks real Markdown pointer splits in both axes with/without
+`editor-groups.spec.ts` checks real Markdown tab pointer splits in both axes with/without
 a native-boundary leave signal, order, group collapse, and Undo. `test/e2e/browser/*.spec.ts`
 checks the same boundary signal during a real web-tab split;
 `tab-detach.spec.ts` checks cross-window strip drops even when source dragend
@@ -1323,6 +1365,15 @@ empty workspace's Browse Files, an address-bar folder path (including `~`),
   (`terminal:create` takes the folder; `requestedDirectory` accepts only an
   absolute path). A folder that no longer exists falls back to the project
   folder, as a terminal opened without one does.
+- **Rows and the selection box.** As in Nautilus (`nautilus-list-base.c` gives
+  every cell of a row a drag source and keeps side padding for the rubber band)
+  and Dolphin (`kitemlistcontroller.cpp`), a row or a grid cell is its item from
+  edge to edge: a press anywhere on it selects it or carries its files, never
+  draws a box. The margin on either side of the items and the room below them
+  are the background: a click there clears the selection and a drag from there
+  draws the box (`renderer/files/marquee-drag.ts`). A press on one of several
+  selected items keeps the selection until its release, so a drag carries all
+  of them.
 - **Drag and drop.** Dragging rows starts an OS file drag
   (`webContents.startDrag`, `files:start-drag`), not an HTML drag: only that hands
   real files to a web page in a web tab, to another application or to the
@@ -1360,7 +1411,12 @@ empty workspace's Browse Files, an address-bar folder path (including `~`),
   selection until `XdndFinished`, and never deletes a source file. It takes no
   grab: the button is already held in a Setdown window, so it polls the pointer
   and ends at the release; the window keeps the keyboard, and Escape there
-  abandons the drag (`cancelDrag(true)`). The window draws the name tag that
+  abandons the drag (`cancelDrag(true)`). While the pointer rests over a target
+  it repeats the position every 350ms, as the HTML drag model repeats
+  `dragover`: a target hears of the drag only through positions, and Chromium
+  answers the first position on an element with `dragenter` alone, so a pointer
+  that stopped there would leave the target showing and accepting nothing until
+  it moved again. The window draws the name tag that
   follows the pointer (`dragLabel`). Setdown's own drop targets are unchanged:
   they still recognize the drag by its dropped paths. If the helper cannot run
   (no Python or Xlib) Chromium's source is used as before. A plain X11 session
@@ -1419,7 +1475,9 @@ operations inside a chooser, chooser placement and restoration with two groups,
 search, grid, properties, narrow panes, launch with a folder).
 `renderer/files/file-drag.test.ts` and `test/e2e/workspace/folder-drag.spec.ts`
 cover drag and drop with real pointer input: moving a file and a document into a
-subfolder, a web page receiving the dragged files' contents, a tab-strip drop,
+subfolder, a web page receiving the dragged files' contents from a press far
+beside the name, a tab-strip drop, a grid cell carried by its padding, boxes
+drawn from the margins and from below the items,
 the same move inside a file chooser, a second process's files moving into the folder under the pointer, and an Explorer
 drop that copies a file from outside the workspace but moves one of its own.
 `test/wayland/folder-drag.spec.ts` (`npm run test:xwayland`, private headless

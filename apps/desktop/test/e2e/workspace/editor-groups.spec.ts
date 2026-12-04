@@ -112,45 +112,6 @@ test('wheel scrolls without selection; nested groups retain live native readers 
     await page.locator(`[data-tab-id="${terminalId}"]`).getByTitle('Close tab', { exact: true }).click();
     await expect(terminal).toBeHidden();
 
-    // Opening a project file by dropping it in group 2 must never first paint a
-    // tab in the focused/default group and move it on the next task.
-    await page.evaluate(() => {
-      const observed: string[] = [];
-      const record = () => document.querySelectorAll<HTMLElement>('.editor-group').forEach(group => {
-        if ([...group.querySelectorAll('.tab-name')].some(tab => tab.textContent === 'third.md')) {
-          const id = group.dataset.groupId ?? '';
-          if (observed.at(-1) !== id) observed.push(id);
-        }
-      });
-      new MutationObserver(record).observe(document.querySelector('.editor-area')!, { subtree: true, childList: true, characterData: true });
-      (window as typeof window & { __thirdTabGroups?: string[] }).__thirdTabGroups = observed;
-    });
-    const targetGroupId = await page.locator('.editor-group').nth(1).getAttribute('data-group-id');
-    const targetBody = page.locator('.group-body').nth(1);
-    const targetBox = (await targetBody.boundingBox())!;
-    const fileTransfer = await page.evaluateHandle(file => {
-      const transfer = new DataTransfer(); transfer.setData('application/x-setdown-project-file', file); return transfer;
-    }, third);
-    const filePoint = { clientX: targetBox.x + targetBox.width / 2, clientY: targetBox.y + targetBox.height * .55,
-      dataTransfer: fileTransfer };
-    await targetBody.dispatchEvent('dragover', filePoint);
-    await targetBody.dispatchEvent('drop', filePoint);
-    await expect(page.getByRole('tab', { name: /third\.md/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('.editor-group')).toHaveCount(3);
-    const openedGroup = page.locator('.editor-group').filter({ has: page.getByRole('tab', { name: /third\.md/ }) });
-    const openedGroupId = await openedGroup.getAttribute('data-group-id');
-    expect(openedGroupId).not.toBe(targetGroupId);
-    await expect.poll(() => page.evaluate(() =>
-      (window as typeof window & { __thirdTabGroups?: string[] }).__thirdTabGroups ?? [])).toEqual([openedGroupId]);
-    const openedBounds = (await openedGroup.boundingBox())!;
-    const retainedBounds = (await page.locator(`.editor-group[data-group-id="${targetGroupId}"]`).boundingBox())!;
-    expect(openedBounds.x).toBeCloseTo(retainedBounds.x, 0);
-    expect(openedBounds.width).toBeCloseTo(retainedBounds.width, 0);
-    expect(openedBounds.y).toBeGreaterThan(retainedBounds.y);
-    await page.getByRole('tab', { name: /third\.md/ }).getByTitle('Close tab', { exact: true }).click();
-    await expect(page.locator('.editor-group')).toHaveCount(2);
-    await fileTransfer.dispose();
-
     // DOM menus cover native readers only after every visible group has a
     // painted replacement, so neither the focused nor background group blanks.
     await openApplicationMenu(page, 'View');

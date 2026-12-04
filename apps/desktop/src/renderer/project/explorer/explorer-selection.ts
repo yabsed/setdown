@@ -33,19 +33,3 @@ export function explorerDropKind(paths: string[], root: string, own: boolean, co
   const inside = (path: string) => path.startsWith(`${base}/`) || path.startsWith(`${base}\\`);
   return !own || !paths.every(inside) ? 'import' : copy ? 'copy' : 'move';
 }
-
-export const PROJECT_ENTRIES = 'application/x-setdown-project-entries';
-export const PROJECT_FILES = 'application/x-setdown-project-files';
-export function draggedPaths(transfer: DataTransfer | null, listType: string, legacyType: string): string[] {
-  if (!transfer) return [];
-  const list = transfer.getData(listType);
-  if (list) {
-    try {
-      const value: unknown = JSON.parse(list);
-      return Array.isArray(value) && value.every(path => typeof path === 'string' && path.length > 0)
-        ? [...new Set(value)] : [];
-    } catch { return []; }
-  }
-  const single = transfer.getData(legacyType);
-  return single ? [single] : [];
-}

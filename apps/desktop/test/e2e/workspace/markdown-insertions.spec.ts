@@ -6,6 +6,7 @@ import path from 'node:path';
 import { disposeApplication } from '../../support/electron/electron-app';
 import { fixture, evaluatePage } from '../../support/browser/browser-fixture';
 import { nativeInput } from '../../support/electron/native-input';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 async function expectAnchored(page: Page, kind: 'table' | 'link') {
   const popup = page.locator(`.${kind}-popover`);
@@ -32,7 +33,7 @@ for (const placement of ['left', 'right', 'below'] as const) {
       const documentTab = page.locator('.document-tab').first();
       const documentName = await documentTab.locator('.tab-name').innerText();
       await page.evaluate(url => window.marktex.openLink(url), `${f.origin}/first`);
-      await expect(page.getByRole('tab', { name: /Research page/ })).toBeVisible();
+      await expect(page.getByRole('tab', { name: /Research page/ })).toBeVisible(FIRST_WEB_PAGE);
       const identity = await evaluatePage(app, f.origin, 'window.__insertionIdentity = crypto.randomUUID(); document.querySelector("#draft").value = "Unsaved browser draft"; window.__insertionIdentity');
       const tab = placement === 'left' ? page.getByRole('tab', { name: /Research page/ })
         : page.locator('.document-tab').filter({ hasText: documentName });

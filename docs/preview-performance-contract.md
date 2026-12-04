@@ -112,6 +112,18 @@ it; neither notice, a later edit of the file in its own tab, nor a Git refresh
 rebuilds them in the background, which would undo the reclamation every time the
 idle period ends. A review on screen is still prepared again at once.
 
+A review that loses its readers while on screen (a crashed reader process, or a
+reclamation) gives up its place on screen with them, before the next reader is
+prepared (`SourceControlController.previewMessage`). The next readers take the
+names of the lost ones (`git-diff:<tab>:a` / `:b`), and the layout coordinator
+asks for every held place again whenever any reader's layout changes. A place
+still held under a lost name showed its successor during preparation; a page on
+screen is not prepared, so the review ended on "Cannot prepare a visible Git
+preview." whenever the lost reader was the `:a` one, and Retry met the same
+refusal. `source-control-controller.test.ts` checks that no place is held when
+the successor is prepared; `preview/renderer-recovery.spec.ts` crashes the reader
+on screen in the real app.
+
 One preparation at a time works on a hidden Git reader, and the latest request
 for it wins (`PreviewRenderer.prepareDiff`). Two navigations of one page abort
 each other and a result checked against a page another request is replacing is
@@ -1146,6 +1158,21 @@ Monaco's tokenizer stays in place if the grammar fails to load. Registration
 replaces a tokenizer, never a model: unsaved text, selection and Undo persist.
 `syntax-runtime.test.ts` and the shell/Dockerfile/YAML scenario in
 `language/syntax-highlighting.spec.ts` are part of the contract.
+
+Since 2026-12-04 code takes its colors without waiting for the page to be
+idle. Monaco colors a model again from `requestIdleCallback` whenever its tokens
+are reset (a theme change, a tokenizer or grammar that finished loading) and
+names no deadline. Chromium grants an idle period around the frames it draws,
+so a page at rest that asks after its last frame can wait until the next input:
+8.5 s were measured in a visible, focused window, ended by a pointer move, with
+the code plain in the meantime (the notebook theme check failed 7 of 26 runs
+from this). `renderer/idle-callbacks.ts` gives every idle request of the
+workspace window that names no deadline one of 250ms (`boundIdleCallbacks`,
+installed in `renderer/main.ts` before the workspace loads); a request with its
+own deadline keeps it. `idle-callbacks.test.ts` and the scenario in
+`language/syntax-highlighting.spec.ts` whose page is never granted an idle
+period (initial colors, a theme change, a lazily loaded grammar) are part of
+the contract.
 
 The contract includes `textmate-runtime.test.ts` and
 `language/syntax-highlighting.spec.ts`: real grammar state continuity, all theme

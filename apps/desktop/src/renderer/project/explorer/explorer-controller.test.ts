@@ -41,6 +41,28 @@ test('newer directory results win; unchanged rows retain selection', async () =>
   expect(tree.selection.paths).toEqual(['/root/a']);
 });
 
+test('closing a folder moves the selection to it only when that hides the focused or a selected entry', async () => {
+  const directory: ProjectEntry = { path: '/root/dir', name: 'dir', kind: 'directory' };
+  const f = fixture(vi.fn(async path => path === '/root' ? [directory, file('/root/a')] : [file('/root/dir/inner')]));
+  await f.controller.reset(project.folder!);
+  await f.controller.toggle('/root/dir');
+  expect(project.entries.map(entry => entry.path)).toEqual(['/root/dir', '/root/dir/inner', '/root/a']);
+  // The arrow of the folder was pressed: the folder has the focus, the selection lies elsewhere.
+  selectPaths(['/root/a']); tree.focused = '/root/dir';
+  await f.controller.toggle('/root/dir');
+  expect(tree.selection.paths).toEqual(['/root/a']);
+  await f.controller.toggle('/root/dir');
+  // A selected entry inside the folder would be hidden: the folder is selected in its place.
+  tree.selection = { paths: ['/root/a', '/root/dir/inner'], anchor: '/root/a' }; tree.focused = '/root/dir';
+  await f.controller.toggle('/root/dir');
+  expect(tree.selection.paths).toEqual(['/root/dir']);
+  await f.controller.toggle('/root/dir');
+  // So is it when the focus alone was inside.
+  selectPaths(['/root/a']); tree.focused = '/root/dir/inner';
+  await f.controller.toggle('/root/dir');
+  expect(tree.selection.paths).toEqual(['/root/dir']); expect(tree.focused).toBe('/root/dir');
+});
+
 test('failed trash leaves the document and selection alive; successful trash commits afterward', async () => {
   const f = fixture(); await f.controller.reset(project.folder!); selectPaths(['/root/a']);
   f.desktop.trashProjectEntry.mockRejectedValueOnce(new Error('Trash unavailable'));

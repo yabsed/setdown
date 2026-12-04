@@ -2,6 +2,7 @@
   import { hint } from '../shell/shortcut-hint';
   import type { AppActions } from '../ports/ui-actions';
   import type { LanguageApi } from '../../protocol/language';
+  import type { FilesApi } from '../../protocol/files';
   import { resizePanelWithKeyboard, startPanelResize } from '../shell/panel-resize';
   import BrowserSidebar from '../browser/BrowserSidebar.svelte';
   import { downloadBadgeCount, downloadBadgeStatus } from '../browser/browser-state.svelte';
@@ -14,7 +15,7 @@
 
   import TerminalSidebar from '../terminal/TerminalSidebar.svelte';
 
-  let { actions, languageApi }: { actions: AppActions; languageApi: LanguageApi } = $props();
+  let { actions, languageApi, files }: { actions: AppActions; languageApi: LanguageApi; files: Pick<FilesApi, 'startDrag' | 'cancelDrag'> } = $props();
   let gitGroups = $derived(gitChangeGroups(project.git?.changes, project.git?.settings));
   let gitCount = $derived(project.git?.pendingChanges ?? gitGroups.badge);
   // A long push can fail after the person has gone to another view; the icon then says there is something to read.
@@ -75,7 +76,7 @@
 
   <section class="side-view" aria-label={project.activeView} hidden={!project.open}>
     {#if project.visible && project.open}<FolderPicker {actions} />{/if}
-    {#if project.activeView === 'explorer'}{#key project.folder?.path}<ExplorerView {actions} />{/key}
+    {#if project.activeView === 'explorer'}{#key project.folder?.path}<ExplorerView {actions} {files} />{/key}
     {:else if project.activeView === 'search'}<SearchView {actions} />
     {:else if project.activeView === 'terminal'}<TerminalSidebar {actions} />
     {:else if project.activeView === 'browser'}<BrowserSidebar {actions} />

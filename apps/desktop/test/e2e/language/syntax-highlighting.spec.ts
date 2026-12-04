@@ -256,6 +256,34 @@ test('Svelte has lazy local grammar colors without servers; Python, theme change
   } finally { await disposeApplication(app); await rm(f.root, { recursive: true, force: true }); }
 });
 
+test('code takes its colours, and a new theme\'s, in a page that is never granted an idle period', async () => {
+  const f = await fixture(), python = path.join(f.root, 'colors.py');
+  await writeFile(python, '# A comment\ndef hello():\n    return "hello"\n');
+  const app = await f.launch(python);
+  try {
+    const page = await app.firstWindow(); await focusApplication(app);
+    // Chromium grants idle periods around frames, so a page at rest can wait for one until the next input.
+    // This page never gets one: an idle request runs only by its own deadline, and one without never does.
+    await page.addInitScript(() => {
+      window.requestIdleCallback = ((callback: IdleRequestCallback, options?: IdleRequestOptions) => options?.timeout
+        ? window.setTimeout(() => callback({ didTimeout: true, timeRemaining: () => 0 }), options.timeout) : 0) as typeof window.requestIdleCallback;
+      window.cancelIdleCallback = handle => window.clearTimeout(handle);
+    });
+    await page.reload();
+    await open(page, python);
+    const view = page.locator('.editor-surface .view-lines');
+    await expect.poll(() => color(view, 'def hello', 'def')).toBe('rgb(207, 34, 46)');
+    // A theme change resets every token; the editor colours them again from an idle request.
+    await theme(page, 'github-dark');
+    await expect.poll(() => color(view, 'def hello', 'def')).toBe('rgb(255, 123, 114)');
+    await expect.poll(() => color(view, 'A comment', 'comment')).toBe('rgb(139, 148, 158)');
+    // So does a grammar that finishes loading after its file is shown.
+    await open(page, f.file);
+    await expect.poll(() => color(view, 'A syntax comment', 'comment')).toBe('rgb(139, 148, 158)');
+    await expect.poll(() => color(view, 'import type', 'import')).toBe('rgb(255, 123, 114)');
+  } finally { await disposeApplication(app); await rm(f.root, { recursive: true, force: true }); }
+});
+
 test('Svelte lexical colors coexist with negotiated LSP semantic tokens across themes', async ({}, info) => {
   const f = await fixture(), server = path.join(f.root, 'semantic.cjs');
   await writeFile(server, `

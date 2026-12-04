@@ -4,6 +4,7 @@ import path from 'node:path';
 import { themeProfile, type ThemeId } from '../../../src/core/theme/theme-catalog';
 import { fixture } from '../../support/browser/browser-fixture';
 import { openApplicationMenu } from '../../support/electron/application-menu';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 // Include tinted light, dark, an imported theme, and the white control theme.
 const themes: ThemeId[] = ['solarized-light', 'github-dark', 'paper', 'vscode-dark-2026', 'github-light'];
@@ -25,7 +26,7 @@ for (const theme of themes) for (const source of ['Markdown', 'Web Reader'] as c
         title = 'paginated.md'; first = 'First PDF page'; last = 'Selectable final paragraph.';
       } else {
         await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/article`);
-        await expect(f.page.getByRole('tab', { name: /Long article/ })).toBeVisible();
+        await expect(f.page.getByRole('tab', { name: /Long article/ })).toBeVisible(FIRST_WEB_PAGE);
         await f.page.getByRole('button', { name: 'Enter reader mode' }).click();
         await expect(f.page.getByRole('region', { name: 'Reader mode', exact: true })).toBeVisible();
         title = 'Long article'; first = 'The Long Article Title'; last = 'Paragraph 39:';

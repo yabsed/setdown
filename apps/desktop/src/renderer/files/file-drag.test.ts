@@ -24,6 +24,12 @@ it('records the OS file drag of a folder tab until the drag is over, and proves 
   expect(cancelDrag).not.toHaveBeenCalled();
   listeners.get('mouseup')!();
   expect(cancelDrag).toHaveBeenCalledOnce();
+  // The click that follows that release in the same turn belongs to the drag: no row or list hears it.
+  const click = { stopPropagation: vi.fn(), preventDefault: vi.fn() };
+  listeners.get('click')!(click);
+  expect(click.stopPropagation).toHaveBeenCalledOnce(); expect(click.preventDefault).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(0);
+  expect(listeners.has('click')).toBe(false);
   // Escape gives a running drag up where Setdown itself is the drag source; other keys do not.
   listeners.get('keydown')!({ key: 'a' });
   expect(cancelDrag).toHaveBeenCalledOnce();

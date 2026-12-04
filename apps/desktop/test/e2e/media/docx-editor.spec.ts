@@ -660,7 +660,18 @@ test('Copy takes the selected text while reading and editing, and the file only 
     const files = () => page.evaluate(() => (window as unknown as { marktex: MarkTexApi }).marktex.explorer.clipboard());
     const clear = () => app.evaluate(({ clipboard }) => clipboard.clear());
     const copy = () => nativeInput({ chord: ['Control_L', 'c'] });
-    const marker = async () => (await reader.getByText(MARKER).first().boundingBox())!;
+    // The engine reports the document ready and then draws its first page once more, replacing the line's
+    // element: the line has its place once two looks at it agree.
+    const marker = async () => {
+      const line = reader.getByText(MARKER).first();
+      let box: { x: number; y: number; width: number; height: number } | null = null;
+      await expect.poll(async () => {
+        const next = await line.boundingBox().catch(() => null), settled = !!next && JSON.stringify(next) === JSON.stringify(box);
+        box = next;
+        return settled;
+      }).toBe(true);
+      return box!;
+    };
     // The keys are real ones: a media tab's Copy listens on the document, ahead of the engine's own.
 
     // Reading, nothing selected: the tab offers the file, like every tab that shows a file as a whole.

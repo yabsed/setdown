@@ -122,12 +122,13 @@ test('cancelled Explorer file drags release the input shield and subsequent tab 
     }, { x, y });
     for (const outcome of ['reject', 'escape']) {
       const row = (await page.getByRole('treeitem', { name: 'first.txt', exact: true }).boundingBox())!;
-      const start = await toScreen(row.x + 70, row.y + row.height / 2);
+      // An Explorer row is dragged as an OS file drag: main answers nothing while it runs, so every position is read before the press.
+      const start = await toScreen(row.x + 70, row.y + row.height / 2), overEditor = await toScreen(600, 300), rejecting = await toScreen(15, 75);
       await nativeInput({ pointer: [start], button: 'down' });
-      await nativeInput({ pointer: [{ x: start.x + 30, y: start.y + 10 }, await toScreen(600, 300)] });
+      await nativeInput({ pointer: [{ x: start.x + 30, y: start.y + 10 }, overEditor] });
       await expect(page.locator('.shell')).toHaveClass(/is-tab-dragging/);
       if (outcome === 'escape') await nativeInput({ keys: ['Escape'] });
-      else await nativeInput({ pointer: [await toScreen(15, 75)] });
+      else await nativeInput({ pointer: [rejecting] });
       await nativeInput({ button: 'up' });
       await expect(page.locator('.shell')).not.toHaveClass(/is-tab-dragging/);
       const tab = page.getByRole('tab', { name: /second.txt/ });

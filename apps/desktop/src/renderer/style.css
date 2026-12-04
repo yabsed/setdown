@@ -518,25 +518,32 @@ input, select, textarea { font-family: inherit; }
 .explorer-root:hover, .explorer-root:focus-visible { background: var(--app-hover); outline: 0; }
 .explorer-root strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-tree, .project-results, .git-changes { flex: 1; min-height: 0; overflow: auto; }
-.explorer-tree { padding: 3px 0 12px; }
+/* The selection box is drawn in the tree's scrolled content. Deeply nested rows are cut off, never scrolled sideways. */
+.explorer-tree { position: relative; padding: 3px 0 12px; overflow-x: hidden; user-select: none; }
+/* A row is its item: it begins just before its icon (the inline margin is its indentation) and carries its
+   files from there to the right edge. The indentation is the tree's background, where a selection box starts. */
 .explorer-row {
+  position: relative;
   display: flex;
   align-items: center;
-  width: 100%;
   height: 23px;
-  padding-top: 0;
-  padding-right: 6px;
-  padding-bottom: 0;
-  overflow: hidden;
-  color: var(--app-text);
+  margin-right: 4px;
+  padding: 0 6px 0 4px;
   border: 0;
+  border-radius: 4px;
+  color: var(--app-text);
   background: transparent;
   font-size: 11px;
   text-align: left;
   cursor: default;
 }
-.explorer-row:hover, .explorer-row:focus-visible, .explorer-row.is-selected { background: var(--app-hover); outline: 0; }
+.explorer-row.explorer-edit { width: 100%; margin-right: 0; border-radius: 0; overflow: hidden; }
+/* A folder's arrow stands in the indentation, outside its row's box. Hovering it is not hovering the row.
+   (:where keeps the hover rule as weak as it was: a selected row under the pointer stays in the selection's colour.) */
+.explorer-row:not(.explorer-edit) > svg.tree-chevron { position: absolute; left: -10px; top: calc(50% - 7px); }
+.explorer-row:hover:where(:not(:has(> svg.tree-chevron:hover))), .explorer-row:focus-visible, .explorer-row.is-selected { background: var(--app-hover); outline: 0; }
 .explorer-row.is-selected { background: var(--app-list-selected); }
+.explorer-tree.selecting .explorer-row:not(.is-selected):hover { background: transparent; }
 .explorer-row.is-drop-target, .explorer-root.is-drop-target {
   background: color-mix(in srgb, var(--app-focus-ring) 16%, transparent);
   outline: 1px solid var(--app-focus-ring);
@@ -1300,7 +1307,6 @@ svg.tree-chevron.is-open { transform: rotate(90deg); }
 .document-tab.is-group-target { background: color-mix(in srgb, var(--app-accent) 16%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--app-accent) 60%, transparent); }
 /* A tab that would join a tab group is guided in that group's colour. */
 .tab-drop-indicator[data-cluster-color] { background: var(--cluster-color); }
-.explorer-drag-label { position: fixed; top: -100px; left: 0; padding: 6px 12px; border-radius: 5px; color: var(--app-text); background: var(--app-selected); border: 1px solid var(--app-border); }
 .explorer-row:focus-visible { outline: 1px solid var(--app-focus-ring); outline-offset: -1px; }
 
 .shell[data-surface="terminal"] .viewer-surface, .shell[data-surface="terminal"] .editor-surface { display: none; }

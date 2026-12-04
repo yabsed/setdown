@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 async function visibleId(f: Awaited<ReturnType<typeof fixture>>) {
   return f.app.evaluate(({ BrowserWindow }) => {
@@ -30,7 +31,7 @@ for (const phase of ['visible', 'source', 'hidden'] as const) test(`a crashed ${
     const editor = f.page.getByRole('textbox', { name: 'Editor content', exact: true });
     await editor.press('Control+End'); await editor.pressSequentially(' latest unsaved recovery text');
     if (phase !== 'source') await editor.press('Escape');
-    if (phase === 'hidden') { await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/first`); await expect(f.page.getByRole('tab', { name: /Research page/ })).toBeVisible(); }
+    if (phase === 'hidden') { await f.page.evaluate(url => window.marktex.openLink(url), `${f.origin}/first`); await expect(f.page.getByRole('tab', { name: /Research page/ })).toBeVisible(FIRST_WEB_PAGE); }
     await crash(f, old);
     if (phase === 'source') await editor.press('Escape');
     if (phase === 'hidden') await f.page.getByRole('tab', { name: /notes.md/ }).click();

@@ -312,11 +312,14 @@ test('an imported npm profile starts automatically and supplies completion witho
   const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-profile-npm-'));
   const file = path.join(root, 'main.json'), log = path.join(root, 'messages.jsonl');
   const prefix = path.join(root, 'npm-global'), folder = path.join(prefix, 'lib/node_modules/vscode-langservers-extracted');
-  await mkdir(folder, { recursive: true }); await mkdir(path.join(root, 'bin'));
+  await mkdir(folder, { recursive: true }); await mkdir(path.join(root, 'bin')); await mkdir(path.join(prefix, 'bin'));
   await symlink(process.execPath, path.join(root, 'bin/node'));
   await writeFile(file, '{ "answer": 1 }\n');
   await writeFile(path.join(folder, 'package.json'), JSON.stringify({ name: 'vscode-langservers-extracted', bin: { 'vscode-json-language-server': './cli.cjs' } }));
-  await writeFile(path.join(folder, 'cli.cjs'), `
+  // What `npm install -g` leaves: the package under lib/node_modules and its command in the prefix's bin,
+  // which is on PATH wherever npm is. The project engine that serves JSON looks for the command there.
+  await symlink('../lib/node_modules/vscode-langservers-extracted/cli.cjs', path.join(prefix, 'bin/vscode-json-language-server'));
+  await writeFile(path.join(folder, 'cli.cjs'), `#!/usr/bin/env node
     const fs = require('node:fs');
     const {createMessageConnection, StreamMessageReader, StreamMessageWriter} = require(${JSON.stringify(require.resolve('vscode-jsonrpc/node'))});
     const c = createMessageConnection(new StreamMessageReader(process.stdin), new StreamMessageWriter(process.stdout));
@@ -327,10 +330,11 @@ test('an imported npm profile starts automatically and supplies completion witho
     c.onRequest('textDocument/completion', () => [{label:'profileCompletion',kind:6,insertText:'profileCompletion'}]);
     c.onRequest('shutdown', () => null); c.onNotification('exit', () => process.exit(0)); c.listen();
   `);
+  await chmod(path.join(folder, 'cli.cjs'), 0o755);
   const messages = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const { ELECTRON_RUN_AS_NODE: _ignored, ...env } = process.env;
   const application = await electron.launch({ args: ['.', file], env: { ...env, HOME: root, XDG_CONFIG_HOME: path.join(root, 'config'),
-    PATH: path.join(root, 'bin'), npm_config_prefix: prefix, NPM_CONFIG_PREFIX: prefix,
+    PATH: [path.join(root, 'bin'), path.join(prefix, 'bin')].join(path.delimiter), npm_config_prefix: prefix, NPM_CONFIG_PREFIX: prefix,
     CONDA_PREFIX: '', VIRTUAL_ENV: '', CARGO_HOME: path.join(root, '.cargo'), GOPATH: path.join(root, 'go'),
     GOBIN: '', PIPX_BIN_DIR: '', UV_TOOL_BIN_DIR: '', XDG_BIN_HOME: '', SETDOWN_LSP_INHERIT_ENV: '1' } });
   try {
@@ -350,7 +354,8 @@ test('an imported npm profile starts automatically and supplies completion witho
     const management = page.getByRole('region', { name: 'Language Support', exact: true });
     await management.getByRole('searchbox').fill('json-lsp'); await management.locator('.server-list button').click();
     await expect(management.locator('.state')).toHaveText('Found on this computer');
-    await expect(management.locator('.details code').first()).toHaveText(path.join(folder, 'cli.cjs'));
+    // The command that runs, as the panel names it.
+    await expect(management.locator('.details code').first()).toHaveText(path.join(prefix, 'bin/vscode-json-language-server'));
     await management.getByRole('button', { name: 'Check again for installed tools' }).click();
     await expect(management.getByRole('button', { name: 'Check again for installed tools' })).toBeEnabled();
     expect(new Set((await messages()).map(m => m.pid))).toEqual(new Set([original.pid]));

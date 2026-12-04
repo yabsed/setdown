@@ -682,7 +682,11 @@ export function startWorkspace(desktop: DesktopPort) {
         void (async () => { await tabs.activate(payload.tabId); if (workspace.activeId === payload.tabId && !project.gitDiffActive) await documents.exportPdf(); })(); return;
       }
       if (payload.message.type === 'marktex:folder-drop' && typeof payload.message.path === 'string') {
-        void openDroppedPaths(Array.isArray(payload.message.paths) ? payload.message.paths.filter((path): path is string => typeof path === 'string') : [payload.message.path]); return;
+        const paths = Array.isArray(payload.message.paths) ? payload.message.paths.filter((path): path is string => typeof path === 'string') : [payload.message.path];
+        // Files dragged out of this window's Explorer or a folder tab open as documents in the group they were dropped on.
+        // Only files from outside take the other path, where a dropped folder becomes the project folder.
+        if (!tabDrag.openOwnFiles(paths, payload.tabId)) void openDroppedPaths(paths);
+        return;
       }
       if (projects.previewMessage(payload)) return;
       preview.receive(payload); reader.handleMessage(payload);

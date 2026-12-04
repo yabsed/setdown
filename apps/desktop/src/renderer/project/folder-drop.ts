@@ -11,7 +11,7 @@ export function installFolderDrop(
 ): () => void {
   const clear = () => shell.classList.remove('is-folder-drop-target');
   // The tree and folder tabs (file choosers included) transfer dropped files into the folder
-  // under the pointer. A folder tab's own drag (file-drag.ts) is never an "open" request.
+  // under the pointer. Setdown's own file drag (file-drag.ts) is never an "open" request.
   const inExplorer = (event: DragEvent) => fileDrag.owns(event) || (event.target instanceof Element
     && !!event.target.closest('#project-explorer-tree, .explorer-root, .folder-surface'));
   const over = (event: DragEvent) => {

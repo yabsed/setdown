@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { disposeApplication, focusApplication, type TestApplication } from '../../support/electron/electron-app';
+import { openFilesWithSingleClick } from '../../support/project/explorer-clicks';
 
 async function launch() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-preview-tabs-'));
@@ -22,6 +23,8 @@ async function launch() {
   await page.getByRole('button', { name: 'Toggle Folder Tools' }).click();
   await page.getByRole('button', { name: 'Explorer', exact: true }).click();
   await expect(page.locator('.explorer-tree')).toBeVisible();
+  // The preview tab is what a first click fills where files open on a single click; by default that click only selects.
+  await openFilesWithSingleClick(page);
   await focusApplication(app);
   return { root, app, page };
 }

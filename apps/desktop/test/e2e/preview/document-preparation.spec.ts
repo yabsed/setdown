@@ -96,9 +96,12 @@ test('hidden ordinary math document is prepared without focus changes and keeps 
           const nodes = [...document.querySelector('.markdown-preview').querySelectorAll('h1,h2,h3,p,li,pre,table,.katex,.katex-mathml')];
           const textFonts = [...document.querySelector('.markdown-preview').querySelectorAll('h1,h2,h3,p,li,pre,code,table')]
             .map(node => getComputedStyle(node).fontFamily);
+          // Places are in document coordinates, so a reader still settling its scroll position between two
+          // snapshots changes nothing. A node without a box (display: none) has no place: its zero rectangle
+          // plus the scroll offset would record only where the reader is scrolled to.
           const snapshot = () => nodes.map(node => {
             const r = node.getBoundingClientRect(), s = getComputedStyle(node);
-            return { rect:[r.x+scrollX,r.y+scrollY,r.width,r.height].map(n=>Math.round(n*100)/100),
+            return { rect:node.getClientRects().length ? [r.x+scrollX,r.y+scrollY,r.width,r.height].map(n=>Math.round(n*100)/100) : null,
               style:[s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.color,s.display,s.visibility] };
           });
           window.__documentGeometry = () => ({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,nodes:snapshot()});

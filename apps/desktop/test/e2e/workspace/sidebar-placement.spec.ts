@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { WebContentsView } from 'electron';
 import { chooseNativeMenu } from '../../support/browser/browser-fixture';
 import { pngFixture } from '../../support/media/png-fixture';
+import { FIRST_WEB_PAGE } from '../../support/browser/first-web-page';
 
 const exec = promisify(execFile);
 const entry = (page: Page, name: string) => page.getByRole('treeitem', { name, exact: true });
@@ -88,22 +89,26 @@ test('with two groups the side panel opens in the focused group, as every other 
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const { page, left, right, views, besideUntouched, dispose } = await launch(root);
   try {
-    // Explorer: a single click previews in the group in use, and the next one reuses that slot.
+    // Explorer: a click selects a file and opens nothing. A double click, or Enter, opens it in the group in use.
     await entry(page, 'first.md').click();
+    await expect(entry(page, 'first.md')).toHaveAttribute('aria-selected', 'true');
+    await expect(names(left)).toHaveText(['used.md']);
+    await besideUntouched();
+    await entry(page, 'first.md').dblclick();
     await expect(names(left)).toHaveText(['used.md', 'first.md']);
     await expect(selected(left)).toHaveText('first.md');
     await expect.poll(async () => (await views()).map(view => view.text)).toEqual(['First', 'Other']);
     await besideUntouched();
-    await entry(page, 'second.md').click();
-    await expect(names(left)).toHaveText(['used.md', 'second.md']);
+    await entry(page, 'second.md').press('Enter');
+    await expect(names(left)).toHaveText(['used.md', 'first.md', 'second.md']);
     await expect.poll(async () => (await views()).map(view => view.text)).toEqual(['Second', 'Other']);
     await besideUntouched();
-    await page.screenshot({ path: test.info().outputPath('explorer-preview-focused.png') });
+    await page.screenshot({ path: test.info().outputPath('explorer-open-focused.png') });
 
-    // A double click opens a tab that stays, after the preview. A text file is shown in the focused group's source editor.
+    // Every such tab stays. A text file is shown in the focused group's source editor.
     await entry(page, 'notes.txt').dblclick();
-    await expect(names(left)).toHaveText(['used.md', 'second.md', 'notes.txt']);
-    await expect(left.locator('.document-tab[aria-selected="true"]')).toHaveAttribute('data-preview', 'false');
+    await expect(names(left)).toHaveText(['used.md', 'first.md', 'second.md', 'notes.txt']);
+    await expect(left.locator('.document-tab[data-preview="true"]')).toHaveCount(0);
     await expect(focusedEditor(page)).toContainText('notes line 1');
     await besideUntouched();
 
@@ -145,8 +150,7 @@ test('with two groups the side panel opens in the focused group, as every other 
 
     // Browser: a visited page opened from History shows its live view in the focused group.
     await page.evaluate(url => window.marktex.openLink(url), `${origin}/`);
-    // The first page of a fresh profile waits for the built-in extensions to start.
-    await expect(left.getByRole('tab', { name: /Placed page/ })).toBeVisible({ timeout: 60_000 });
+    await expect(left.getByRole('tab', { name: /Placed page/ })).toBeVisible(FIRST_WEB_PAGE);
     await left.getByRole('tab', { name: /Placed page/ }).locator('.tab-close').click();
     await expect(page.getByRole('tab', { name: /Placed page/ })).toHaveCount(0);
     await panel(page, 'Browser').click();
@@ -162,7 +166,7 @@ test('with two groups the side panel opens in the focused group, as every other 
     await right.getByRole('tab', { name: 'other.md' }).click();
     await expect(right).toHaveClass(/focused/);
     await panel(page, 'Explorer').click();
-    await entry(page, 'first.md').click();
+    await entry(page, 'first.md').dblclick();
     await expect(names(right)).toHaveText(['other.md', 'first.md']);
     await expect(selected(right)).toHaveText('first.md');
     await expect(right).toHaveClass(/focused/);

@@ -1,6 +1,7 @@
 import './style.css';
 import { electronDesktop } from './adapters/electron-desktop';
 import { installTextZoom } from './editor/text-zoom';
+import { boundIdleCallbacks } from './idle-callbacks';
 import { zoomState } from './zoom-state.svelte';
 
 if (new URL(location.href).searchParams.has('browser-find-overlay')) {
@@ -17,6 +18,7 @@ if (new URL(location.href).searchParams.has('browser-find-overlay')) {
 } else if (new URL(location.href).searchParams.has('close-prompt-overlay')) {
   void import('./shell/close-prompt-overlay-runtime').then(module => module.startClosePromptOverlay(electronDesktop));
 } else {
+  boundIdleCallbacks(window);
   installTextZoom(electronDesktop, snapshot => Object.assign(zoomState, snapshot));
   void import('./app/workspace-controller').then(module => module.startWorkspace(electronDesktop));
 }

@@ -2,20 +2,23 @@
   import { confirmationFocus } from '../../shell/confirmation-focus';
   import { keys } from '../../shell/shortcut-hint';
   import { onMount, tick } from 'svelte';
-  import { tree, rememberTree, under } from './explorer-tree-state.svelte';
+  import { tree, rememberTree, under, explorerClicks, setSingleClickOpen } from './explorer-tree-state.svelte';
   import { errorMessage, presentEntries, typeaheadMatch } from './explorer-presentation';
   import { explorerGitDecorations } from './explorer-git-decorations';
   import type { ExplorerClipboard, ExplorerEditCommand, ExplorerTransfer } from '../../../protocol/explorer';
-  import { selectEntry, topLevelPaths, draggedPaths, explorerDropKind, PROJECT_ENTRIES, PROJECT_FILES } from './explorer-selection';
+  import { selectEntry, topLevelPaths, explorerDropKind } from './explorer-selection';
   import NativeOverlay from '../../shell/NativeOverlay.svelte';
   import type { ProjectEntryKind } from '../../../protocol/desktop-api';
+  import type { FilesApi } from '../../../protocol/files';
   import type { AppActions } from '../../ports/ui-actions';
   import { project, type VisibleProjectEntry } from '../project-state.svelte';
   import SideViewMenu from '../SideViewMenu.svelte';
   import ExplorerEditRow from './ExplorerEditRow.svelte';
   import FileIcon from '../FileIcon.svelte';
   import { fileCommandTarget } from '../../files/file-command-target';
-  import { fileDrag } from '../../files/file-drag';
+  import { fileDrag, FILE_DRAG_END } from '../../files/file-drag';
+  import { listMarqueeLayout } from '../../../core/files/folder-marquee';
+  import { createMarqueeDrag, type MarqueeRect } from '../../files/marquee-drag';
 
   type Edit = {
     mode: 'create' | 'rename';
@@ -27,11 +30,9 @@
   };
   type Menu = { x: number; y: number; entry: VisibleProjectEntry | null };
 
-  let { actions }: { actions: AppActions } = $props();
+  let { actions, files }: { actions: AppActions; files: Pick<FilesApi, 'startDrag' | 'cancelDrag'> } = $props();
   let busy = $state(false);
   let progress = $state<{ completed: number; total: number; path: string } | null>(null);
-  let dragged: string[] = [];
-  let dragImage: HTMLElement | null = null;
   const visibleEntries = $derived(presentEntries(project.entries, tree.filter, tree.showHidden, tree.sort));
   let ignored = $state({ root: '', paths: new Set<string>() });
   let ignoreError = $state('');
@@ -120,13 +121,16 @@
     };
     window.addEventListener('setdown:explorer-command', command);
     window.addEventListener('focus', refreshClipboard);
+    // An OS file drag fires no dragend here (file-drag.ts): its end still clears the drop feedback.
+    window.addEventListener(FILE_DRAG_END, endDrag);
     void refreshClipboard();
     const timer = setInterval(() => { if (clipboard?.cut && document.hasFocus()) void refreshClipboard(); }, 1500);
     return () => {
-      stopProgress(); clearInterval(timer); endDrag();
+      stopProgress(); clearInterval(timer); endDrag(); band.stop();
       if (fileCommandTarget.owner === 'explorer') { fileCommandTarget.owner = ''; actions.explorer.setEditTarget(false); }
       window.removeEventListener('setdown:explorer-command', command);
       window.removeEventListener('focus', refreshClipboard);
+      window.removeEventListener(FILE_DRAG_END, endDrag);
     };
   });
 
@@ -195,12 +199,21 @@
     else if (entry.kind === 'document') actions.openProjectFile(entry.path, { pinned });
   }
 
+  // As in a file manager, one click selects a file and a second one opens it (the row's dblclick);
+  // Enter and a middle click open it too. A folder still opens and closes on one click, as tree rows do.
+  // Where one click was chosen to open files (More Actions), it shows the file in the replaceable preview tab.
   function clickEntry(event: MouseEvent, entry: VisibleProjectEntry) {
-    if (busy || event.detail === 2) return;
+    if (busy) return;
+    // The arrow opens and closes its folder and leaves the selection alone, so a selection can grow across folders.
+    if (entry.kind === 'directory' && event.target instanceof Element && event.target.closest('.tree-chevron')) {
+      void actions.toggleProjectDirectory(entry.path); return;
+    }
+    if (event.detail === 2) return;
     tree.focused = entry.path;
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
       tree.selection = selectEntry(tree.selection, entry.path, visibleEntries.map(item => item.path), event);
-    } else activate(entry);
+    } else if (entry.kind === 'directory' || explorerClicks.single) activate(entry);
+    else singleSelection(entry.path);
   }
 
   async function focusEntry(path: string) {
@@ -305,27 +318,58 @@
   }
 
   function startDrag(event: DragEvent, entry: VisibleProjectEntry) {
-    if (busy || !event.dataTransfer) { event.preventDefault(); return; }
+    // Always an OS file drag (file-drag.ts), as in a folder tab: an HTML drag hands a web page or another
+    // application no files. Targets in this window know their own drag, and its move/open meaning, by its record.
+    event.preventDefault();
+    // A press on a folder's arrow that moves draws a selection box (pressTree): it carries nothing.
+    if (busy || band.held) return;
+    // A press on a selected row carries the whole selection; a press on another row carries that one alone.
     if (!tree.selection.paths.includes(entry.path)) singleSelection(entry.path);
-    dragged = topLevelPaths(selectedPaths());
-    event.dataTransfer.setData(PROJECT_ENTRIES, JSON.stringify(dragged));
-    event.dataTransfer.setData('application/x-setdown-project-entry', dragged[0]);
-    const files = selectedEntries.filter(item => item.kind === 'document').map(item => item.path);
-    if (files.length) {
-      event.dataTransfer.setData(PROJECT_FILES, JSON.stringify(files));
-      event.dataTransfer.setData('application/x-setdown-project-file', files[0]);
-    }
-    event.dataTransfer.effectAllowed = 'copyMove';
-    if (dragged.length > 1) {
-      dragImage = document.createElement('div'); dragImage.className = 'explorer-drag-label';
-      dragImage.textContent = `${dragged.length} items`;
-      document.body.append(dragImage); event.dataTransfer.setDragImage(dragImage, 12, 12);
-    }
+    const documents = selectedEntries.filter(item => item.kind === 'document').map(item => item.path);
+    void fileDrag.start(files, topLevelPaths(selectedPaths()), documents).catch(fail);
   }
 
   function endDrag() {
-    dragged = []; dropTarget = ''; dragImage?.remove(); dragImage = null;
+    dropTarget = '';
     clearTimeout(hoverTimer); hoverPath = ''; clearInterval(scrollTimer); scrollTimer = undefined;
+  }
+
+  // Rubber band, as in a folder tab (marquee-drag.ts). A row begins at its icon and is its item from there to
+  // the right edge: a press on it carries its files. The indentation to its left belongs to no row, so with
+  // the room below the rows it is the background a selection box starts on. A folder's arrow lies in that
+  // indentation: a click on it opens the folder, a press that moves draws a box like the background around it.
+  /** The drawn box, in the coordinates of the tree's scrolled content. */
+  let marquee = $state<MarqueeRect | null>(null);
+  const firstRow = () => treeElement?.querySelector<HTMLElement>('.explorer-row[data-path]') ?? null;
+  const band = createMarqueeDrag({
+    viewport: () => treeElement ?? null,
+    contentTop: () => firstRow()?.offsetTop ?? 0,
+    layout: () => listMarqueeLayout(firstRow()?.offsetHeight ?? 23),
+    paths: () => visibleEntries.map(entry => entry.path),
+    read: () => ({ selection: tree.selection, focused: tree.focused }),
+    write: (selection, focused) => { tree.selection = selection; tree.focused = focused; },
+    draw: box => {
+      const next = box && treeElement ? { ...box, top: box.top + treeElement.scrollTop } : null;
+      if (!next || !marquee || (Object.keys(next) as (keyof MarqueeRect)[]).some(name => marquee![name] !== next[name])) marquee = next;
+    },
+    begun: () => { menu = null; },
+    // The rows take the keys that act on a selection (Delete, F2); the press itself focused only the tree.
+    finished: () => { if (tree.selection.paths.length && tree.focused) void focusEntry(tree.focused); },
+  });
+  function pressTree(event: MouseEvent) {
+    band.stop();
+    // An inline name field shifts the rows below it out of their even lines.
+    if (busy || editing || !(event.target instanceof Element)) return;
+    if (event.target === treeElement || event.target.closest('.tree-chevron')) band.press(event);
+  }
+  /** The folder a drop on the tree's background goes into: beside a row it is that row's folder, as on the row itself. */
+  function folderBeside(event: DragEvent): string {
+    const root = project.folder!.path;
+    if (!treeElement) return root;
+    const bounds = treeElement.getBoundingClientRect();
+    const row = document.elementFromPoint(bounds.left + treeElement.clientWidth - 12, event.clientY)?.closest<HTMLElement>('.explorer-row[data-path]');
+    const entry = row && treeElement.contains(row) ? visibleEntries.find(item => item.path === row.dataset.path) : undefined;
+    return !entry ? root : entry.kind === 'directory' ? entry.path : parentOf(entry.path);
   }
 
   function copy(value: string) {
@@ -336,12 +380,13 @@
 
   const copying = (event: DragEvent) => /Mac/i.test(navigator.platform) ? event.altKey : event.ctrlKey;
   function dragOver(event: DragEvent, target: string) {
-    if (busy || !event.dataTransfer?.types.some(type => type === 'Files' || type === PROJECT_ENTRIES || type === 'application/x-setdown-project-entry')) return;
+    if (busy || !event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
-    // A folder tab's drag is an OS file drag (file-drag.ts): its paths are known, its payload is only Files.
-    const moving = dragged.length ? dragged : fileDrag.owns(event) ? fileDrag.paths : [];
+    // Setdown's own drags (this tree's, a folder tab's) are OS file drags too: their paths are known, their payload is only Files.
+    const moving = fileDrag.owns(event) ? fileDrag.paths : [];
     const invalid = moving.some(path => target === path || target.startsWith(`${path}/`) || target.startsWith(`${path}\\`));
-    event.dataTransfer.dropEffect = invalid ? 'none' : event.dataTransfer.types.includes('Files') || copying(event) ? 'copy' : 'move';
+    // An OS drag may offer no "move" (Setdown's own offers copy and link); what happens to the files is decided at the drop.
+    event.dataTransfer.dropEffect = invalid ? 'none' : 'copy';
     dropTarget = invalid ? '' : target;
     if (hoverPath !== dropTarget) {
       clearTimeout(hoverTimer); hoverPath = dropTarget;
@@ -364,10 +409,8 @@
     } finally { busy = false; }
   }
   async function drop(event: DragEvent, target: string) {
-    const files = event.dataTransfer?.types.includes('Files');
-    const sources = files ? actions.pathsForDroppedFiles([...event.dataTransfer?.files ?? []])
-      : draggedPaths(event.dataTransfer, PROJECT_ENTRIES, 'application/x-setdown-project-entry');
-    const own = !files || fileDrag.dropped(sources);
+    const sources = actions.pathsForDroppedFiles([...event.dataTransfer?.files ?? []]);
+    const own = fileDrag.dropped(sources);
     endDrag();
     if (busy || !sources.length) return;
     event.preventDefault(); event.stopPropagation();
@@ -409,6 +452,7 @@
     { label: filterOpen ? 'Hide Filter' : 'Filter Loaded Files…', disabled: !project.folder, run: () => { filterOpen = !filterOpen; if (!filterOpen) tree.filter = ''; } },
     { label: tree.showHidden ? 'Hide Hidden Files' : 'Show Hidden Files', run: () => tree.showHidden = !tree.showHidden },
     { label: tree.sort === 'name' ? 'Sort by Kind' : 'Sort by Name', run: () => tree.sort = tree.sort === 'name' ? 'type' : 'name' },
+    { label: explorerClicks.single ? 'Open Files with a Double Click' : 'Open Files with a Single Click', run: () => setSingleClickOpen(!explorerClicks.single) },
   ]} />
 </header>
 
@@ -439,10 +483,15 @@
   {#if project.explorerRootExpanded}
   <div id="project-explorer-tree" class="explorer-tree" role="tree" tabindex="-1" aria-label={project.folder.name}
     bind:this={treeElement} onscroll={() => { if (treeElement) tree.scroll = treeElement.scrollTop; }}
-    aria-multiselectable="true" aria-busy={busy} onclick={clearSelection} onkeydown={keyTree}
+    class:selecting={!!marquee} aria-multiselectable="true" aria-busy={busy} onclick={clearSelection} onkeydown={keyTree} onmousedown={pressTree}
     oncontextmenu={event => { if (event.target === event.currentTarget) openMenu(event, null); }}
-    ondragover={event => { if (event.target === event.currentTarget) dragOver(event, project.folder!.path); }}
-    ondrop={event => { if (event.target === event.currentTarget) void drop(event, project.folder!.path); }}>
+    ondragenter={event => { if (event.target === event.currentTarget) dragOver(event, folderBeside(event)); }}
+    ondragover={event => { if (event.target === event.currentTarget) dragOver(event, folderBeside(event)); }}
+    ondragleave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) endDrag(); }}
+    ondrop={event => { if (event.target === event.currentTarget) void drop(event, folderBeside(event)); }}>
+    {#if marquee}
+      <div class="explorer-marquee" aria-hidden="true" style:left={`${marquee.left}px`} style:top={`${marquee.top}px`} style:width={`${marquee.width}px`} style:height={`${marquee.height}px`}></div>
+    {/if}
     {#if editing?.mode === 'create' && editing.parent === project.folder.path}
       <ExplorerEditRow kind={editing.kind} depth={editing.depth} initial={editing.value}
         label={`New ${editing.kind === 'directory' ? 'folder' : 'file'} name`} submit={(value) => void submitEdit(value)} cancel={() => editing = null} />
@@ -462,14 +511,13 @@
           class:is-drop-target={dropTarget === entry.path}
           aria-selected={tree.selection.paths.includes(entry.path)}
           aria-expanded={entry.kind === 'directory' ? entry.expanded : undefined}
-          style:padding-left={`${8 + entry.depth * 13}px`} title={decoration ? `${entry.path} • ${decoration.tooltip}` : entry.path}
+          style:margin-left={`${18 + entry.depth * 13}px`} title={decoration ? `${entry.path} • ${decoration.tooltip}` : entry.path}
           aria-label={decoration ? `${entry.name} • ${decoration.tooltip}` : entry.name}
           onclick={(event) => clickEntry(event, entry)}
           ondblclick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && entry.kind === 'document') activate(entry, true); }}
           onauxclick={(event) => { if (event.button === 1 && entry.kind === 'document') { event.preventDefault(); activate(entry, true); } }}
           onkeydown={(event) => keyEntry(event, entry)}
           oncontextmenu={(event) => openMenu(event, entry)} ondragstart={(event) => startDrag(event, entry)}
-          ondragend={endDrag}
           ondragover={(event) => dragOver(event, entry.kind === 'directory' ? entry.path : parentOf(entry.path))}
           ondragleave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) { dropTarget = ''; clearTimeout(hoverTimer); hoverPath = ''; scrollSpeed = 0; } }}
           ondrop={(event) => drop(event, entry.kind === 'directory' ? entry.path : parentOf(entry.path))}>
@@ -479,7 +527,6 @@
               ? 'M1.5 12.5v-9h5l1.5 2h6v2M1.5 12.5l2-5h12l-2 5Z'
               : 'M1.5 4.5h5l1.5 2h6.5v7h-13v-9Z'}/></svg>
           {:else}
-            <span class="tree-chevron"></span>
             <FileIcon path={entry.path} />
           {/if}
           <span class="explorer-entry-name">{entry.name}</span>
@@ -565,4 +612,6 @@
   .explorer-context-menu { max-height: calc(100vh - 12px); overflow-y: auto; min-width: 230px; }
   .explorer-filter { margin: 4px 8px; min-width: 0; }
   .explorer-status { padding: 6px 10px; font-size: 12px; color: var(--app-muted-text); }
+  .explorer-marquee { position: absolute; z-index: 2; box-sizing: border-box; border: 1px solid var(--app-accent); border-radius: 2px;
+    background: color-mix(in srgb, var(--app-accent) 16%, transparent); pointer-events: none; }
 </style>

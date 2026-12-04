@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { disposeApplication, electron, focusApplication, type TestApplication } from '../support/electron/electron-app';
 import { setMonitorScale, waylandInput } from '../support/electron/wayland-input';
+import { FIRST_WEB_PAGE } from '../support/browser/first-web-page';
 
 /**
  * On a Wayland desktop Setdown is an XWayland client, and most other
@@ -129,6 +131,145 @@ if (process.env.SETDOWN_TEST_DISPLAY === 'xwayland') for (const scale of [1, 1.2
       await disposeApplication(fixture.app); await rm(fixture.root, { recursive: true, force: true });
     }
     await setMonitorScale(1).catch(() => {});
+    await input.close();
+  }
+});
+
+/**
+ * A web page in a web tab of the same window is such a receiver too: it reads a
+ * drag's files and nothing else. The Explorer tree and a folder tab both have to
+ * hand it real files, from any part of a row. There Setdown runs the drag itself
+ * (x11-file-drag.py), so its window still sees the release of every drag.
+ */
+if (process.env.SETDOWN_TEST_DISPLAY === 'xwayland') test('the Explorer and a folder tab drag real files from XWayland onto a web page of the same window', async () => {
+  test.setTimeout(180_000);
+  const input = await waylandInput();
+  let events: string[] = [];
+  const server = createServer((request, response) => {
+    if (request.url?.startsWith('/log?')) { events.push(decodeURIComponent(request.url.slice(5))); response.end(); return; }
+    response.setHeader('content-type', 'text/html');
+    response.end(`<!doctype html><title>Drop page</title><body style="margin:0;height:100vh"><script>
+      const log = text => fetch('/log?' + encodeURIComponent(text));
+      let entered = false;
+      addEventListener('dragenter', event => { if (!entered) { entered = true; log('enter ' + [...event.dataTransfer.types].join('|')); } });
+      addEventListener('dragover', event => { if ([...event.dataTransfer.types].includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } });
+      addEventListener('dragleave', event => { if (!event.relatedTarget) entered = false; });
+      addEventListener('drop', async event => {
+        event.preventDefault(); entered = false;
+        const files = [...event.dataTransfer.files];
+        const texts = await Promise.all(files.map(file => file.text()));
+        log('drop ' + files.map((file, index) => file.name + '=' + texts[index].trim()).sort().join(','));
+      });
+    </script>`);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-wayland-web-drag-'));
+  const home = path.join(root, 'home'), work = path.join(home, 'work');
+  await mkdir(path.join(work, 'sub'), { recursive: true });
+  for (const name of ['a.md', 'b.md', 'c.md', 'd.md', 'e.md']) await writeFile(path.join(work, name), `# ${name}\n`);
+  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+  const app = await electron.launch({ args: ['--ozone-platform=x11', '.', path.join(work, 'a.md')], env: { ...env, HOME: home,
+    XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: path.join(root, 'data'), SETDOWN_NATIVE_DIALOGS: '0' } });
+  const errors: string[] = [];
+  let page: Page | undefined;
+  try {
+    const window = page = await app.firstWindow();
+    window.on('pageerror', error => errors.push(String(error)));
+    await window.evaluate(folder => globalThis.window.marktex.restoreProjectFolder(folder), work);
+    await window.reload();
+    await window.getByRole('button', { name: 'Toggle Folder Tools' }).click();
+    await window.getByRole('button', { name: 'Explorer', exact: true }).click();
+    const entry = (name: string) => window.getByRole('treeitem', { name, exact: true });
+    const selectedEntries = window.locator('.explorer-row[aria-selected="true"] .explorer-entry-name');
+    await expect(entry('a.md')).toBeVisible();
+    await focusApplication(app);
+    const owner = await app.browserWindow(window);
+    await owner.evaluate(window => window.setBounds({ x: 0, y: 0, width: 1500, height: 900 }));
+    await expect.poll(() => owner.evaluate(window => window.getBounds().x)).toBe(0);
+
+    // A web page on the left, the folder of the same files in a second group on the right.
+    await window.evaluate(url => globalThis.window.marktex.openLink(url), `http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+    await expect(window.getByRole('tab', { name: /Drop page/ })).toHaveAttribute('aria-selected', 'true', FIRST_WEB_PAGE);
+    await entry('a.md').click({ button: 'right' });
+    await window.getByRole('menuitem', { name: 'Reveal in Folder Tab' }).click();
+    await expect.poll(() => labels(window)).toEqual(['sub', 'a.md', 'b.md', 'c.md', 'd.md', 'e.md']);
+    const transfer = await window.evaluateHandle(() => new DataTransfer());
+    const folderTab = window.getByRole('tab', { name: /^work/ });
+    await folderTab.dispatchEvent('dragstart', { dataTransfer: transfer });
+    const body = (await window.locator('.group-body').first().boundingBox())!;
+    const edge = { clientX: body.x + body.width * .98, clientY: body.y + body.height / 2, dataTransfer: transfer };
+    await window.locator('.group-body').first().dispatchEvent('dragover', edge);
+    await window.locator('.group-body').first().dispatchEvent('drop', edge);
+    await folderTab.dispatchEvent('dragend', { dataTransfer: transfer });
+    await transfer.dispose();
+    await expect(window.locator('.editor-group')).toHaveCount(2);
+    await expect.poll(() => labels(window)).toEqual(['sub', 'a.md', 'b.md', 'c.md', 'd.md', 'e.md']);
+    await expect(window.locator('.editor-group').first().getByRole('tab', { name: /Drop page/ })).toHaveAttribute('aria-selected', 'true');
+
+    const screen = async (point: { x: number; y: number }) => {
+      const bounds = await owner.evaluate(window => window.getContentBounds());
+      return { x: bounds.x + point.x, y: bounds.y + point.y };
+    };
+    const carry = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await input.send({ pointer: [{ x: from.x - 30, y: from.y }, from], button: 'down' });
+      await input.send({ pointer: [{ x: from.x + 10, y: from.y + 6 }, { x: from.x + 22, y: from.y + 14 },
+        { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, { x: to.x - 40, y: to.y - 3 }, { x: to.x - 4, y: to.y - 3 }, to] });
+    };
+    const release = async (over: { x: number; y: number }) => {
+      await input.send({ pointer: [{ x: over.x + 2, y: over.y + 1 }, { x: over.x + 1, y: over.y }, over] });
+      await input.send({ button: 'up' });
+    };
+    const webBody = (await window.locator('.editor-group').first().locator('.group-body').boundingBox())!;
+    const overWeb = await screen({ x: webBody.x + webBody.width / 2, y: webBody.y + webBody.height * .6 });
+    /** Carry from a point of the window onto the page and drop: what did the page see? */
+    const dropOnPage = async (from: { x: number; y: number }) => {
+      events = [];
+      await carry(await screen(from), overWeb);
+      await expect.poll(() => events).toEqual(['enter Files']);
+      await release(overWeb);
+      await expect.poll(() => events.length).toBe(2);
+      return events[1];
+    };
+    const inRow = async (name: string, x: number) => { const box = (await entry(name).boundingBox())!; return { x: box.x + box.width * x, y: box.y + box.height / 2 }; };
+
+    // A folder tab: two rows selected, pressed far beside the name of one of them.
+    await row(window, 'b.md').locator('.folder-label').click();
+    await row(window, 'c.md').locator('.folder-label').click({ modifiers: ['Control'] });
+    const folderRow = (await row(window, 'c.md').boundingBox())!;
+    expect(await dropOnPage({ x: folderRow.x + folderRow.width - 40, y: folderRow.y + folderRow.height / 2 })).toBe('drop b.md=# b.md,c.md=# c.md');
+    await expect(list(window).locator('.folder-marquee')).toHaveCount(0);
+    await expect(list(window).locator('.folder-row.selected .folder-label')).toHaveText(['b.md', 'c.md']);
+
+    // The Explorer: a row that was not selected is carried alone; pressed on one of a selection, all of it is.
+    expect(await dropOnPage(await inRow('d.md', .6))).toBe('drop d.md=# d.md');
+    await expect(selectedEntries).toHaveText(['d.md']);
+    await entry('b.md').click({ modifiers: ['Control'] });
+    await entry('c.md').click({ modifiers: ['Control'] });
+    expect(await dropOnPage(await inRow('c.md', .8))).toBe('drop b.md=# b.md,c.md=# c.md,d.md=# d.md');
+    // The release that ends the drag is not a click: the selection stands, and nothing was opened or moved.
+    await expect(selectedEntries).toHaveText(['b.md', 'c.md', 'd.md']);
+    await expect(window.getByRole('tab')).toHaveCount(3);
+    expect((await readdir(work)).sort()).toEqual(['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'sub']);
+
+    // Inside the tree the same drag still moves the files, and a selection dropped back on itself stays as it was.
+    const self = await inRow('c.md', .4), aside = await inRow('c.md', .7);
+    await carry(await screen(self), await screen(aside));
+    await release(await screen(aside));
+    await window.waitForTimeout(400);
+    await expect(selectedEntries).toHaveText(['b.md', 'c.md', 'd.md']);
+    await expect(window.getByRole('tab')).toHaveCount(3);
+    const sub = await inRow('sub', .5), overSub = await screen(sub);
+    await carry(await screen(await inRow('d.md', .6)), overSub);
+    await expect(entry('sub')).toHaveClass(/is-drop-target/);
+    await release(overSub);
+    await expect.poll(async () => (await readdir(path.join(work, 'sub'))).sort()).toEqual(['b.md', 'c.md', 'd.md']);
+    await expect(entry('sub')).not.toHaveClass(/is-drop-target/);
+    await expect(window.locator('.shell')).not.toHaveClass(/is-tab-dragging/);
+    expect(errors).toEqual([]);
+  } finally {
+    await input.send({ button: 'up' }).catch(() => {});
+    await page?.screenshot({ path: test.info().outputPath('wayland-web-drag.png') }).catch(() => {});
+    await disposeApplication(app); server.close(); await rm(root, { recursive: true, force: true });
     await input.close();
   }
 });

@@ -27,6 +27,7 @@ from urllib.parse import quote
 BUTTONS = (1 << 8) | (1 << 9) | (1 << 10)
 POLL_SECONDS = .008
 STATUS_WAIT_SECONDS = .4
+REPEAT_SECONDS = .35
 FINISH_WAIT_SECONDS = 15
 PROPERTY_NOTIFY, SELECTION_CLEAR, SELECTION_REQUEST, SELECTION_NOTIFY, CLIENT_MESSAGE = 28, 29, 30, 31, 33
 
@@ -134,6 +135,7 @@ class Source:
         self.icon = self.icon_window(icon) if icon else 0
         self.target = None  # (window that receives messages, window named in them, XDND version)
         self.accepted = self.waiting = self.pending = False
+        self.waiting_since = 0
         self.finished = False
         self.position = None
 
@@ -309,6 +311,12 @@ class Source:
                 self.pending = True
             else:
                 self.send_position()
+        elif not self.waiting and time.monotonic() - self.waiting_since > REPEAT_SECONDS:
+            # A resting pointer still says where it is, as the HTML drag model repeats dragover (every 350ms).
+            # A target hears of the drag only through positions. One whose last position only entered a new
+            # element (Chromium answers that with dragenter alone and accepts at the next dragover) would
+            # accept nothing and show nothing until the pointer moves again.
+            self.send_position()
 
     def answer(self, request):
         """Serve the dragged files. Nothing else is offered; DELETE (a "move") is refused."""

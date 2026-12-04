@@ -1,9 +1,12 @@
 # Editor groups and tab scrolling
 
 The tab strip scrolls horizontally with a mouse wheel or trackpad without changing
-selection. Drag a document tab or an Explorer file to an editor's left/right/top/
+selection. Drag a document tab to an editor's left/right/top/
 bottom edge to split that group; drop in its center to join it, or onto its tab
-strip to insert/reorder. Groups can be split again, resized by their boundaries,
+strip to insert/reorder. An Explorer or folder-tab file is an OS file drag, so
+that a web page can receive it: it takes the same placements on tab strips and
+shell-drawn editors, and opens in the group of a native preview it is dropped on
+(see "Explorer selection and tab-strip drops" in the workspace contract). Groups can be split again, resized by their boundaries,
 and restored to equal sizes by double-clicking a boundary. Arrow keys also resize
 a focused boundary. Moving/closing the last tab removes its empty group. Dropping
 a tab outside the window still uses the existing window-transfer protocol.

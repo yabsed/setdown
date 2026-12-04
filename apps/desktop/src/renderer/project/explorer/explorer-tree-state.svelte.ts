@@ -20,6 +20,18 @@ export const tree = $state(restore());
 export function rememberTree(): void {
   try { sessionStorage.setItem(KEY, JSON.stringify(tree)); } catch { /* Storage is optional. */ }
 }
+// How a file is opened is a habit of the person, not the state of one session's tree: it is kept across launches.
+const CLICKS_KEY = 'setdown:explorer-single-click';
+/**
+ * What file managers call the click policy (Nautilus `click-policy`, Dolphin's "Open files and folders").
+ * By default one click selects a file and a double click opens it. `single` opens it on the first click,
+ * in the group's replaceable preview tab.
+ */
+export const explorerClicks = $state({ single: (() => { try { return localStorage.getItem(CLICKS_KEY) === 'true'; } catch { return false; } })() });
+export function setSingleClickOpen(single: boolean): void {
+  explorerClicks.single = single;
+  try { localStorage.setItem(CLICKS_KEY, String(single)); } catch { /* Storage is optional. */ }
+}
 export const under = (candidate: string, root: string) => candidate === root
   || candidate.startsWith(`${root}/`) || candidate.startsWith(`${root}\\`);
 export function selectPaths(paths: string[]): void {

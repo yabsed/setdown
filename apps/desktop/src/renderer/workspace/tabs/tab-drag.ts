@@ -1,6 +1,5 @@
 import { imageSessions } from '../../image/image-edit-sessions';
 import { officeEditSession } from '../../office-edit/office-editors';
-import { draggedPaths, PROJECT_FILES } from '../../project/explorer/explorer-selection';
 import { fileDrag, FILE_DRAG_END } from '../../files/file-drag';
 import type { ClaimedTabTransfer, TransferableTab } from '../../../protocol/desktop-api';
 import { splitDirection, type EditorGroupPlacement, type EditorGroups } from '../../../core/workspace/editor-groups';
@@ -24,7 +23,6 @@ type Target = EditorGroupPlacement;
  * (Firefox `browser.tabs.dragDrop.createGroup.delayMS`). */
 const PAIR_DELAY = 240;
 const MIME = 'application/x-setdown-tab';
-const FILE = 'application/x-setdown-project-file';
 
 export function createTabDrag(options: Options) {
   let tabId: string | null = null, transferId: string | null = null;
@@ -220,10 +218,10 @@ export function createTabDrag(options: Options) {
     else window.dispatchEvent(event);
   });
   window.addEventListener('beforeunload', stopNativeDrag, { once: true });
-  // A folder tab's documents arrive as an OS file drag (file-drag.ts) and take the same placements as Explorer files.
+  // Documents dragged out of the Explorer or a folder tab arrive as an OS file drag (file-drag.ts) and take a tab's placements.
   const ownFiles = (event: DragEvent) => fileDrag.documents.length > 0 && fileDrag.owns(event);
   const supported = (event: DragEvent) => !!transferId || ownFiles(event)
-    || Array.from(event.dataTransfer?.types ?? []).some(type => type === MIME || type === FILE || type === PROJECT_FILES);
+    || Array.from(event.dataTransfer?.types ?? []).includes(MIME);
   // Over a folder tab, dragged files are a transfer into that folder: the folder
   // surface owns the drop, so it must keep receiving pointer events. Tabs still split it.
   const overFolder = (event: DragEvent) => !transferId && !sharedDragId
@@ -277,16 +275,21 @@ export function createTabDrag(options: Options) {
     options.groups.move(id, destination.groupId, destination.direction, destination.index, destination.cluster);
     options.render(); options.activate(id);
   }
-  window.addEventListener('dragstart', event => {
-    if (supported(event)) { sourceDrag = true; setDragging(true); options.shell.classList.add('is-tab-dragging'); }
-  });
-  // Explorer files use the workspace drop guides too, but have no tab-transfer
-  // token or TabChrome dragend callback. Cancellation/outside drops must release
-  // their input shield just as a completed in-window drop does.
-  window.addEventListener('dragend', () => {
-    if (sourceDrag && !transferId && !sharedDragId) reset();
-  });
-  // The OS file drag of a folder tab fires no dragend here; its guide must still be released.
+  /** Opens dragged documents at a placement, each one after the one before it. */
+  function openFiles(paths: readonly string[], destination: Target) {
+    void (async () => {
+      let placement = destination;
+      for (const path of paths) {
+        await options.openFile(path, placement);
+        // Only the first file creates a split. Subsequent files follow it in
+        // selection order and remain pinned in that same destination group.
+        const group = options.groups.focused;
+        const index = group.activeId ? group.tabs.indexOf(group.activeId) + 1 : group.tabs.length;
+        placement = { groupId: group.id, direction: null, index };
+      }
+    })().catch(error => console.error('Could not open dropped files', error));
+  }
+  // An OS file drag (the Explorer's, a folder tab's) fires no dragend here; its guide must still be released.
   window.addEventListener(FILE_DRAG_END, () => {
     if (fileGuide && !transferId && !sharedDragId) reset();
   });
@@ -307,8 +310,9 @@ export function createTabDrag(options: Options) {
     if (event.dataTransfer) event.dataTransfer.dropEffect = ownFiles(event) || (copying(event) && options.copy) ? 'copy' : 'move';
     if (!destination && !detachTarget) return;
     // A native Markdown view otherwise intercepts the next dragover/drop. Main
-    // cannot hide one while it runs a folder tab's OS drag, so those files
-    // skip the capture: over a native view they are an ordinary file drop.
+    // cannot hide one while it runs an OS file drag, and a web page must receive
+    // those files itself, so they skip the capture: over a native view they are
+    // an ordinary file drop.
     if (ownFiles(event)) fileGuide = true; else setDragging(true);
     options.shell.classList.add('is-tab-dragging');
     if (activeStrip) {
@@ -343,27 +347,15 @@ export function createTabDrag(options: Options) {
     const localId = tabId;
     const incoming = event.dataTransfer?.getData(MIME);
     const dropped = ownFiles(event) ? [...event.dataTransfer?.files ?? []].map(file => options.desktop.pathForFile(file)) : [];
-    const paths = dropped.length ? (fileDrag.dropped(dropped) ? dropped.filter(path => fileDrag.documents.includes(path)) : [])
-      : draggedPaths(event.dataTransfer, PROJECT_FILES, FILE);
+    // A selected folder is dragged whole; the documents picked inside it are not among the dropped files but open all the same.
+    const paths = fileDrag.dropped(dropped) ? [...fileDrag.documents] : [];
     reset();
     if (localId) {
       if (incoming) options.desktop.cancelTabTransfer(incoming);
       move(localId, destination, copying(event));
     } else if (incoming) {
       installIncoming(incoming, destination);
-    } else if (paths.length) {
-      void (async () => {
-        let placement = destination;
-        for (const path of paths) {
-          await options.openFile(path, placement);
-          // Only the first file creates a split. Subsequent files follow it in
-          // selection order and remain pinned in that same destination group.
-          const group = options.groups.focused;
-          const index = group.activeId ? group.tabs.indexOf(group.activeId) + 1 : group.tabs.length;
-          placement = { groupId: group.id, direction: null, index };
-        }
-      })().catch(error => console.error('Could not open dropped files', error));
-    }
+    } else if (paths.length) openFiles(paths, destination);
   }, true);
   window.addEventListener('dragleave', event => {
     if (!event.relatedTarget) {
@@ -432,6 +424,18 @@ export function createTabDrag(options: Options) {
         insideSource, event.dataTransfer?.dropEffect, { x: event.clientX, y: event.clientY });
     },
     cancel() { canceled = true; clearTarget(); setDragging(false); options.shell.classList.remove('is-tab-dragging'); }, reset,
+    /**
+     * This window's own file drag was dropped on a native view, which took the drop itself (see acceptTarget).
+     * Its documents open in that view's group, after the tab shown there. False when the files are not that drag's.
+     */
+    openOwnFiles(dropped: string[], tab: string): boolean {
+      if (!fileDrag.dropped(dropped)) return false;
+      const group = options.groups.owner(tab) ?? options.groups.focused;
+      const index = group.activeId ? group.tabs.indexOf(group.activeId) + 1 : group.tabs.length;
+      reset();
+      if (fileDrag.documents.length) openFiles([...fileDrag.documents], { groupId: group.id, direction: null, index });
+      return true;
+    },
   };
   return controller;
 }
