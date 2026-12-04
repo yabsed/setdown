@@ -37,6 +37,20 @@ Crossnote. `math-compat.test.ts`, `source-anchors.test.ts` and the real ordinary
 exclusion, native math double-click, edits and Undo. Existing preparation, focus,
 IME and latency guarantees and tolerances remain unchanged.
 
+A line holding only an image whose target is a URL or a `<…>` destination is an
+image. Pinned Crossnote reads any image-only line as a file embed unless the
+target's extension looks like an image: a web address ending in a query
+(`…?width=1280&size=1.77777778`) was downloaded and its bytes printed as text,
+and the `<…>` form Setdown's paste writes was read as a file name (ENOENT).
+`src/main/preview/standalone-images.ts` ends such lines with an empty HTML
+comment in the render worker, only where markdown-it parses paragraph or heading
+text, so code, math and HTML blocks keep their characters. Source text, line
+numbers, original columns and Undo are unchanged, and a plain local path
+(`![](notes.md)`) keeps Crossnote's embed. A document without such a line costs
+one substring search. `standalone-images.test.ts` renders through Crossnote with
+reads and `fetch` recorded; the real `preview/preview-local-links.spec.ts` loads
+both forms from a local server and checks that only the reader requests the image.
+
 ## Guarantees and ownership
 
 Language Support's left sidebar is app settings: download policy and the list of

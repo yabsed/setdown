@@ -1,6 +1,8 @@
 import { electron } from '../../support/electron/electron-app';
 import { expect, test } from '@playwright/test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { previews } from '../../support/preview/preview-view';
@@ -91,4 +93,45 @@ test('generated image and document links preserve reserved characters through th
     await expect(page.locator('.document-tab[aria-selected="true"] .tab-name')).toHaveText('note#part%25.md');
     await expect.poll(() => reading.evaluate("document.querySelector('.markdown-preview')?.textContent || ''")).toContain('Correct document.');
   } finally { await disposeApplication(app); await rm(root, { recursive: true, force: true }); }
+});
+
+test('an image-only line with a web address shows the image, not a file read or its bytes', async ({}, testInfo) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'setdown-web-image-'));
+  const png = await sharp({ create: { width: 2, height: 1, channels: 4, background: '#3366cc' } }).png().toBuffer();
+  const requests: { url?: string; agent?: string; accept?: string }[] = [];
+  const server = createServer((request, response) => {
+    requests.push({ url: request.url, agent: request.headers['user-agent'], accept: request.headers.accept });
+    response.writeHead(200, { 'content-type': 'image/png' }).end(png);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  // The address shape from a pasted news photo: the last "extension" is `.77777778`.
+  const address = `http://127.0.0.1:${port}/im-85854286?width=1280&size=1.77777778`;
+  const source = path.join(root, 'web image.md');
+  await writeFile(source, `# Web image\n\n![Remote image](<${address}>)\n\n![Bare address](${address})\n`);
+  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+  const app = await electron.launch({ args: ['.', source], env: { ...env, XDG_CONFIG_HOME: path.join(root, 'config') } });
+  try {
+    const reading = previews(app);
+    try {
+      await expect.poll(() => reading.evaluate("[...document.querySelectorAll('.markdown-preview img')].map(i => i.naturalWidth)"))
+        .toEqual([2, 2]);
+      const text = String(await reading.evaluate("document.querySelector('.markdown-preview')?.textContent || ''"));
+      expect(text).not.toContain('ENOENT');
+      expect(text).not.toContain('PNG');
+      // Only the reader loads the picture; the preview worker never downloads it.
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.filter(request => !/Chrome\//.test(request.agent ?? ''))).toEqual([]);
+    } finally {
+      const evidence = testInfo.outputPath('web-image.json');
+      await writeFile(evidence, JSON.stringify({ requests,
+        preview: await reading.evaluate("({html:document.querySelector('.markdown-preview')?.innerHTML,images:[...document.images].map(i=>({src:i.src,complete:i.complete,width:i.naturalWidth}))})"),
+      }, null, 2));
+      await testInfo.attach('web-image', { contentType: 'application/json', path: evidence });
+    }
+  } finally {
+    await disposeApplication(app);
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
 });

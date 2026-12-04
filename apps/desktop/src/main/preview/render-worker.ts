@@ -28,6 +28,7 @@ import { lineCount } from '../../core/document/document-state';
 import { installSourceAnchors, type MarkdownItLike } from './source-anchors';
 import { installKoreanEmphasis } from './korean-emphasis';
 import { installMathCompatibility, previewMathDelimiters } from './math-compat';
+import { keepStandaloneImagesAsImages, type BlockParser } from './standalone-images';
 import { previewRelativeReference, resolvePreviewFileReference } from './preview-resources';
 import { resourceUrl } from './resource-url';
 import { canonicalPath, isInside } from '../documents/file-system';
@@ -479,7 +480,9 @@ async function render(request: Extract<RenderWorkerRequest, { kind: 'render' }>)
     themeId,
   );
   const template = await engine.generateHTMLTemplateForPreview({
-    inputString: request.text.length > 0 ? request.text : '\n',
+    inputString: request.text.length > 0
+      ? keepStandaloneImagesAsImages(request.text, notebook.md as unknown as BlockParser)
+      : '\n',
     config,
     vscodePreviewPanel: {} as never,
     head: `<base href="${baseHref}">`,
