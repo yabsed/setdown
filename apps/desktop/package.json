@@ -134,6 +134,8 @@
       "dist-electron/kernel-bridge.py",
       "dist-electron/pyright-thread-entry.cjs",
       "dist-electron/language-host/**/*",
+      "dist-electron/video-host/**/*",
+      "dist-electron/video-mpris.py",
       "dist-electron/x11-pinch.py",
       "dist-electron/file-manager-dbus.py",
       "dist-electron/x11-file-drag.py",
@@ -168,7 +170,13 @@
       "icon": "build/icon.png"
     },
     "deb": {
-      "packageName": "setdown"
+      "packageName": "setdown",
+      "recommends": [
+        "libappindicator3-1",
+        "libva2",
+        "libva-drm2",
+        "libpulse0"
+      ]
     },
     "rpm": {
       "packageName": "setdown"
@@ -239,7 +247,35 @@
       {
         "ext": [
           "mp4",
-          "webm"
+          "m4v",
+          "webm",
+          "mkv",
+          "mk3d",
+          "avi",
+          "divx",
+          "mov",
+          "qt",
+          "wmv",
+          "asf",
+          "flv",
+          "f4v",
+          "mpg",
+          "mpeg",
+          "mpe",
+          "m2v",
+          "vob",
+          "m2ts",
+          "trp",
+          "3gp",
+          "3g2",
+          "ogv",
+          "ogm",
+          "rm",
+          "rmvb",
+          "mxf",
+          "wtv",
+          "dv",
+          "nut"
         ],
         "name": "Video",
         "description": "Video",

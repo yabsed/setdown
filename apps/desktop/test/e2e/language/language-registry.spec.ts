@@ -202,7 +202,8 @@ test('Zed rejects a broken Rust shim and connects its cached server without the 
     PATH: bin + ':/usr/bin:/bin', CONDA_PREFIX: '', VIRTUAL_ENV: '', SETDOWN_LSP_INHERIT_ENV: '1', SETDOWN_RUST_ANALYZER_PATH: '' } });
   try {
     const page = await application.firstWindow(); await focusApplication(application);
-    await expect(page.locator('.editor-host')).toHaveAttribute('data-language-server', 'ready');
+    // The first start of a tool after the application's own: the wait the other language specs give it (five seconds were not enough in a full contract run).
+    await expect(page.locator('.editor-host')).toHaveAttribute('data-language-server', 'ready', { timeout: 25_000 });
     expect(await readFile(probe, 'utf8')).toContain('--help');
     const messages = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     await expect.poll(async () => (await messages()).filter(m => m.method === 'open').length).toBe(1);
@@ -339,7 +340,8 @@ test('an imported npm profile starts automatically and supplies completion witho
     GOBIN: '', PIPX_BIN_DIR: '', UV_TOOL_BIN_DIR: '', XDG_BIN_HOME: '', SETDOWN_LSP_INHERIT_ENV: '1' } });
   try {
     const page = await application.firstWindow(); await focusApplication(application);
-    await expect(page.locator('.editor-host')).toHaveAttribute('data-language-server', 'ready');
+    // The first start of a tool after the application's own: the wait the other language specs give it (five seconds were not enough in a full contract run).
+    await expect(page.locator('.editor-host')).toHaveAttribute('data-language-server', 'ready', { timeout: 25_000 });
     await expect.poll(async () => (await messages()).filter(m => m.method === 'open').length).toBe(1);
     const original = (await messages())[0];
     expect(original.args).toEqual(['--stdio']); expect(original.params.initializationOptions.provideFormatter).toBe(true);

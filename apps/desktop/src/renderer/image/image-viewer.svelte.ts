@@ -4,7 +4,8 @@ import { parentFolder } from '../../core/files/folder-presentation';
 import { imageKey, type ImageKeyCommand } from '../../core/image/image-keys';
 import { IMAGE_BACKGROUNDS, IMAGE_TRANSPARENCIES, menuZoom, type ImageMenuCommand, type ImageMenuContext } from '../../core/image/image-menu';
 import { flipped, readOrientation, rotated, swapsSides, UPRIGHT, type Orientation } from '../../core/image/image-orientation';
-import { afterRemoval, NAME_ORDER, neighbour, positionLabel, siblingImages, type SiblingOrder } from '../../core/image/image-siblings';
+import { isImageDocument, isVideoDocument } from '../../core/document/document-profile';
+import { afterRemoval, NAME_ORDER, neighbour, positionLabel, siblingMedia, type SiblingOrder } from '../../core/image/image-siblings';
 import { autoScale, clampScale, isAutoZoom, MAX_SCALE, MIN_SCALE, pointUnder, scaleSlider, scrollFor, sliderScale, stageSize, startingZoom, tabZoomStep, zoomStep, type ImageZoom, type Point, type Size } from '../../core/image/image-zoom';
 import { Slideshow, slideshowInterval } from '../../core/image/slideshow';
 import type { ImageReadingPosition, ReadingPosition } from '../../core/reading/reading-position';
@@ -14,6 +15,7 @@ import type { FileProperties, FolderEntry } from '../../protocol/files';
 import { TabZoom } from '../editor/tab-zoom';
 import type { ImagePort } from '../ports/desktop-port';
 import type { AppActions } from '../ports/ui-actions';
+import { carryFullScreen, fullScreenCarried, takeFullScreen } from '../workspace/media-fullscreen';
 import { ImageLibrary, sameVersion, type LoadedImage } from './image-library';
 import { lastPictureZoom, registerImageViewer, rememberPictureZoom, rememberViewerPreferences, viewerPreferences } from './image-viewer-state.svelte';
 
@@ -87,7 +89,10 @@ export class ImageViewer {
   editing = false;
   focused = false;
 
-  readonly siblings = $derived(siblingImages(this.entries, this.order, this.path));
+  /** The files a step leads through: the folder's pictures and its videos, which the player of the same tab shows. */
+  readonly siblings = $derived(siblingMedia(this.entries, this.order, this.path));
+  /** What a slideshow shows and what is decoded ahead: the pictures among them. */
+  readonly pictures = $derived(this.siblings.filter(isImageDocument));
   readonly position = $derived(positionLabel(this.siblings, this.path));
   readonly entryOf = $derived(new Map(this.entries.map(entry => [entry.path, entry])));
   readonly oriented = $derived.by((): Size => {
@@ -105,7 +110,8 @@ export class ImageViewer {
   private readonly library = new ImageLibrary();
   private readonly wheelZoom = new ContentZoomInput();
   private readonly slideshow = new Slideshow({ set: (callback, milliseconds) => setTimeout(callback, milliseconds), clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) },
-    () => this.step(1, viewerPreferences.loop), () => this.showChanged());
+    // A slideshow is of pictures: it passes the videos between them.
+    () => this.step(1, viewerPreferences.loop, this.pictures), () => this.showChanged());
   private host: HTMLElement | undefined;
   private tabZoom: TabZoom | undefined;
   private version: DiskVersion | undefined;
@@ -157,6 +163,8 @@ export class ImageViewer {
       rememberPictureZoom(tabId, factor);
       void this.layout();
     });
+    // Arrived from a video that was full screen: the window still is, and it is this viewer's now.
+    if (takeFullScreen(tabId)) { this.fullscreen = true; this.reveal(); }
     const wheel = (event: WheelEvent) => this.wheel(event);
     host.addEventListener('wheel', wheel, { passive: false });
     // A hidden view is not laid out; it is when it is shown again.
@@ -174,7 +182,7 @@ export class ImageViewer {
     return () => {
       this.showOwnsScreen = false; this.slideshow.stop();
       this.dead = true;
-      if (this.fullscreen) void desktop.setImageFullScreen(false).catch(() => {});
+      if (this.fullscreen && !fullScreenCarried(tabId)) void desktop.setImageFullScreen(false).catch(() => {});
       if (this.watched !== null) desktop.files.watch(this.token, null);
       for (const stop of stops) stop();
       this.tabZoom?.dispose(); host.removeEventListener('wheel', wheel); observer.disconnect();
@@ -369,8 +377,11 @@ export class ImageViewer {
     this.wanted = path; this.direction = direction;
     // A step that did not happen leaves a running slideshow on its picture for another interval.
     const stayed = () => { if (this.wanted === path) { this.wanted = null; this.slideshow.shown(); } };
-    return this.options.actions.imageNavigate(this.options.tabId, path).then(async done => {
-      if (!done) stayed();
+    // A video is shown by the player, another surface of this tab: full screen goes there with the step.
+    const { tabId, desktop } = this.options, carry = this.fullscreen && isVideoDocument(path);
+    if (carry) carryFullScreen(tabId, () => void desktop.setImageFullScreen(false).catch(() => {}));
+    return this.options.actions.imageNavigate(tabId, path).then(async done => {
+      if (!done) { if (carry) takeFullScreen(tabId); stayed(); }
       else {
         // The tab has moved; the picture it now names has been taken up by then. A file known under
         // another address (a link) arrives under that one, and the step is over all the same.
@@ -378,7 +389,7 @@ export class ImageViewer {
         if (this.wanted === path) this.wanted = null;
       }
       return done;
-    }, cause => { stayed(); throw cause; });
+    }, cause => { if (carry) takeFullScreen(tabId); stayed(); throw cause; });
   }
   go(path: string, direction: -1 | 1 = 1): void {
     if (path === (this.wanted ?? this.path)) return;
@@ -388,8 +399,8 @@ export class ImageViewer {
    * The picture before or after. Past either end the step comes round to the other, as Gwenview's
    * does, and says so; false where there is nowhere to go.
    */
-  step(delta: -1 | 1, wrap = true): boolean {
-    const list = this.siblings, from = this.wanted ?? this.path;
+  step(delta: -1 | 1, wrap = true, list: readonly string[] = this.siblings): boolean {
+    const from = this.wanted ?? this.path;
     const next = neighbour(list, from, delta, wrap, this.place);
     if (!next) return false;
     const index = list.indexOf(from), target = list.indexOf(next);
@@ -412,7 +423,7 @@ export class ImageViewer {
       const near = [...new Set([neighbour(this.siblings, path, this.direction, true, this.place), neighbour(this.siblings, path, back, true, this.place)])]
         .filter((item): item is string => !!item && item !== path);
       for (const sibling of near) {
-        if ((this.entryOf.get(sibling)?.size ?? Infinity) > PRELOAD_LIMIT || this.library.peek(sibling)) continue;
+        if (!isImageDocument(sibling) || (this.entryOf.get(sibling)?.size ?? Infinity) > PRELOAD_LIMIT || this.library.peek(sibling)) continue;
         void this.library.load(sibling, undefined, () => this.options.desktop.readSiblingImage(path, sibling)).catch(() => {});
       }
       this.library.retain([path, ...near]);
@@ -505,7 +516,7 @@ export class ImageViewer {
   /** A slideshow fills the screen, as Gwenview's and gThumb's do, and gives the window back when it ends. */
   toggleShow(): void {
     if (this.slideshow.active) { this.slideshow.stop(); return; }
-    if (this.siblings.length < 2) return;
+    if (this.pictures.length < 2) return;
     this.showOwnsScreen = !this.fullscreen;
     void this.setFullScreen(true);
     this.slideshow.start(viewerPreferences.interval);

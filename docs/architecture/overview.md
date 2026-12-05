@@ -39,6 +39,7 @@ Setdown은 하나의 데스크톱 앱으로 배포한다. 최상위 소스 디�
 | 네이티브 미리보기 | `main/preview/`, `preview-runtime/`, `renderer/reader/`. 성능 계약 확인 필수 |
 | 확장 ZIP/CRX 해석 | `main/browser/extension-package.ts`. Node crypto/zlib을 사용하는 main 전용 코드 |
 | 외부 확장 빌드 | `scripts/browser/build-ublock.mjs`, `extension-preload.mjs`. 패치 실패 조건·pins 보존 |
+| 동영상 재생 | `main/video/`(엔진 프로세스·썸네일 엔진·자막 파일·IPC 권한·미디어 키 `video-mpris`), `renderer/video/`(화면, 설정 창, 두 엔진), `core/video/`(키 표·명령 허용 목록·설정 규칙·자막 파서). 폴더 넘기기 목록은 그림 뷰어와 같이 쓴다(`core/image/image-siblings.ts`의 `siblingMedia`). 엔진 본체는 `tooling/video-host`, 빌드는 `tooling/media-build` |
 
 `renderer/workspace/workspace-view.svelte.ts`에는 표시 상태를 둔다. UI 액션의 최종
 조립 타입은 `renderer/ports/ui-actions.ts`, 텍스트 편집 자료형은
@@ -64,8 +65,15 @@ flowchart LR
 
 `MediaCache`는 현재 읽기 전용 PDF·이미지·영상 화면의 캐시다. 기본 용량, 보이는
 화면 보호, 버전별 무효화와 자원 해제 정책은 유지한다. 앞으로 이미지 편집 기능을
-만들 때 편집 이력을 이 화면 캐시에 넣지 않는다. 바이너리 편집·영상 엔진의 계약은
-실제 요구사항이 생길 때 정하며 이번 정리에는 빈 엔진 구현을 추가하지 않았다.
+만들 때 편집 이력을 이 화면 캐시에 넣지 않는다. 영상 화면의 캐시 키는 이미지처럼
+탭 하나이고, 폴더의 앞뒤 영상으로 넘어갈 때 같은 화면과 같은 엔진이 새 문서를 받는다.
+
+영상은 탭마다 별도 프로세스(`setdown-video-host`, libmpv)가 재생한다. 디코더는 임의의
+파일을 읽다가 죽을 수 있고, 그때 저장하지 않은 문서를 가진 앱이 함께 죽으면 안 되기
+때문이다. 화면(`renderer/video/VideoSurface.svelte`)은 `video-engine.ts`의 한 인터페이스로
+이 엔진(`mpv-engine.ts`)과 페이지의 `<video>` 엔진(`element-engine.ts`)을 똑같이 다룬다.
+계약과 벗어난 점, 검사는 [reading-surfaces.md](../contracts/reading-surfaces.md)의
+"Video player" 절에 있다.
 
 ## 공개 연결부와 어댑터
 

@@ -1,0 +1,14 @@
+const { sharedTexture, ipcRenderer } = require('electron');
+sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }) => {
+  try {
+    const frame = importedSharedTexture.getVideoFrame();
+    const canvas = new OffscreenCanvas(frame.displayWidth, frame.displayHeight);
+    const context = canvas.getContext('2d');
+    context.drawImage(frame, 0, 0);
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const pixel = (x, y) => Array.from(data.slice((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4));
+    ipcRenderer.send('spike-result', { ok: true, format: frame.format, width: frame.displayWidth, height: frame.displayHeight,
+      left: pixel(40, 128), right: pixel(215, 128) });
+    frame.close(); importedSharedTexture.release();
+  } catch (error) { ipcRenderer.send('spike-result', { ok: false, error: String(error && error.stack || error) }); }
+});

@@ -500,7 +500,9 @@ and explicit compatibility limits are in `browser-extension-runtime.md`.
 without focusing or showing the hidden web page in Reader mode.
 The Electron test helper enables Chromium sandbox, matching production and
 allowing MV3 service-worker preloads to run.
-Terminal, video and PDF/image bars use the same tab factor; PDF/image rendering
+Terminal, video and PDF/image bars use the same tab factor; a video applies it
+inside its engine (`video-zoom`: the picture grows in a surface that keeps its
+size, `video-reader.spec.ts`); PDF/image rendering
 applies it to the original size (a PDF's Fit writes the calculated percentage to the tab; a fitted picture shows
 the scale it is seen at and leaves the tab's percentage as it is). Each split's controls
 address its own tab. Updates from wheels and menus keep the addressed tab's percentage current; indicators add no native captures, navigation,

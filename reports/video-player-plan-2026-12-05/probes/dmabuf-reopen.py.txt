@@ -1,0 +1,10 @@
+# Can another process of the same user reopen a dmabuf through /proc/<pid>/fd/<n>?
+import os, sys
+pid, fd = sys.argv[1], sys.argv[2]
+path = f"/proc/{pid}/fd/{fd}"
+print("target:", os.readlink(path))
+try:
+    mine = os.open(path, os.O_RDWR)
+    print("reopened as fd", mine, "->", os.readlink(f"/proc/self/fd/{mine}"), "size", os.lseek(mine, 0, os.SEEK_END))
+except OSError as error:
+    print("reopen failed:", error)

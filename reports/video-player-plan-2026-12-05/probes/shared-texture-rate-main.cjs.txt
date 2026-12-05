@@ -1,0 +1,55 @@
+// Sustained shared-texture throughput: imports one of three dmabufs per frame, sends it to a sandboxed
+// renderer, and measures the round trip. Phase "paced" targets a fixed rate; phase "unpaced" goes as fast as it can.
+const { app, BrowserWindow, sharedTexture, ipcMain } = require('electron');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'spike-profile-')));
+const fds = process.env.SPIKE_FDS.split(',').map(Number), stride = Number(process.env.SPIKE_STRIDE), modifier = process.env.SPIKE_MODIFIER;
+const width = Number(process.env.SPIKE_W), height = Number(process.env.SPIKE_H), rate = Number(process.env.SPIKE_RATE || 60);
+const wall = () => performance.timeOrigin + performance.now();
+const stats = (values) => { if (!values.length) return null; const s = [...values].sort((a, b) => a - b); const at = (q) => s[Math.min(s.length - 1, Math.floor(q * s.length))];
+  return { n: s.length, mean: +(s.reduce((a, b) => a + b, 0) / s.length).toFixed(2), p50: +at(0.5).toFixed(2), p95: +at(0.95).toFixed(2), p99: +at(0.99).toFixed(2), max: +s[s.length - 1].toFixed(2) }; };
+const cpu = () => Object.fromEntries(app.getAppMetrics().map(m => [`${m.type}${m.name ? ':' + m.name : ''}:${m.pid}`, +m.cpu.percentCPUUsage.toFixed(1)]));
+const result = { width, height, rate, stride, modifier, ozone: app.commandLine.getSwitchValue('ozone-platform') || '(default)' };
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 1280, height: 720, webPreferences: { preload: path.join(__dirname, 'preload3.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  await win.loadFile(path.join(__dirname, 'index3.html'));
+  const gpu = await app.getGPUInfo('complete').catch((error) => ({ error: String(error) }));
+  result.gl = gpu.auxAttributes?.glRenderer; result.gpuError = gpu.error; result.devices = gpu.gpuDevice?.map(d => `${d.vendorId.toString(16)}:${d.deviceId.toString(16)}${d.active ? ' active' : ''}`);
+  result.featuresAtStart = app.getGPUFeatureStatus();
+  let released = 0;
+  const send = async (index) => {
+    const slot = index % fds.length, started = performance.now();
+    const imported = sharedTexture.importSharedTexture({ textureInfo: { pixelFormat: 'bgra', codedSize: { width, height }, visibleRect: { x: 0, y: 0, width, height },
+      timestamp: Math.round(wall() * 1000),
+      handle: { nativePixmap: { planes: [{ fd: fds[slot], stride, offset: 0, size: stride * height }], modifier, supportsZeroCopyWebGpuImport: false } } },
+      allReferencesReleased: () => { released++; } });
+    const importedAt = performance.now();
+    await sharedTexture.sendSharedTexture({ frame: win.webContents.mainFrame, importedSharedTexture: imported });
+    imported.release();
+    return { importCost: importedAt - started, roundTrip: performance.now() - started };
+  };
+  const run = async (name, seconds, paced) => {
+    win.webContents.send('spike-phase', name); await new Promise(r => setTimeout(r, 200));
+    cpu(); const begun = performance.now(); let index = 0, late = 0; const importCost = [], roundTrip = [];
+    while (performance.now() - begun < seconds * 1000) {
+      if (paced) { const due = begun + index * 1000 / rate, wait = due - performance.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); else if (wait < -1000 / rate) late++; }
+      const t = await send(index++); importCost.push(t.importCost); roundTrip.push(t.roundTrip);
+    }
+    const elapsed = (performance.now() - begun) / 1000;
+    result[name] = { sent: index, seconds: +elapsed.toFixed(2), fps: +(index / elapsed).toFixed(1), lateTicks: late, importCostMs: stats(importCost), roundTripMs: stats(roundTrip), cpuPercent: cpu() };
+    await new Promise(r => setTimeout(r, 300));
+  };
+  try {
+    await run('warmup', 1, true);
+    await run('paced', 10, true);
+    await run('unpaced', 5, false);
+    win.webContents.send('spike-phase', null);
+    const renderer = await new Promise(resolve => { ipcMain.once('spike-collected', (_e, value) => resolve(value)); win.webContents.send('spike-collect'); });
+    for (const name of Object.keys(renderer)) { const p = renderer[name];
+      result[name].renderer = { received: p.received, drawn: p.drawn, errors: p.errors, rafTicks: p.rafTicks, rafWithNewFrame: p.rafWithNewFrame, samples: p.samples.slice(0, 4),
+        receiveLatencyMs: stats(p.receiveLatency), presentLatencyMs: stats(p.presentLatency), drawCostMs: stats(p.drawCost) }; }
+    result.released = released; result.featuresAtEnd = app.getGPUFeatureStatus();
+  } catch (error) { result.error = String(error && error.stack || error); }
+  fs.writeFileSync(process.env.SPIKE_OUT, JSON.stringify(result, null, 1)); app.exit(0);
+});
+setTimeout(() => { result.timeout = true; fs.writeFileSync(process.env.SPIKE_OUT, JSON.stringify(result, null, 1)); app.exit(1); }, 60000);

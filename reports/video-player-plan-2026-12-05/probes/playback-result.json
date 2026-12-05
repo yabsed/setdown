@@ -1,0 +1,279 @@
+{
+ "versions": {
+  "electron": "45.3.3",
+  "chrome": "156.0.8078.100",
+  "node": "24.22.3",
+  "icu": "78.2"
+ },
+ "ozone": "x11",
+ "display": {
+  "DISPLAY": ":99"
+ },
+ "sharedTexture": {
+  "importSharedTexture": "function",
+  "sendSharedTexture": "function"
+ },
+ "mainEucKr": "쌰롥웟 한글",
+ "gpuFeatures": {
+  "2d_canvas": "disabled_software",
+  "direct_rendering_display_compositor": "disabled_off_ok",
+  "gpu_compositing": "disabled_software",
+  "multiple_raster_threads": "disabled_off",
+  "opengl": "disabled_off",
+  "rasterization": "disabled_software",
+  "raw_draw": "disabled_off_ok",
+  "skia_graphite": "disabled_off",
+  "trees_in_viz": "disabled_off",
+  "video_decode": "disabled_software",
+  "video_encode": "disabled_software",
+  "vulkan": "disabled_off",
+  "webgl": "disabled_off",
+  "webgpu": "disabled_off",
+  "webgpu_on_vk_via_gl_interop": "disabled_off",
+  "webnn": "disabled_off"
+ },
+ "files": {
+  "3gp_h263_amr.3gp": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams"
+  },
+  "avi_divx3_mp3.avi": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "avi_h264_ac3.avi": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "avi_xvid_mp3.avi": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "flv_flv1_mp3.flv": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "flv_h264_aac.flv": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "m2ts_h264_ac3.m2ts": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "mkv_h264_aac.mkv": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.86,
+   "vBytes": 35922,
+   "aBytes": 10767
+  },
+  "mkv_h264_dts.mkv": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 1,
+   "vBytes": 38908,
+   "aBytes": 0
+  },
+  "mkv_h264_opus.mkv": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.9,
+   "vBytes": 36638,
+   "aBytes": 11260
+  },
+  "mkv_h264hi10p_flac.mkv": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.9,
+   "vBytes": 37091,
+   "aBytes": 19264
+  },
+  "mkv_hevc10_eac3.mkv": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams"
+  },
+  "mkv_hevc_ac3.mkv": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams"
+  },
+  "mkv_mpeg4_mp3.mkv": {
+   "state": "loaded",
+   "w": 0,
+   "h": 0,
+   "t": 0.9,
+   "vBytes": 0,
+   "aBytes": 10240
+  },
+  "mkv_vp9_opus.mkv": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.91,
+   "vBytes": 47218,
+   "aBytes": 11260
+  },
+  "mov_h264_aac.mov": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.9,
+   "vBytes": 36638,
+   "aBytes": 11143
+  },
+  "mov_prores_pcm.mov": {
+   "state": "loaded",
+   "w": 0,
+   "h": 0,
+   "t": 0.9,
+   "vBytes": 0,
+   "aBytes": 110592
+  },
+  "mp4_av1_opus.mp4": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.91,
+   "vBytes": 38684,
+   "aBytes": 11260
+  },
+  "mp4_h264_aac.mp4": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.9,
+   "vBytes": 36638,
+   "aBytes": 11143
+  },
+  "mp4_h264_ac3.mp4": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 1,
+   "vBytes": 38908,
+   "aBytes": 0
+  },
+  "mp4_h264_mp3.mp4": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.9,
+   "vBytes": 36638,
+   "aBytes": 10448
+  },
+  "mp4_hevc_aac.mp4": {
+   "state": "loaded",
+   "w": 0,
+   "h": 0,
+   "t": 0.9,
+   "vBytes": 0,
+   "aBytes": 10887
+  },
+  "mpg_mpeg1_mp2.mpg": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "mpg_mpeg2_mp2.mpg": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "ogv_theora_vorbis.ogv": {
+   "state": "loaded",
+   "w": 0,
+   "h": 0,
+   "t": 0.89,
+   "vBytes": 0,
+   "aBytes": 2123
+  },
+  "rm_rv20_ac3.rm": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "ts_h264_aac.ts": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "ts_mpeg2_mp2.ts": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "vob_mpeg2_ac3.vob": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  },
+  "webm_vp8_vorbis.webm": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.9,
+   "vBytes": 36018,
+   "aBytes": 2123
+  },
+  "webm_vp9_opus.webm": {
+   "state": "loaded",
+   "w": 320,
+   "h": 180,
+   "t": 0.91,
+   "vBytes": 47218,
+   "aBytes": 11260
+  },
+  "wmv_wmv2_wma.wmv": {
+   "state": "error",
+   "code": 4,
+   "msg": "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+  }
+ },
+ "mse": {
+  "video/mp4; codecs=\"avc1.640028\"": true,
+  "video/mp4; codecs=\"hvc1.1.6.L93.B0\"": false,
+  "video/mp4; codecs=\"hev1.1.6.L93.B0\"": false,
+  "video/mp4; codecs=\"av01.0.05M.08\"": true,
+  "video/mp4; codecs=\"vp09.00.10.08\"": true,
+  "video/webm; codecs=\"vp9,opus\"": true,
+  "video/mp4; codecs=\"mp4a.40.2\"": true,
+  "video/mp4; codecs=\"ac-3\"": false,
+  "video/mp4; codecs=\"ec-3\"": false,
+  "video/mp4; codecs=\"dtsc\"": false,
+  "video/mp4; codecs=\"opus\"": true,
+  "video/mp4; codecs=\"flac\"": true,
+  "video/mp2t; codecs=\"avc1.640028\"": true,
+  "video/x-matroska; codecs=\"avc1.640028\"": false
+ },
+ "webcodecs": {
+  "avc1.640028": true,
+  "hvc1.1.6.L93.B0": false,
+  "hev1.2.4.L120.B0": false,
+  "av01.0.05M.08": true,
+  "vp09.00.10.08": true,
+  "vp8": true,
+  "audio mp4a.40.2": true,
+  "audio opus": true,
+  "audio flac": true,
+  "audio mp3": true,
+  "audio vorbis": true,
+  "audio ac-3": false,
+  "audio ec-3": false
+ },
+ "rendererEucKr": "쌰롥웟 한글",
+ "webgpu": true,
+ "videoFrame": "function"
+}

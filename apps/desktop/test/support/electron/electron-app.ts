@@ -10,7 +10,9 @@ export const electron = {
    * Setdown's in-app chooser through the real UI instead.
    */
   launch: (options: Parameters<typeof _electron.launch>[0] = {}) => _electron.launch({ executablePath, chromiumSandbox: true, ...options,
-    env: { ...(options.env ?? process.env) as Record<string, string>, SETDOWN_NATIVE_DIALOGS: options.env?.SETDOWN_NATIVE_DIALOGS ?? '1' } }),
+    env: { ...(options.env ?? process.env) as Record<string, string>, SETDOWN_NATIVE_DIALOGS: options.env?.SETDOWN_NATIVE_DIALOGS ?? '1',
+      // A video opened by a test makes no sound on the computer the tests run on.
+      SETDOWN_VIDEO_AUDIO_OUTPUT: options.env?.SETDOWN_VIDEO_AUDIO_OUTPUT ?? process.env.SETDOWN_VIDEO_AUDIO_OUTPUT ?? 'null' } }),
 };
 
 export type TestApplication = Awaited<ReturnType<typeof electron.launch>>;

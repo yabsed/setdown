@@ -299,7 +299,7 @@
             <button type="button" role="menuitem" onclick={() => tool('rename')}>Rename…<kbd>F2</kbd></button>
             <button type="button" role="menuitem" onclick={() => tool('trash')}>Move to Trash<kbd>Delete</kbd></button>
             <hr />
-            <button type="button" role="menuitem" disabled={viewer.siblings.length < 2} onclick={() => tool('slideshow')}>Presentation<kbd>F5</kbd></button>
+            <button type="button" role="menuitem" disabled={viewer.pictures.length < 2} onclick={() => tool('slideshow')}>Presentation<kbd>F5</kbd></button>
           </div>
         {/if}
       </span>

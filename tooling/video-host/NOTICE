@@ -1,0 +1,26 @@
+Setdown video host
+
+setdown-video-host plays video for Setdown in a process of its own. It links libmpv.so.2, which is built from
+the vendor/mpv and vendor/ffmpeg submodules by tooling/media-build and contains, linked in statically:
+
+  mpv               GPL-2.0-or-later   https://github.com/mpv-player/mpv
+  FFmpeg            GPL-3.0-or-later   https://git.ffmpeg.org/ffmpeg.git   (configured with --enable-gpl --enable-version3)
+  libass            ISC                https://github.com/libass/libass
+  libplacebo        LGPL-2.1-or-later  https://code.videolan.org/videolan/libplacebo
+  dav1d             BSD-2-Clause       https://code.videolan.org/videolan/dav1d
+  uchardet          MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later   https://gitlab.freedesktop.org/uchardet/uchardet
+  libdisplay-info   MIT                https://gitlab.freedesktop.org/emersion/libdisplay-info
+  Lua 5.1           MIT                https://www.lua.org
+  nv-codec-headers  MIT (headers only) https://github.com/FFmpeg/nv-codec-headers
+
+The combined library is distributed under the GNU General Public License, version 3 or later. The licence texts
+are in the licenses directory beside this file. SOURCES.txt names the exact commit or archive of each part and the
+tools that built it; the build recipe is tooling/media-build in Setdown's source, and the mpv and FFmpeg sources
+are the vendor/mpv and vendor/ffmpeg submodules at the commits named there.
+
+setdown-video-host itself (tooling/video-host) and video-fd.node (tooling/video-fd) are part of Setdown.
+The player's icons (apps/desktop/src/renderer/video/video-icons.ts), its key table and the two shaders that mirror
+the picture (tooling/video-host/shaders) come from Cine,
+GPL-3.0-or-later, https://github.com/diegopvlk/Cine. The rows and rules of the Preferences, the options of the
+thumbnail player and the media-control service (apps/desktop/src/main/video/video-mpris.py) follow Cine's
+preferences.py, mpv_gl_area.py and mpris.py.

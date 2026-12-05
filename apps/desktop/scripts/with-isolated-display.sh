@@ -42,6 +42,8 @@ chmod 700 "$setdown_runtime"
 # Xvfb alone is insufficient when Electron inherits the desktop Wayland socket.
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
 export XDG_RUNTIME_DIR="$setdown_runtime" GIO_USE_VFS=local
+# A hidden test makes no sound either: Setdown's video player opens no sound device unless a caller names one.
+export SETDOWN_VIDEO_AUDIO_OUTPUT="${SETDOWN_VIDEO_AUDIO_OUTPUT:-null}"
 
 run_wayland_display() {
   set -euo pipefail

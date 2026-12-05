@@ -1,0 +1,53 @@
+// Allocates one GBM buffer, paints two colours into it, and execs the given command with the
+// dmabuf file descriptor left open. No Mesa headers are installed, so the few prototypes are declared here.
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+struct gbm_device; struct gbm_bo;
+struct gbm_device *gbm_create_device(int fd);
+struct gbm_bo *gbm_bo_create(struct gbm_device *, uint32_t, uint32_t, uint32_t format, uint32_t flags);
+int gbm_bo_get_fd(struct gbm_bo *);
+uint32_t gbm_bo_get_stride(struct gbm_bo *);
+uint64_t gbm_bo_get_modifier(struct gbm_bo *);
+void *gbm_bo_map(struct gbm_bo *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t flags, uint32_t *stride, void **map_data);
+void gbm_bo_unmap(struct gbm_bo *, void *map_data);
+struct gbm_bo *gbm_bo_create_with_modifiers(struct gbm_device *, uint32_t, uint32_t, uint32_t format, const uint64_t *modifiers, unsigned count);
+
+#define FOURCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+enum { W = 256, H = 256, USE_RENDERING = 1 << 2, USE_LINEAR = 1 << 4, TRANSFER_WRITE = 1 << 1 };
+
+int main(int argc, char **argv) {
+  if (argc < 4) { fprintf(stderr, "usage: helper <render-node> <linear|native> <command...>\n"); return 2; }
+  int drm = open(argv[1], O_RDWR | O_CLOEXEC);
+  if (drm < 0) { perror("open render node"); return 1; }
+  struct gbm_device *device = gbm_create_device(drm);
+  if (!device) { fprintf(stderr, "gbm_create_device failed\n"); return 1; }
+  uint32_t flags = USE_RENDERING | (argv[2][0] == 'l' ? USE_LINEAR : 0);
+  uint64_t linear = 0;
+  struct gbm_bo *bo = argv[2][0] == 'm' ? gbm_bo_create_with_modifiers(device, W, H, FOURCC('A', 'R', '2', '4'), &linear, 1)
+    : gbm_bo_create(device, W, H, FOURCC('A', 'R', '2', '4'), flags);
+  if (!bo) { fprintf(stderr, "gbm_bo_create failed\n"); return 1; }
+  uint32_t map_stride = 0; void *map_data = NULL;
+  uint8_t *pixels = gbm_bo_map(bo, 0, 0, W, H, TRANSFER_WRITE, &map_stride, &map_data);
+  if (!pixels) { fprintf(stderr, "gbm_bo_map failed\n"); return 1; }
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+    uint8_t *p = pixels + (size_t)y * map_stride + (size_t)x * 4;   // memory order: B, G, R, A
+    if (x < W / 2) { p[0] = 0x20; p[1] = 0x80; p[2] = 0xE0; } else { p[0] = 0xF0; p[1] = 0xC8; p[2] = 0x10; }
+    p[3] = 0xFF;
+  }
+  gbm_bo_unmap(bo, map_data);
+  int fd = gbm_bo_get_fd(bo);
+  if (fd < 0) { fprintf(stderr, "gbm_bo_get_fd failed\n"); return 1; }
+  fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) & ~FD_CLOEXEC);
+  char text[64];
+  snprintf(text, sizeof text, "%d", fd); setenv("SPIKE_FD", text, 1);
+  snprintf(text, sizeof text, "%u", gbm_bo_get_stride(bo)); setenv("SPIKE_STRIDE", text, 1);
+  snprintf(text, sizeof text, "%llu", (unsigned long long)gbm_bo_get_modifier(bo)); setenv("SPIKE_MODIFIER", text, 1);
+  setenv("SPIKE_NODE", argv[1], 1);
+  execvp(argv[3], &argv[3]);
+  perror("exec"); return 1;
+}

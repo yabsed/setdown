@@ -1,0 +1,53 @@
+// Bare-Electron probe: which containers/codecs the built-in <video> plays, and a few API facts.
+const { app, BrowserWindow, sharedTexture } = require('electron');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), { pathToFileURL } = require('node:url');
+const clipsDir = process.env.PROBE_CLIPS, outFile = process.env.PROBE_OUT, cp949Hex = process.env.PROBE_CP949_HEX;
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'probe-profile-')));
+const pageTest = async (clips, hex) => {
+  const play = (src) => new Promise((resolve) => {
+    const v = document.createElement('video'); v.volume = 0; v.src = src; document.body.append(v);
+    const done = (r) => { clearTimeout(timer); v.remove(); resolve(r); };
+    const timer = setTimeout(() => done({ state: 'timeout' }), 8000);
+    v.addEventListener('error', () => done({ state: 'error', code: v.error?.code, msg: v.error?.message }));
+    v.addEventListener('loadeddata', async () => {
+      try { await v.play(); } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+      done({ state: 'loaded', w: v.videoWidth, h: v.videoHeight, t: +v.currentTime.toFixed(2),
+        vBytes: v.webkitVideoDecodedByteCount, aBytes: v.webkitAudioDecodedByteCount, late: v.error?.message });
+    }, { once: true });
+  });
+  const files = {};
+  for (const [name, src] of clips) files[name] = await play(src);
+  const bytes = new Uint8Array(hex.match(/../g).map(h => parseInt(h, 16)));
+  const types = ['video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="hev1.1.6.L93.B0"',
+    'video/mp4; codecs="av01.0.05M.08"', 'video/mp4; codecs="vp09.00.10.08"', 'video/webm; codecs="vp9,opus"',
+    'video/mp4; codecs="mp4a.40.2"', 'video/mp4; codecs="ac-3"', 'video/mp4; codecs="ec-3"', 'video/mp4; codecs="dtsc"',
+    'video/mp4; codecs="opus"', 'video/mp4; codecs="flac"', 'video/mp2t; codecs="avc1.640028"', 'video/x-matroska; codecs="avc1.640028"'];
+  const mse = Object.fromEntries(types.map(t => [t, MediaSource.isTypeSupported(t)]));
+  const vcodecs = ['avc1.640028', 'hvc1.1.6.L93.B0', 'hev1.2.4.L120.B0', 'av01.0.05M.08', 'vp09.00.10.08', 'vp8'];
+  const webcodecs = {};
+  for (const codec of vcodecs) {
+    try { webcodecs[codec] = (await VideoDecoder.isConfigSupported({ codec })).supported; } catch (e) { webcodecs[codec] = String(e).slice(0, 60); }
+  }
+  for (const codec of ['mp4a.40.2', 'opus', 'flac', 'mp3', 'vorbis', 'ac-3', 'ec-3']) {
+    try { webcodecs['audio ' + codec] = (await AudioDecoder.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 2 })).supported; }
+    catch (e) { webcodecs['audio ' + codec] = String(e).slice(0, 60); }
+  }
+  return { files, mse, webcodecs, rendererEucKr: new TextDecoder('euc-kr').decode(bytes),
+    webgpu: !!navigator.gpu, videoFrame: typeof VideoFrame };
+};
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 800, height: 600, webPreferences: { autoplayPolicy: 'no-user-gesture-required' } });
+  await win.loadFile(path.join(__dirname, 'index.html'));
+  const clips = fs.readdirSync(clipsDir).sort().map(name => [name, pathToFileURL(path.join(clipsDir, name)).href]);
+  const page = await win.webContents.executeJavaScript(`(${pageTest})(${JSON.stringify(clips)}, ${JSON.stringify(cp949Hex)})`);
+  const gpu = await app.getGPUInfo('basic').catch(e => String(e));
+  const result = { versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, icu: process.versions.icu },
+    ozone: app.commandLine.getSwitchValue('ozone-platform') || '(default)', display: { DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY },
+    sharedTexture: { importSharedTexture: typeof sharedTexture?.importSharedTexture, sendSharedTexture: typeof sharedTexture?.sendSharedTexture },
+    mainEucKr: new TextDecoder('euc-kr').decode(Buffer.from(cp949Hex, 'hex')),
+    gpuFeatures: app.getGPUFeatureStatus(), gpuDevices: gpu?.gpuDevice?.map(d => ({ vendorId: d.vendorId, deviceId: d.deviceId, active: d.active, driver: d.driverVendor })),
+    ...page };
+  fs.writeFileSync(outFile, JSON.stringify(result, null, 1));
+  app.exit(0);
+});

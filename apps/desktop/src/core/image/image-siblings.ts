@@ -1,4 +1,4 @@
-import { isImageDocument } from '../document/document-profile';
+import { isImageDocument, isVideoDocument } from '../document/document-profile';
 import { presentFolder, type FolderSort } from '../files/folder-presentation';
 import type { FolderEntry } from '../files/folder-types';
 
@@ -32,6 +32,16 @@ export function siblingOrder(directory: string, folderTabs: readonly { path: str
 export function siblingImages(entries: readonly FolderEntry[], order: SiblingOrder = NAME_ORDER, current?: string): string[] {
   return presentFolder(entries.filter(entry => !entry.hidden || entry.path === current), { ...order, showHidden: true },
     entry => entry.kind !== 'directory' && isImageDocument(entry.path)).map(entry => entry.path);
+}
+
+/**
+ * The files Previous and Next step through, in a picture and in a video alike: the folder's pictures and videos
+ * together, in that order. gThumb steps through every file its browser shows and takes the viewer the file's
+ * type asks for (vendor/gthumb/src/Browser.vala:1541-1554, Viewer.vala:251-255). Hidden files as above.
+ */
+export function siblingMedia(entries: readonly FolderEntry[], order: SiblingOrder = NAME_ORDER, current?: string): string[] {
+  return presentFolder(entries.filter(entry => !entry.hidden || entry.path === current), { ...order, showHidden: true },
+    entry => entry.kind !== 'directory' && (isImageDocument(entry.path) || isVideoDocument(entry.path))).map(entry => entry.path);
 }
 
 /**

@@ -1,0 +1,43 @@
+# Counts SAMI quirks across real sample files (read as UTF-8 with replacement; files are data only).
+import re, sys, pathlib, collections
+files = sorted(p for p in pathlib.Path(sys.argv[1]).glob('*.smi') if not p.name.startswith(('lower', 'leadnl', 'legalhigh.cp949')))
+total = collections.Counter(); per_file = []
+for p in files:
+    raw = p.read_bytes()
+    text = raw.decode('utf-8', 'replace')
+    q = collections.Counter()
+    q['files'] = 1
+    q['utf8 bom'] = raw.startswith(b'\xef\xbb\xbf')
+    q['mojibake already in file (U+FFFD)'] = '�' in text
+    q['first tag is not exactly <SAMI>'] = not re.match(r'﻿?<SAMI>', text)
+    classes = set(c.lower() for c in re.findall(r'<P\s+[^>]*class\s*=\s*["\']?([\w-]+)', text, re.I))
+    q['two or more language classes used'] = len(classes) >= 2
+    declared = re.findall(r'\.(\w+)\s*\{[^}]*lang\s*:\s*([\w-]+)', text, re.I)
+    q['class declared in <STYLE> with lang'] = bool(declared)
+    q['class used but never declared'] = bool(classes - set(c.lower() for c, _ in declared))
+    syncs = [int(m) for m in re.findall(r'<SYNC\s+Start\s*=\s*["\']?(-?\d+)', text, re.I)]
+    q['SYNC count'] = len(syncs)
+    q['SYNC not in ascending order'] = any(b < a for a, b in zip(syncs, syncs[1:]))
+    q['SYNC Start quoted'] = bool(re.search(r'<SYNC\s+Start\s*=\s*["\']', text, re.I))
+    q['SYNC with space before >'] = bool(re.search(r'<SYNC\s+Start\s*=\s*["\']?\d+["\']?\s+>', text, re.I))
+    q['</SYNC> closing tags present'] = bool(re.search(r'</SYNC', text, re.I))
+    q['</P> closing tags present'] = bool(re.search(r'</P>', text, re.I))
+    q['<font color> used'] = bool(re.search(r'<font[^>]*color', text, re.I))
+    q['font color without # or quotes (e.g. color=ffff00)'] = bool(re.search(r'<font[^>]*color\s*=\s*["\']?[0-9a-f]{6}\b', text, re.I))
+    q['font color by name (e.g. yellow)'] = bool(re.search(r'<font[^>]*color\s*=\s*["\']?(?![0-9a-f]{6}\b)[a-z]+', text, re.I))
+    q['<b>/<i>/<u> used'] = bool(re.search(r'<(b|i|u)>', text, re.I))
+    q['<ruby> used'] = bool(re.search(r'<ruby', text, re.I))
+    q['malformed comment opener "<--"'] = bool(re.search(r'<--(?!-)', text)) and not False
+    q['text between </STYLE> and </HEAD>'] = bool(re.search(r'</STYLE>\s*[^<\s][^<]*</HEAD>', text, re.I))
+    q['comment inside <BODY>'] = bool(re.search(r'<BODY>.*?<!--', text, re.I | re.S))
+    q['entities other than &nbsp;'] = bool(re.search(r'&(?!nbsp;)[a-z]+;|&#\d+;', text, re.I))
+    q['blank cue written as <P ...>&nbsp;'] = bool(re.search(r'<P[^>]*>\s*&nbsp;', text, re.I))
+    q['blank cue with no &nbsp; (empty <P>)'] = bool(re.search(r'<P[^>]*>\s*(?=<SYNC|</BODY)', text, re.I))
+    q['lowercase tags (<sync or <p )'] = bool(re.search(r'<sync|<p ', text))
+    q['CRLF line endings'] = b'\r\n' in raw
+    per_file.append((p.name, len(syncs), sorted(classes)))
+    for k, v in q.items(): total[k] += int(v)
+n = total.pop('files'); syncs = total.pop('SYNC count')
+print(f'{n} files, {syncs} SYNC tags')
+for k, v in total.most_common(): print(f'{v:3d} / {n}  {k}')
+print(); print('classes per file:', collections.Counter(tuple(c) for _, _, c in per_file).most_common(8))

@@ -1,0 +1,27 @@
+const electron = require('electron');
+const { ipcRenderer, contextBridge } = electron;
+const sharedTexture = electron.sharedTexture;
+let mainWorldCallback = null;
+contextBridge.exposeInMainWorld('spike', {
+  onFrame: (callback) => { mainWorldCallback = callback; },
+  report: (value) => ipcRenderer.send('spike-main-world', value),
+});
+ipcRenderer.send('spike-preload', { sandboxed: process.sandboxed === true, hasSharedTexture: typeof sharedTexture, keys: Object.keys(electron).sort() });
+if (sharedTexture) sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }) => {
+  const out = {};
+  try {
+    const frame = importedSharedTexture.getVideoFrame();
+    // (b) draw into the page's own canvas from the isolated world
+    const canvas = document.getElementById('c');
+    const context = canvas.getContext('2d');
+    context.drawImage(frame, 0, 0);
+    out.pageCanvasLeft = Array.from(context.getImageData(40, 128, 1, 1).data);
+    out.pageCanvasRight = Array.from(context.getImageData(215, 128, 1, 1).data);
+    // (c) hand the frame to the main world through the bridge
+    try { if (mainWorldCallback) { mainWorldCallback(frame.clone()); out.bridgeCall = 'sent'; } else out.bridgeCall = 'no callback'; }
+    catch (error) { out.bridgeCall = 'threw: ' + String(error).slice(0, 160); }
+    frame.close(); importedSharedTexture.release();
+    out.ok = true;
+  } catch (error) { out.ok = false; out.error = String(error && error.stack || error).slice(0, 300); }
+  ipcRenderer.send('spike-result', out);
+});

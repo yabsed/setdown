@@ -36,6 +36,8 @@ import { ThemeManager } from './theme/theme-manager';
 import { WindowManager } from './windows/window-manager';
 import { TerminalManager } from './terminal/terminal-manager';
 import { installTerminalIpc } from './terminal/terminal-ipc';
+import { VideoEngineManager } from './video/video-engine-manager';
+import { installVideoIpc } from './video/video-ipc';
 import { WindowRegistry } from './windows/window-registry';
 import { LanguageManager } from './language/language-manager';
 import { displayBackend, hasGlobalWindowPositions } from './windows/display-backend';
@@ -143,6 +145,7 @@ const transfers: TabTransferManager = new TabTransferManager({ previews, browser
   globalWindowPositions: hasGlobalWindowPositions(process.platform, process.env, backend),
   windows: () => registry.values, theme: () => themes.id, createWindow: windows.create });
 const channels = windowIpc((id) => registry.stateForWebContents(id));
+const videoEngines = new VideoEngineManager();
 /** A menu command (a click or its accelerator) for the focused window. The shell applies it to its
  * active tab, so a native view that holds the keyboard is announced first: an accelerator pressed
  * in a preview or a page must act on that view's tab, whichever group the shell last made active. */
@@ -235,6 +238,7 @@ else {
   const queuedOpenFiles: string[] = [];
   app.on('open-file', (event, filePath) => {
     event.preventDefault();
+    videoEngines.requested(canonicalPath(filePath));
     const state = registry.focused();
     if (state) void documents.open(state, filePath).catch(openError);
     else queuedOpenFiles.push(filePath);
@@ -251,6 +255,7 @@ else {
     if (quitting) { app.relaunch(relaunchOptions(argv)); return; }
     const filePath = documentPathFromArgs(argv, app.isPackaged);
     const state = registry.focused();
+    if (filePath) videoEngines.requested(canonicalPath(filePath));
     if (filePath && state) void documents.open(state, filePath).catch(openError);
     // `setdown <folder>` (the inode/directory handler) and `setdown --files` open a folder tab.
     const folder = filePath ? null : folderRequestFromArgs(argv, app.isPackaged);
@@ -303,6 +308,8 @@ else {
     powerMonitor.on('resume', () => { for (const state of registry.values) state.checkDocumentVersions?.(); });
     installTerminalIpc(channels, terminals);
     app.on('will-quit', () => terminals.dispose());
+    installVideoIpc(channels, videoEngines);
+    app.on('will-quit', () => videoEngines.dispose());
     installApplicationMenu({ showMemory: () => { void (async () => {
       const state = registry.focused(); if (!state) return;
       const snapshot = await memory.sample();
@@ -353,6 +360,7 @@ else {
         return markdownWordWrap.enabled;
       } });
     const filePath = documentPathFromArgs(process.argv, app.isPackaged);
+    if (filePath) videoEngines.requested(canonicalPath(filePath));
     // Keep Markdown's eager worker warmup; a source-only startup needs none.
     if (!filePath || isMarkdownDocument(filePath)) renderer.warmup();
     let initialDocument: DocumentSnapshot | null = null;

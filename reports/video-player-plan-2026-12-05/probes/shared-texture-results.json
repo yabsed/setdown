@@ -1,0 +1,230 @@
+{
+ "x11, implicit modifier": {
+  "node": "/dev/dri/renderD128",
+  "fd": 6,
+  "stride": 1024,
+  "modifier": "72057594037927935",
+  "ozone": "x11",
+  "display": {
+   "DISPLAY": ":2",
+   "WAYLAND_DISPLAY": "setdown-wayland-776808"
+  },
+  "fdTarget": "/dmabuf:",
+  "gl": {
+   "implementation": "(gl=none,angle=none)",
+   "devices": [
+    "1002:1900 active",
+    "10de:25ec"
+   ]
+  },
+  "features": {
+   "gpu_compositing": "enabled",
+   "video_decode": "enabled",
+   "webgpu": "enabled",
+   "opengl": "enabled_on"
+  },
+  "imported": {
+   "textureId": "17b27310-725a-4446-96a7-5938fb6c0689"
+  },
+  "sent": true,
+  "renderer": {
+   "ok": true,
+   "format": "BGRA",
+   "width": 256,
+   "height": 256,
+   "left": [
+    0,
+    0,
+    0,
+    255
+   ],
+   "right": [
+    0,
+    0,
+    0,
+    255
+   ]
+  }
+ },
+ "x11, LINEAR modifier": {
+  "node": "/dev/dri/renderD128",
+  "fd": 6,
+  "stride": 1024,
+  "modifier": "0",
+  "ozone": "x11",
+  "display": {
+   "DISPLAY": ":2",
+   "WAYLAND_DISPLAY": "setdown-wayland-777075"
+  },
+  "fdTarget": "/dmabuf:",
+  "gl": {
+   "implementation": "(gl=none,angle=none)",
+   "devices": [
+    "1002:1900 active",
+    "10de:25ec"
+   ]
+  },
+  "features": {
+   "gpu_compositing": "enabled",
+   "video_decode": "enabled",
+   "webgpu": "enabled",
+   "opengl": "enabled_on"
+  },
+  "imported": {
+   "textureId": "1c7f06cc-b72f-492f-b2ef-86bfb3770636"
+  },
+  "sent": true,
+  "renderer": {
+   "ok": true,
+   "format": "BGRA",
+   "width": 256,
+   "height": 256,
+   "left": [
+    224,
+    128,
+    32,
+    255
+   ],
+   "right": [
+    16,
+    200,
+    240,
+    255
+   ]
+  }
+ },
+ "wayland, LINEAR modifier": {
+  "node": "/dev/dri/renderD128",
+  "fd": 6,
+  "stride": 1024,
+  "modifier": "0",
+  "ozone": "wayland",
+  "display": {
+   "WAYLAND_DISPLAY": "setdown-wayland-777425"
+  },
+  "fdTarget": "/dmabuf:",
+  "gl": {
+   "implementation": "(gl=none,angle=none)",
+   "devices": [
+    "1002:1900 active",
+    "10de:25ec"
+   ]
+  },
+  "features": {
+   "gpu_compositing": "enabled",
+   "video_decode": "enabled",
+   "webgpu": "enabled",
+   "opengl": "enabled_on"
+  },
+  "imported": {
+   "textureId": "2d4edc5d-6483-4d1d-ae58-926cad20726d"
+  },
+  "sent": true,
+  "renderer": {
+   "ok": true,
+   "format": "BGRA",
+   "width": 256,
+   "height": 256,
+   "left": [
+    224,
+    128,
+    32,
+    255
+   ],
+   "right": [
+    16,
+    200,
+    240,
+    255
+   ]
+  }
+ },
+ "xvfb (software), LINEAR modifier": {
+  "node": "/dev/dri/renderD128",
+  "fd": 6,
+  "stride": 1024,
+  "modifier": "0",
+  "ozone": "x11",
+  "display": {
+   "DISPLAY": ":99"
+  },
+  "fdTarget": "/dmabuf:",
+  "gl": {},
+  "features": {
+   "gpu_compositing": "disabled_software",
+   "video_decode": "disabled_software",
+   "webgpu": "disabled_off",
+   "opengl": "disabled_off"
+  },
+  "mainError": "Error: Failed to import shared texture: GPU is not available\n    at Object.importSharedTexture (node:internal/electron/js2c/browser_init:4:50955)\n    at /tmp/claude-1000/s/836877113340/scratchpad/dmabuf-spike/main.cjs:21:36"
+ },
+ "x11, LINEAR modifier, sandboxed preload": {
+  "node": "/dev/dri/renderD128",
+  "fd": 6,
+  "stride": 1024,
+  "modifier": "0",
+  "ozone": "x11",
+  "display": {
+   "DISPLAY": ":2",
+   "WAYLAND_DISPLAY": "setdown-wayland-783920"
+  },
+  "fdTarget": "/dmabuf:",
+  "preload": {
+   "sandboxed": true,
+   "hasSharedTexture": "object",
+   "keys": [
+    "contextBridge",
+    "crashReporter",
+    "ipcRenderer",
+    "nativeImage",
+    "sharedTexture",
+    "webFrame",
+    "webUtils"
+   ]
+  },
+  "gl": {
+   "implementation": "(gl=none,angle=none)",
+   "devices": [
+    "1002:1900 active",
+    "10de:25ec"
+   ]
+  },
+  "features": {
+   "gpu_compositing": "disabled_software",
+   "video_decode": "disabled_software",
+   "webgpu": "disabled_off",
+   "opengl": "disabled_off"
+  },
+  "imported": {
+   "textureId": "addea938-3750-48a5-8dab-636a4671b415"
+  },
+  "sent": true,
+  "mainWorld": {
+   "mainWorld": true,
+   "type": "[object VideoFrame]",
+   "left": [
+    224,
+    128,
+    32,
+    255
+   ]
+  },
+  "renderer": {
+   "pageCanvasLeft": [
+    224,
+    128,
+    32,
+    255
+   ],
+   "pageCanvasRight": [
+    16,
+    200,
+    240,
+    255
+   ],
+   "bridgeCall": "sent",
+   "ok": true
+  },
+  "allReferencesReleased": true
+ }
+}

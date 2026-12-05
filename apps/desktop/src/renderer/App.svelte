@@ -96,8 +96,8 @@ import type { AppActions } from './ports/ui-actions';
       {:catch error}{#if active}<div role="alert">Could not load the PDF reader: {String(error)}</div>{/if}{/await}
     {:else if tab.document.kind === 'video'}
       {#await import('./video/VideoSurface.svelte') then module}
-        <module.default tabId={tab.id} document={tab.document} initialPosition={tab.position} {active}
-          {desktop} onposition={(position) => mediaPosition(tab.id, position)} />
+        <module.default tabId={tab.id} document={tab.document} initialPosition={tab.position} {active} {actions}
+          focused={group?.id === view.focusedGroupId} onfocus={() => { if (view.focusedGroupId !== group?.id) actions.activateTab(tab.id); }} {desktop} onposition={(position) => mediaPosition(tab.id, position)} />
       {:catch error}{#if active}<div role="alert">Could not load the video player: {String(error)}</div>{/if}{/await}
     {:else if isWordEditorDocument(tab.document)}
       {#await import('./docx/DocxSurface.svelte') then module}

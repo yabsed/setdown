@@ -11,8 +11,18 @@ export function imageMimeType(filePath: string): string | undefined {
   return Object.hasOwn(IMAGE_TYPES, extension) ? IMAGE_TYPES[extension] : undefined;
 }
 export const isImageDocument = (filePath: string): boolean => !!imageMimeType(filePath);
-export const VIDEO_EXTENSIONS = ['mp4', 'webm'];
-const VIDEO_TYPES: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm' };
+/**
+ * What the video player opens: the containers FFmpeg reads that people keep films and recordings in. `ts` and `mts`
+ * (MPEG transport streams) are not here, because in this application those names are TypeScript's.
+ */
+const VIDEO_TYPES: Record<string, string> = {
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mk3d: 'video/x-matroska', avi: 'video/x-msvideo', divx: 'video/x-msvideo',
+  mov: 'video/quicktime', qt: 'video/quicktime', wmv: 'video/x-ms-wmv', asf: 'video/x-ms-asf', flv: 'video/x-flv', f4v: 'video/mp4',
+  mpg: 'video/mpeg', mpeg: 'video/mpeg', mpe: 'video/mpeg', m2v: 'video/mpeg', vob: 'video/mpeg', m2ts: 'video/mp2t', trp: 'video/mp2t',
+  '3gp': 'video/3gpp', '3g2': 'video/3gpp2', ogv: 'video/ogg', ogm: 'video/ogg', rm: 'application/vnd.rn-realmedia', rmvb: 'application/vnd.rn-realmedia-vbr',
+  mxf: 'application/mxf', wtv: 'video/x-ms-wtv', dv: 'video/x-dv', nut: 'video/x-nut',
+};
+export const VIDEO_EXTENSIONS = Object.keys(VIDEO_TYPES);
 export function videoMimeType(filePath: string): string | undefined {
   const extension = /\.([a-z0-9]+)$/i.exec(filePath)?.[1].toLowerCase() ?? '';
   return Object.hasOwn(VIDEO_TYPES, extension) ? VIDEO_TYPES[extension] : undefined;
@@ -47,7 +57,8 @@ const BINARY = new Set(('pdf png jpg jpeg gif webp avif bmp ico icns tif tiff he
   + 'zip gz bz2 xz zst 7z rar tar tgz jar war odt ods odp '
   + OFFICE_EXTENSIONS.join(' ') + ' '
   + 'exe dll so dylib bin class pyc pyo wasm sqlite sqlite3 db woff woff2 ttf otf eot '
-  + 'mp3 mp4 m4a wav ogg flac avi mov mkv webm psd ai sketch').split(' '));
+  + VIDEO_EXTENSIONS.join(' ') + ' '
+  + 'mp3 m4a wav ogg flac psd ai sketch').split(' '));
 
 export const isNotebookDocument = (filePath: string): boolean => /\.ipynb$/i.test(filePath);
 export type DocumentSurface = 'notebook' | 'viewer' | 'editor' | 'pdf' | 'image' | 'video' | 'office';

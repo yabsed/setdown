@@ -1169,3 +1169,211 @@ insertion, the packaged Korean face on a machine with no Korean font, an EMF
 picture, the PDF export of unsaved edits and a file that is only named `.pptx`.
 `media/office-reader.spec.ts` keeps the viewer's presentation checks on a slide
 show (`.ppsx`).
+
+### Video player — 2026-12-05
+
+A video file is a `video` document in an ordinary media tab: no text model, and
+`Ctrl/Cmd+S` writes nothing. `VIDEO_TYPES` in `core/document/document-profile.ts`
+names the thirty extensions (`.ts` and `.mts` are TypeScript and stay text); the
+file association of `package.json`, the MIME types of
+`build/setdown.desktop.in` and the Explorer's icon follow that table, and
+`main/documents/video-file.test.ts` holds them together. The plan and its
+measurements are in `reports/video-player-plan-2026-12-05/report.md`.
+
+**Engine.** On Linux each video tab has one `setdown-video-host` process
+(`tooling/video-host/video-host.c`) that links the `libmpv.so.2` Setdown builds
+itself (`tooling/media-build`, from the `vendor/mpv` and `vendor/ffmpeg`
+submodules, with FFmpeg, libass and libplacebo inside; the system supplies the
+GPU, sound and font libraries: libva, libdrm, EGL, PulseAudio, ALSA, fontconfig,
+FreeType, HarfBuzz and FriBidi). A decoder reads
+arbitrary files and may crash: it is another process so that the application and
+its unsaved documents do not go with it. `main/video/video-host.ts` speaks the
+host's channels and nothing else; `main/video/video-engine-manager.ts` decides
+what is played and where the pictures go. When the host cannot be started (no
+Linux, files or a system library missing, `SETDOWN_VIDEO_ENGINE=element`) `open` answers without a
+session and the page plays the file with its own `<video>` element behind the
+same controls (`renderer/video/element-engine.ts`); only what Chromium decodes
+plays there, and SMI, SubRip and WebVTT files are drawn by
+`SubtitleOverlay.svelte`.
+
+**Pictures.** Two ways, chosen by the manager and reported as
+`data-video-mode`:
+
+- `gpu`: mpv draws into dmabufs, their descriptors travel over a socket to main
+  (`tooling/video-fd`), `sharedTexture.importSharedTexture` hands them to the
+  page, and the page draws each `VideoFrame` on a canvas. Nothing is copied.
+- `software`: mpv draws into a shared memory file, main reads it and sends the
+  bytes. It needs no GPU. The host fills the surround itself and makes every
+  pixel opaque: Chromium reads the fourth byte of an RGBX frame as alpha, and
+  mpv leaves it zero where it blends text.
+
+The first session sends one test picture through the GPU path, and no picture
+of a film goes that way before the page has seen the test picture right. If it
+does not arrive in the page within three seconds, or arrives as another picture
+than the one drawn, the path is `broken` for the rest of the run and every
+session, the running one included, uses copies. `SETDOWN_VIDEO_ENGINE=software`
+starts there. The verdict can come when the film is already open in the first
+host (the NVIDIA driver: Chromium imports its buffers and cannot show them).
+The session then goes over to a new host: the old one is asked where the film
+is and whether it is paused, keys, commands and properties that the page sends
+meanwhile wait and reach the new host in their order once the film is open
+there, and the subtitle files beside the film are added again.
+`SETDOWN_VIDEO_GPU_TEST=fail` gives that verdict on a GPU that works, for tests.
+
+Chromium gives a canvas back empty when it lost what it drew with (its GPU
+process started again; on the NVIDIA driver, the test picture itself costs the
+page its canvas). The page then asks for the picture once more
+(`contextrestored` → `video:redraw`), so a paused film does not stay blank.
+
+mpv's software renderer does not
+turn pictures, so where pictures are copied the manager turns them with a filter
+at the end of the chain (`turnInSoftware`), for a phone's upright recording and
+for Rotate alike; a mirror is a filter there and one of Cine's two shaders on
+the GPU path, because a filter cannot reach pictures that are decoded on the GPU.
+
+**What the page may ask.** The page sends key names, a short list of commands
+and a list of properties (`core/video/video-commands.ts`); main refuses
+everything else. Only main names files: `loadfile`, `sub-add` and `audio-add`
+are sent after a path check, and `video:load` takes the session's own file or a
+video in the same folder (Previous and Next).
+
+**When the engine dies** the tab shows "The video player stopped unexpectedly."
+with **Start Again**; the application and the other tabs go on. Closing the tab
+ends its host, and a host whose application is gone ends itself.
+
+**Look and keys.** The layout, the icons and the key table are Cine's
+(`vendor/cine`, GPL-3.0-or-later; `core/video/video-bindings.ts` is the table,
+loaded into mpv as its input configuration). Keys are read by their place on
+the keyboard, so they work with a Korean input method on. Space pauses on
+release and plays at double speed while held. Full screen, `Esc`, the menu key
+and Previous/Next file belong to the window and are handled by Setdown. A left
+click pauses and plays, a double click is full screen, a right click opens the
+menu (the Preferences can give either button another meaning), the wheel is the
+volume. The controls hide after a while without the
+pointer moving, and stay while a menu is open, the pointer or the keyboard focus
+is on them, or nothing is loaded.
+
+**Subtitles.** Setdown looks for the files itself (`sub-auto=no`), by mpv's fuzzy
+rule, in the video's folder and the usual subtitle folders. An SMI file is
+parsed by Setdown (`core/video/subtitle/sami.ts`), because FFmpeg's reader
+merges its languages: each class with lines becomes one track, the largest
+first, handed to mpv as SubRip text. Bytes are read as UTF-8 or UTF-16 when they
+are, else as CP949. A class with fewer than a tenth of the largest one's lines
+keeps its name and loses its language. The subtitle to start with is a file
+beside the video in the first wanted language that has one, else a track of the
+video in such a language, else any file beside it. The wanted languages are the
+Preferences' list, or the reader's language when that list is empty. Audio is
+chosen by language only when the Preferences name one.
+
+**Starting.** A video opened by a person's action, or one the system asked for
+(launch argument, second instance, the file manager), plays. One that opens in a
+window nobody has touched waits at its position. The position is the tab's
+reading position (`kind: 'video'`), saved as it changes; a video watched to its
+end starts from the beginning next time.
+
+**Zoom and colour.** The tab's zoom is the video's (`video-zoom` in the engine;
+the surface keeps its size). The surround is the theme's canvas colour, black in
+full screen; over a pale surround the control bar uses Cine's high-contrast
+gradient.
+
+**Preferences.** The picture's menu opens Cine's Preferences as a dialog in the
+tab (`VideoPreferences.svelte`; rules and defaults in
+`core/video/video-preferences.ts`): Seek Bar Thumbnail, Normalize Volume
+(`loudnorm=I=-20`), Hardware Acceleration, Subtitle Color, Subtitle Background
+with its colour, Subtitle Font (the families fontconfig lists), Subtitle Scale,
+Primary Click, Secondary Click, and the preferred subtitle and audio languages.
+One set serves every video tab, kept in the page's storage with the volume;
+a change reaches every open video at once, in other windows too
+(`video:prefer`), and main reads the values again before any of them becomes
+an mpv property. The page's own
+`<video>` shows only the rows it can honour. The Menu key and `Shift+F10` open
+the menu whatever the buttons are set to.
+
+**Seek-bar thumbnail.** Off by default, as in Cine. When on, the first time the
+pointer rests on the seek bar of a video a second host starts for that tab
+(`preview` in the manager): Cine's thumbnail player, paused, without sound or
+subtitles, seeking to key pictures only, drawing into memory at Cine's size
+(200 wide for a picture that lies down, 168 high for one that stands). One seek
+runs at a time and only the last place asked for is shown; the film itself does
+not move. The host ends with its switch, with the tab, and when the tab is
+hidden behind another.
+
+**The desktop's media controls.** While a video is open Setdown is an MPRIS
+player on the session bus (`org.mpris.MediaPlayer2.setdown.instance<pid>`), so
+the keyboard's media keys, the desktop's media panel and the lock screen can
+play, pause, seek, change the volume and step through the folder. The interface
+follows Cine's `mpris.py` and lives in a small helper
+(`main/video/video-mpris.py`, the system's Python with PyGObject) that
+`main/video/video-mpris.ts` starts with the first video and ends with the last;
+without that Python the player works and the desktop does not see it. The
+controls act on the video that started playing last. Play, pause and the
+folder's files go through the page, which owns them.
+
+**Stepping through the folder.** Previous and Next, in the player and in the
+picture viewer alike, step through one list: the folder's pictures and videos
+together, in the order the folder is shown in (`siblingMedia` in
+`core/image/image-siblings.ts`). gThumb steps through every file its browser
+shows and takes the viewer the file's type asks for; here that is the picture
+viewer or the player, in the same tab. Full screen goes along from one to the
+other (`renderer/workspace/media-fullscreen.ts`): the window does not leave it
+between two files. A slideshow shows pictures only and passes the videos; the
+picture viewer decodes ahead only pictures. The player does not come round at
+the ends of the list, as Cine's does not; the picture viewer does, as before.
+
+**Departures from Cine.** No playlist, shuffle or history: a tab plays one file,
+and Previous/Next step through the pictures and videos of its folder (above). No Zoom row in Options (the tab's zoom). In the Preferences: no rows for
+Cine's own windows, sessions and configuration folder; a click plays and the
+other button opens the menu by default, where Cine's defaults are "nothing" and
+"play"; an empty list of subtitle languages means the reader's language; the
+subtitle box has Cine's opacity and no control for it. Aspect
+"Original" sends `-1`, mpv's default, where Cine sends `no` (square pixels,
+wrong for anamorphic video). Crop keeps the picture's own size on the side it
+does not cut and gives an even length to the side it does. Screenshots go to
+`Setdown Screenshots` in the Pictures folder.
+
+**Packaging.** `scripts/build-video-host.mjs` builds the library in a container
+(cached under `target/media/`) and copies the host, the library, the descriptor
+addon, the shaders, `NOTICE`, `SOURCES.txt` and the licence texts to
+`dist-electron/video-host/`, which `asarUnpack` keeps outside the archive
+together with `dist-electron/video-mpris.py`.
+`scripts/install-linux.sh` makes Setdown the default application for the video
+types its desktop entry names.
+
+`core/video/*.test.ts`, `core/video/subtitle/*.test.ts`,
+`core/image/image-siblings.test.ts`, `main/video/subtitle-reader.test.ts`,
+`main/video/video-mpris.test.ts`, `main/documents/video-file.test.ts` and
+`renderer/workspace/media-fullscreen.test.ts` cover the pure rules. In real Electron, `media/video-reader.spec.ts` (in the
+preview contract) covers the engine, the layout in its cell, tab zoom, the
+terminal split, saving nothing, a second tab, a file that is no video, the
+position after a restart and the element engine with range requests;
+`media/video-player.spec.ts` covers the controls, keys and pointer, an SMI file
+in CP949 with two languages, folder stepping through AVI and 10-bit HEVC with
+AC-3, mirror and rotation by pixels, screenshots, adding a subtitle file, the
+key list, a killed engine, a video nobody asked for, a recording stored on
+its side, the desktop's media controls called over the session bus of the
+hidden display, every row of the Preferences by what the picture then shows
+and after a restart, the rows the element engine offers and the look they give
+its subtitle layer, the seek-bar thumbnail (its size, its picture at two
+places and again after both ends of the bar, a sideways recording, its second
+host coming and going), and a folder of two pictures with a video between them
+stepped through in one tab, in full screen and by a slideshow. Both run on the
+software path of the default hidden display.
+`test/wayland/video-gpu.spec.ts` runs with `npm run test:xwayland`, where the
+hidden display has the machine's GPU: shared buffers upright and in the film's
+colours, resizing, subtitles, shader mirror with rotation, the Hardware
+Acceleration switch turning the GPU's decoder off and on, the same steps
+with `SETDOWN_VIDEO_ENGINE=software`, the test picture judged wrong with the
+film already open (a pause pressed meanwhile, the picture and the subtitles
+are kept), and Chromium's GPU process killed under a paused film. Run with
+`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia` on a computer
+with a second, NVIDIA GPU, Chromium draws there and the same four tests check
+the copied path that driver ends in (passed 2026-12-05, driver 620.73.04). The fixtures are made by
+`test/fixtures/media/make-fixtures.sh`, which gives the same bytes each run.
+Tests use `SETDOWN_VIDEO_AUDIO_OUTPUT=null` and are silent.
+
+Not covered: the mpv engine on Windows and macOS (the element engine plays
+there), a computer whose only GPU is an NVIDIA one and NVIDIA under Wayland's
+own windows (measured: X11 with the NVIDIA GPU as the second one), the deb,
+AppImage and rpm packages installed in a clean system, dropped pictures of a
+real 1080p60 film, two windows changing the Preferences at once, and
+sound-only files, which the player does not open.

@@ -1,5 +1,6 @@
 import seti from './seti-icons.json';
 import { DRAWN_ICONS, officeFileIcon } from './office-file-icons';
+import { isVideoDocument } from '../document/document-profile';
 
 const names: Record<string, string> = seti.names;
 const extensions: Record<string, string> = seti.extensions;
@@ -16,6 +17,7 @@ export function fileIcon(filePath: string): FileIcon {
   for (let dot = name.indexOf('.'); !id && dot >= 0; dot = name.indexOf('.', dot + 1)) {
     id = lookup(extensions, name.slice(dot + 1));
   }
-  id ??= officeFileIcon(name) ?? seti.file;
+  // Seti names a few video formats; every other one the player opens gets the same sign.
+  id ??= officeFileIcon(name) ?? (isVideoDocument(name) ? '_video' : seti.file);
   return Object.hasOwn(DRAWN_ICONS, id) ? { id, character: '', ...DRAWN_ICONS[id] } : { id, ...icons[id] };
 }

@@ -1,4 +1,5 @@
 import type { DesktopPort } from '../ports/desktop-port';
+import { isSubtitleName } from '../../core/video/video-tracks';
 import { fileDrag } from '../files/file-drag';
 
 const hasFiles = (event: DragEvent) =>
@@ -27,6 +28,9 @@ export function installFolderDrop(
   const drop = (event: DragEvent) => {
     clear();
     if (!hasFiles(event) || inExplorer(event)) return;
+    // Subtitle files dropped on a playing video are added to it by the player (video/VideoSurface.svelte), not opened.
+    const dropped = [...event.dataTransfer?.files ?? []];
+    if (event.target instanceof Element && event.target.closest('[data-video-drop]') && dropped.length && dropped.every(file => isSubtitleName(file.name))) return;
     event.preventDefault();
     event.stopPropagation();
     const paths = [...event.dataTransfer?.files ?? []].map(file => desktop.pathForFile(file)).filter(Boolean);

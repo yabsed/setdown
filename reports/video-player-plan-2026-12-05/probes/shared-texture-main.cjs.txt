@@ -1,0 +1,30 @@
+const { app, BrowserWindow, sharedTexture, ipcMain } = require('electron');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'spike-profile-')));
+const fd = Number(process.env.SPIKE_FD), stride = Number(process.env.SPIKE_STRIDE), modifier = process.env.SPIKE_MODIFIER;
+const result = { node: process.env.SPIKE_NODE, fd, stride, modifier, ozone: app.commandLine.getSwitchValue('ozone-platform') || '(default)',
+  display: { DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY } };
+try { result.fdTarget = fs.readlinkSync('/proc/self/fd/' + fd); } catch (error) { result.fdTarget = String(error); }
+const finish = () => { fs.writeFileSync(process.env.SPIKE_OUT, JSON.stringify(result, null, 1)); app.exit(0); };
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 500, height: 400,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: false, contextIsolation: true } });
+  await win.loadFile(path.join(__dirname, 'index.html'));
+  const gpu = await app.getGPUInfo('complete').catch(error => ({ error: String(error) }));
+  result.gl = { renderer: gpu.auxAttributes?.glRenderer, vendor: gpu.auxAttributes?.glVendor, implementation: gpu.auxAttributes?.glImplementationParts,
+    devices: gpu.gpuDevice?.map(d => `${d.vendorId.toString(16)}:${d.deviceId.toString(16)}${d.active ? ' active' : ''}`) };
+  const features = app.getGPUFeatureStatus();
+  result.features = { gpu_compositing: features.gpu_compositing, video_decode: features.video_decode, webgpu: features.webgpu, opengl: features.opengl };
+  ipcMain.once('spike-result', (_event, value) => { result.renderer = value; finish(); });
+  setTimeout(() => { result.timeout = true; finish(); }, 12000);
+  try {
+    const imported = sharedTexture.importSharedTexture({ textureInfo: { pixelFormat: 'bgra', codedSize: { width: 256, height: 256 },
+      visibleRect: { x: 0, y: 0, width: 256, height: 256 }, timestamp: 0,
+      handle: { nativePixmap: { planes: [{ fd, stride, offset: 0, size: stride * 256 }], modifier, supportsZeroCopyWebGpuImport: false } } },
+      allReferencesReleased: () => { result.allReferencesReleased = true; } });
+    result.imported = { textureId: imported.textureId };
+    await sharedTexture.sendSharedTexture({ frame: win.webContents.mainFrame, importedSharedTexture: imported });
+    result.sent = true;
+    imported.release();
+  } catch (error) { result.mainError = String(error && error.stack || error); finish(); }
+});

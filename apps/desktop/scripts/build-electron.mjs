@@ -11,6 +11,7 @@ const shared = {
 };
 await mkdir('dist-electron', { recursive: true });
 await import('./build-language-host.mjs');
+await import('./build-video-host.mjs');
 await copyFile('../../LICENSE', 'dist-electron/SETDOWN-LICENSE.txt');
 // The schema files VS Code's extensions bring for JSON files; the JSON server reads them from disk.
 await rm('dist-electron/json-schemas', { recursive: true, force: true });
@@ -44,6 +45,7 @@ await copyFile('src/main/language/pyright-thread-entry.cjs', 'dist-electron/pyri
 await copyFile('src/main/windows/x11-pinch.py', 'dist-electron/x11-pinch.py');
 await copyFile('src/main/files/file-manager-dbus.py', 'dist-electron/file-manager-dbus.py');
 await copyFile('src/main/files/x11-file-drag.py', 'dist-electron/x11-file-drag.py');
+await copyFile('src/main/video/video-mpris.py', 'dist-electron/video-mpris.py');
 await copyFile('src/main/notebook/notebook-inspect.py', 'dist-electron/notebook-inspect.py');
 
 await import('./build-browser.mjs');

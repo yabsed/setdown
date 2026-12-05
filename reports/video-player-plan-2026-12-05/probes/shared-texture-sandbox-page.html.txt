@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>spike2</title>
+<canvas id="c" width="256" height="256"></canvas>
+<script>
+  // Main world: receives a frame through contextBridge, if the bridge can carry one.
+  window.mainWorldResult = null;
+  if (window.spike) window.spike.onFrame((frame) => {
+    try {
+      const canvas = new OffscreenCanvas(256, 256); const context = canvas.getContext('2d');
+      context.drawImage(frame, 0, 0);
+      const d = context.getImageData(40, 128, 1, 1).data;
+      window.spike.report({ mainWorld: true, type: Object.prototype.toString.call(frame), left: Array.from(d) });
+      frame.close?.();
+    } catch (error) { window.spike.report({ mainWorld: false, error: String(error) }); }
+  });
+</script>

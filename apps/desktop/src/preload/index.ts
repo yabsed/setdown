@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils, webFrame } from 'electron';
+import { contextBridge, ipcRenderer, sharedTexture, webUtils, webFrame } from 'electron';
 import { installAppZoom, installWheelZoom } from './wheel-zoom';
 import type {
   AppCommand,
@@ -17,6 +17,7 @@ import type {
 } from '../protocol/desktop-api';
 import { normalizePreviewTheme } from '../core/preview/preview-preferences';
 import { resourceUrl } from '../core/preview/media-url';
+import type { VideoEvent } from '../protocol/video';
 
 installAppZoom((steps) => ipcRenderer.send('workspace:zoom', steps));
 installWheelZoom((steps, scope, tabId) => ipcRenderer.send(scope === 'terminal' ? 'workspace:terminal-zoom' : 'workspace:text-zoom', steps, tabId));
@@ -35,6 +36,53 @@ function initialThemeSnapshot(): ThemeSnapshot {
     revision: Math.max(0, Number(revisionArgument?.slice('--setdown-theme-revision='.length)) || 0),
   };
 }
+
+/**
+ * Pictures from the video engine (main/video/video-engine-manager.ts). They arrive here, outside the page's
+ * world, either as a GPU buffer Chromium imported or as bytes; both are handed to the page as a VideoFrame
+ * that it draws at once.
+ */
+const videoFrames = new Map<number, (frame: VideoFrame) => void>();
+const videoPreviews = new Map<number, (frame: VideoFrame) => void>();
+// The self-test picture of tooling/video-host/video-host.c: these two colours, left half and right half.
+const PROBE_LEFT = [32, 128, 224], PROBE_RIGHT = [240, 200, 16];
+function probeMatches(frame: VideoFrame): boolean {
+  const canvas = new OffscreenCanvas(16, 4), context = canvas.getContext('2d', { alpha: false });
+  if (!context) return false;
+  context.drawImage(frame, 0, 0, 16, 4);
+  const near = (x: number, colour: number[]) => { const pixel = context.getImageData(x, 2, 1, 1).data; return colour.every((value, index) => Math.abs(pixel[index] - value) <= 20); };
+  return near(3, PROBE_LEFT) && near(12, PROBE_RIGHT);
+}
+function deliverFrame(session: number, frame: VideoFrame): void {
+  try { videoFrames.get(session)?.(frame); } catch (error) { console.error('The video picture could not be drawn', error); }
+}
+// Absent where the window has no GPU process to import with; the engine then sends bytes.
+sharedTexture?.setSharedTextureReceiver(async ({ importedSharedTexture }, session: number, probe: boolean) => {
+  let frame: VideoFrame | null = null;
+  try {
+    frame = importedSharedTexture.getVideoFrame();
+    if (probe) ipcRenderer.send('video:probe', session, probeMatches(frame)); else deliverFrame(session, frame);
+  } catch (error) {
+    if (probe) ipcRenderer.send('video:probe', session, false);
+    else console.error('The video picture could not be read', error);
+  } finally { frame?.close(); importedSharedTexture.release(); }
+});
+ipcRenderer.on('video:pixels', (_event, session: number, info: { width: number; height: number; stride: number }, pixels: Uint8Array) => {
+  try {
+    const frame = new VideoFrame(pixels, { format: 'RGBX', codedWidth: info.width, codedHeight: info.height, timestamp: 0, layout: [{ offset: 0, stride: info.stride }] });
+    try { deliverFrame(session, frame); } finally { frame.close(); }
+  } catch (error) { console.error('The video picture could not be read', error); }
+  // The next picture is sent only after this one: a slow page drops pictures instead of queueing them.
+  finally { ipcRenderer.send('video:pixels-shown', session); }
+});
+
+// The seek bar's thumbnail comes from a second, small engine and is always bytes.
+ipcRenderer.on('video:preview-pixels', (_event, session: number, info: { width: number; height: number; stride: number }, pixels: Uint8Array) => {
+  try {
+    const frame = new VideoFrame(pixels, { format: 'RGBX', codedWidth: info.width, codedHeight: info.height, timestamp: 0, layout: [{ offset: 0, stride: info.stride }] });
+    try { videoPreviews.get(session)?.(frame); } finally { frame.close(); }
+  } catch (error) { console.error('The video thumbnail could not be read', error); }
+});
 
 const api: MarkTexApi = {
   editorTools: {
@@ -190,6 +238,38 @@ const api: MarkTexApi = {
   readOfficeBytes: (path, version) => ipcRenderer.invoke('office:read', path, version),
   exportOfficePdf: (path, version) => ipcRenderer.invoke('office:export-pdf', path, version),
   mediaUrl: (path) => resourceUrl(path),
+  video: {
+    open: (tabId, path, options) => ipcRenderer.invoke('video:open', tabId, path, options),
+    load: (session, path, start, paused) => ipcRenderer.invoke('video:load', session, path, start, paused),
+    key: (session, phase, key) => ipcRenderer.send('video:key', session, phase, key),
+    command: (session, name, ...args) => ipcRenderer.invoke('video:command', session, name, args),
+    set: (session, property, value) => ipcRenderer.invoke('video:set', session, property, value),
+    resize: (session, width, height) => ipcRenderer.send('video:resize', session, width, height),
+    visible: (session, visible) => ipcRenderer.send('video:visible', session, visible),
+    redraw: session => ipcRenderer.send('video:redraw', session),
+    steps: (session, previous, next) => ipcRenderer.send('video:steps', session, previous, next),
+    prefer: (session, preferences) => ipcRenderer.send('video:prefer', session, preferences),
+    fonts: () => ipcRenderer.invoke('video:fonts'),
+    addTrack: (session, kind, path) => ipcRenderer.invoke('video:add-track', session, kind, path),
+    close: (session) => { videoFrames.delete(session); videoPreviews.delete(session); ipcRenderer.send('video:close', session); },
+    preview: (session, seconds, scale) => ipcRenderer.send('video:preview', session, seconds, scale),
+    onPreview: (session, listener) => {
+      videoPreviews.set(session, listener);
+      return () => { if (videoPreviews.get(session) === listener) videoPreviews.delete(session); };
+    },
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, session: number, event: VideoEvent) => listener(session, event);
+      ipcRenderer.on('video:event', handler);
+      return () => ipcRenderer.removeListener('video:event', handler);
+    },
+    onFrame: (session, listener) => {
+      videoFrames.set(session, listener);
+      return () => { if (videoFrames.get(session) === listener) videoFrames.delete(session); };
+    },
+    sidecarSubtitles: (path) => ipcRenderer.invoke('video:sidecar-subtitles', path),
+    showMenu: (context, path, point) => ipcRenderer.invoke('video:context-menu', context, path, point),
+    keepAwake: (tabId, on) => ipcRenderer.send('video:keep-awake', tabId, on),
+  },
   terminal: {
     create: (id, size, cwd) => ipcRenderer.invoke('terminal:create', id, size, cwd),
     write: (id, data) => ipcRenderer.send('terminal:write', id, data),

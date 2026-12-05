@@ -54,10 +54,10 @@ async function open(page: Page, file: string, ready: string) {
   await expect(page.locator('.document-tab[aria-selected="true"] .tab-name')).toHaveText(path.basename(file));
   await expect(page.locator(ready)).toBeVisible({ timeout: 30_000 });
 }
-/** `click`: what someone looking at the file clicks, in its middle. The click selects nothing; on a video it would also play it, so its title is clicked. */
+/** `click`: what someone looking at the file clicks, in its middle. The click selects nothing; on a video it also pauses it, which is nothing to the copy. */
 const FILES: Array<{ name: string; ready: string; click: string }> = [
   { name: 'banana.png', ready: '.image-surface:not(.inactive)[data-image-ready="true"]', click: '.image-surface:not(.inactive) .image-viewport' },
-  { name: 'clip.mp4', ready: '.video-surface:not(.inactive)[data-video-ready="true"]', click: '.video-surface:not(.inactive) .video-toolbar' },
+  { name: 'clip.mp4', ready: '.video-surface:not(.inactive)[data-video-ready="true"]', click: '.video-surface:not(.inactive) .video-stage' },
   { name: 'paper.pdf', ready: '.pdf-surface:not(.inactive) [data-page-number="1"] .textLayer', click: '.pdf-surface:not(.inactive) .pdf-host' },
   // A real Word document opens in the Word editor, for reading until someone edits it; nothing is selected by a click.
   { name: 'report.docx', ready: '.office-surface:not(.inactive)[data-office-ready="true"]', click: '.office-surface:not(.inactive) .word-host' },

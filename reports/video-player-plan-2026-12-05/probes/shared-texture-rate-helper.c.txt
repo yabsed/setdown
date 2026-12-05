@@ -1,0 +1,56 @@
+// Allocates three LINEAR-modifier GBM buffers of the given size, fills each with one colour, and execs the
+// given command with the dmabuf descriptors left open. Prototypes are declared by hand (no Mesa headers).
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+struct gbm_device; struct gbm_bo;
+struct gbm_device *gbm_create_device(int fd);
+int gbm_bo_get_fd(struct gbm_bo *);
+uint32_t gbm_bo_get_stride(struct gbm_bo *);
+uint64_t gbm_bo_get_modifier(struct gbm_bo *);
+void *gbm_bo_map(struct gbm_bo *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t flags, uint32_t *stride, void **map_data);
+void gbm_bo_unmap(struct gbm_bo *, void *map_data);
+struct gbm_bo *gbm_bo_create_with_modifiers(struct gbm_device *, uint32_t, uint32_t, uint32_t format, const uint64_t *modifiers, unsigned count);
+
+#define FOURCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+enum { SLOTS = 3, TRANSFER_WRITE = 1 << 1 };
+static const uint8_t colours[SLOTS][3] = { { 0x20, 0x80, 0xE0 }, { 0xF0, 0xC8, 0x10 }, { 0x30, 0xD0, 0x40 } };   // B, G, R
+
+int main(int argc, char **argv) {
+  if (argc < 5) { fprintf(stderr, "usage: helper3 <render-node> <width> <height> <command...>\n"); return 2; }
+  uint32_t width = (uint32_t)atoi(argv[2]), height = (uint32_t)atoi(argv[3]);
+  int drm = open(argv[1], O_RDWR | O_CLOEXEC);
+  if (drm < 0) { perror("open render node"); return 1; }
+  struct gbm_device *device = gbm_create_device(drm);
+  if (!device) { fprintf(stderr, "gbm_create_device failed\n"); return 1; }
+  uint64_t linear = 0; char fds[128] = ""; char text[64]; uint32_t stride = 0; uint64_t modifier = 0;
+  for (int slot = 0; slot < SLOTS; slot++) {
+    struct gbm_bo *bo = gbm_bo_create_with_modifiers(device, width, height, FOURCC('A', 'R', '2', '4'), &linear, 1);
+    if (!bo) { fprintf(stderr, "gbm_bo_create_with_modifiers failed\n"); return 1; }
+    uint32_t map_stride = 0; void *map_data = NULL;
+    uint8_t *pixels = gbm_bo_map(bo, 0, 0, width, height, TRANSFER_WRITE, &map_stride, &map_data);
+    if (!pixels) { fprintf(stderr, "gbm_bo_map failed\n"); return 1; }
+    for (uint32_t y = 0; y < height; y++) for (uint32_t x = 0; x < width; x++) {
+      uint8_t *p = pixels + (size_t)y * map_stride + (size_t)x * 4;
+      p[0] = colours[slot][0]; p[1] = colours[slot][1]; p[2] = colours[slot][2]; p[3] = 0xFF;
+    }
+    gbm_bo_unmap(bo, map_data);
+    int fd = gbm_bo_get_fd(bo);
+    if (fd < 0) { fprintf(stderr, "gbm_bo_get_fd failed\n"); return 1; }
+    fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) & ~FD_CLOEXEC);
+    snprintf(text, sizeof text, "%s%d", slot ? "," : "", fd); strcat(fds, text);
+    stride = gbm_bo_get_stride(bo); modifier = gbm_bo_get_modifier(bo);
+  }
+  setenv("SPIKE_FDS", fds, 1);
+  snprintf(text, sizeof text, "%u", stride); setenv("SPIKE_STRIDE", text, 1);
+  snprintf(text, sizeof text, "%llu", (unsigned long long)modifier); setenv("SPIKE_MODIFIER", text, 1);
+  snprintf(text, sizeof text, "%u", width); setenv("SPIKE_W", text, 1);
+  snprintf(text, sizeof text, "%u", height); setenv("SPIKE_H", text, 1);
+  execvp(argv[4], &argv[4]);
+  perror("exec"); return 1;
+}

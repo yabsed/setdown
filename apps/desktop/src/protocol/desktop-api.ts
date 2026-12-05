@@ -354,6 +354,8 @@ export type MarkTexApi = {
   readPdfRange(path: string, begin: number, end: number, version: DiskVersion): Promise<Uint8Array>;
   /** Shows a PDF's menu for the text selected in it (which may be none); resolves with the row chosen, for the rows the reader itself carries out. */
   showPdfMenu(path: string, selection: string): Promise<import('../core/reading/reading-menu').ReadingMenuCommand | null | void>;
+  /** The video player's engine and what its page needs from the window (protocol/video.ts). */
+  video: import('./video').VideoApi;
   imageEdit: import('./image-edit').ImageEditApi;
   docxEdit: import('./docx-edit').DocxEditApi;
   pptxEdit: import('./pptx-edit').PptxEditApi;

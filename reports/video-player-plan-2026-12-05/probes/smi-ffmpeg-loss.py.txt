@@ -1,0 +1,22 @@
+# For each real SMI sample: how many cues FFmpeg emits, how many have zero length, and how many
+# non-blank paragraphs the file holds (counted from <P ...> that do not start with &nbsp;).
+import re, sys, pathlib, subprocess
+def ts(s):
+    h, m, rest = s.split(':'); sec, ms = rest.split(',')
+    return ((int(h) * 60 + int(m)) * 60 + int(sec)) * 1000 + int(ms)
+rows = []
+for p in sorted(pathlib.Path(sys.argv[1]).glob('*.smi')):
+    if p.name.startswith(('lower', 'leadnl', 'legalhigh.cp949')): continue
+    text = p.read_bytes().decode('utf-8', 'replace')
+    paragraphs = [m for m in re.finditer(r'<P\b[^>]*>\s*(?!&nbsp;)(?!\s*<SYNC)(?!\s*</BODY)\S', text, re.I)]
+    classes = set(c.lower() for c in re.findall(r'<P\s+[^>]*class\s*=\s*["\']?([\w-]+)', text, re.I))
+    out = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(p), '-f', 'srt', '-'], capture_output=True)
+    srt = out.stdout.decode('utf-8', 'replace')
+    times = re.findall(r'(\d+:\d+:\d+,\d+) --> (\d+:\d+:\d+,\d+)', srt)
+    zero = sum(1 for a, b in times if ts(b) <= ts(a))
+    rows.append((p.name, len(classes), len(paragraphs), len(times), zero))
+print(f'{"file":26} classes  text-paragraphs  ffmpeg-cues  zero-length')
+for r in rows: print(f'{r[0]:26} {r[1]:7d}  {r[2]:15d}  {r[3]:11d}  {r[4]:11d}')
+multi = [r for r in rows if r[1] >= 2]; single = [r for r in rows if r[1] < 2]
+for name, group in (('files with 2+ classes', multi), ('files with 1 class', single)):
+    print(f'{name}: {len(group)} files, paragraphs {sum(r[2] for r in group)}, ffmpeg cues {sum(r[3] for r in group)}, zero-length {sum(r[4] for r in group)}')

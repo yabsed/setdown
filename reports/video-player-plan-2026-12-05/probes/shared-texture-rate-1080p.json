@@ -1,0 +1,286 @@
+{
+ "width": 1920,
+ "height": 1080,
+ "rate": 60,
+ "stride": 7680,
+ "modifier": "0",
+ "ozone": "x11",
+ "devices": [
+  "1002:1900 active",
+  "10de:25ec"
+ ],
+ "featuresAtStart": {
+  "2d_canvas": "disabled_software",
+  "direct_rendering_display_compositor": "disabled_off_ok",
+  "gpu_compositing": "disabled_software",
+  "multiple_raster_threads": "enabled_on",
+  "opengl": "disabled_off",
+  "rasterization": "disabled_software",
+  "raw_draw": "disabled_off_ok",
+  "skia_graphite": "disabled_off",
+  "trees_in_viz": "disabled_off",
+  "video_decode": "disabled_software",
+  "video_encode": "disabled_software",
+  "vulkan": "disabled_off",
+  "webgl": "disabled_off",
+  "webgpu": "disabled_off",
+  "webgpu_on_vk_via_gl_interop": "disabled_off",
+  "webnn": "disabled_off"
+ },
+ "warmup": {
+  "sent": 61,
+  "seconds": 1,
+  "fps": 61,
+  "lateTicks": 0,
+  "importCostMs": {
+   "n": 61,
+   "mean": 0.13,
+   "p50": 0.12,
+   "p95": 0.17,
+   "p99": 0.54,
+   "max": 0.54
+  },
+  "roundTripMs": {
+   "n": 61,
+   "mean": 0.91,
+   "p50": 0.68,
+   "p95": 1.23,
+   "p99": 8.45,
+   "max": 8.45
+  },
+  "cpuPercent": {
+   "Browser:789050": 1.4,
+   "GPU:789120": 1.1,
+   "Utility:Network Service:789122": 0.6,
+   "Tab:789136": 0.5
+  },
+  "renderer": {
+   "received": 61,
+   "drawn": 61,
+   "errors": [],
+   "rafTicks": 88,
+   "rafWithNewFrame": 59,
+   "samples": [
+    [
+     224,
+     128,
+     32,
+     255
+    ]
+   ],
+   "receiveLatencyMs": {
+    "n": 61,
+    "mean": 0.76,
+    "p50": 0.62,
+    "p95": 0.96,
+    "p99": 8.32,
+    "max": 8.32
+   },
+   "presentLatencyMs": {
+    "n": 61,
+    "mean": 8.33,
+    "p50": 7.76,
+    "p95": 11.98,
+    "p99": 23.73,
+    "max": 23.73
+   },
+   "drawCostMs": {
+    "n": 61,
+    "mean": 0.23,
+    "p50": 0.2,
+    "p95": 0.4,
+    "p99": 0.7,
+    "max": 0.7
+   }
+  }
+ },
+ "paced": {
+  "sent": 601,
+  "seconds": 10,
+  "fps": 60.1,
+  "lateTicks": 0,
+  "importCostMs": {
+   "n": 601,
+   "mean": 0.1,
+   "p50": 0.09,
+   "p95": 0.14,
+   "p99": 0.19,
+   "max": 0.33
+  },
+  "roundTripMs": {
+   "n": 601,
+   "mean": 0.82,
+   "p50": 0.78,
+   "p95": 1.21,
+   "p99": 1.47,
+   "max": 5.22
+  },
+  "cpuPercent": {
+   "Browser:789050": 0.4,
+   "GPU:789120": 0.9,
+   "Utility:Network Service:789122": 0.1,
+   "Tab:789136": 0.4
+  },
+  "renderer": {
+   "received": 601,
+   "drawn": 601,
+   "errors": [],
+   "rafTicks": 630,
+   "rafWithNewFrame": 601,
+   "samples": [
+    [
+     224,
+     128,
+     32,
+     255
+    ],
+    [
+     16,
+     200,
+     240,
+     255
+    ],
+    [
+     64,
+     208,
+     48,
+     255
+    ],
+    [
+     224,
+     128,
+     32,
+     255
+    ]
+   ],
+   "receiveLatencyMs": {
+    "n": 601,
+    "mean": 0.69,
+    "p50": 0.65,
+    "p95": 1.01,
+    "p99": 1.2,
+    "max": 5.12
+   },
+   "presentLatencyMs": {
+    "n": 601,
+    "mean": 6.6,
+    "p50": 6.51,
+    "p95": 7.48,
+    "p99": 8.19,
+    "max": 9.7
+   },
+   "drawCostMs": {
+    "n": 601,
+    "mean": 0.25,
+    "p50": 0.2,
+    "p95": 0.4,
+    "p99": 0.5,
+    "max": 1.2
+   }
+  }
+ },
+ "unpaced": {
+  "sent": 5689,
+  "seconds": 5.08,
+  "fps": 1119.9,
+  "lateTicks": 0,
+  "importCostMs": {
+   "n": 5689,
+   "mean": 0.02,
+   "p50": 0.01,
+   "p95": 0.03,
+   "p99": 0.08,
+   "max": 0.28
+  },
+  "roundTripMs": {
+   "n": 5689,
+   "mean": 0.89,
+   "p50": 0.14,
+   "p95": 0.28,
+   "p99": 2.16,
+   "max": 96.54
+  },
+  "cpuPercent": {
+   "Browser:789050": 1.2,
+   "GPU:789120": 3.9,
+   "Utility:Network Service:789122": 0,
+   "Tab:789136": 1.5
+  },
+  "renderer": {
+   "received": 5689,
+   "drawn": 5689,
+   "errors": [],
+   "rafTicks": 180,
+   "rafWithNewFrame": 146,
+   "samples": [
+    [
+     224,
+     128,
+     32,
+     255
+    ],
+    [
+     16,
+     200,
+     240,
+     255
+    ],
+    [
+     64,
+     208,
+     48,
+     255
+    ],
+    [
+     224,
+     128,
+     32,
+     255
+    ]
+   ],
+   "receiveLatencyMs": {
+    "n": 5689,
+    "mean": 0.82,
+    "p50": 0.09,
+    "p95": 0.22,
+    "p99": 1.61,
+    "max": 96.41
+   },
+   "presentLatencyMs": {
+    "n": 5689,
+    "mean": 56.33,
+    "p50": 86.04,
+    "p95": 101.63,
+    "p99": 105.87,
+    "max": 111.84
+   },
+   "drawCostMs": {
+    "n": 5689,
+    "mean": 0.05,
+    "p50": 0,
+    "p95": 0.1,
+    "p99": 0.2,
+    "max": 0.8
+   }
+  }
+ },
+ "released": 6351,
+ "featuresAtEnd": {
+  "2d_canvas": "enabled",
+  "direct_rendering_display_compositor": "disabled_off_ok",
+  "gpu_compositing": "enabled",
+  "multiple_raster_threads": "enabled_on",
+  "opengl": "enabled_on",
+  "rasterization": "enabled",
+  "raw_draw": "disabled_off_ok",
+  "skia_graphite": "disabled_off",
+  "trees_in_viz": "disabled_off",
+  "video_decode": "enabled",
+  "video_encode": "disabled_software",
+  "vulkan": "disabled_off",
+  "webgl": "enabled",
+  "webgpu": "enabled",
+  "webgpu_on_vk_via_gl_interop": "disabled_off",
+  "webnn": "disabled_off"
+ }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FolderEntry } from '../files/folder-types';
-import { afterRemoval, neighbour, positionLabel, sameDirectory, siblingImages, siblingOrder, stripScroll, stripWindow } from './image-siblings';
+import { afterRemoval, neighbour, positionLabel, sameDirectory, siblingImages, siblingMedia, siblingOrder, stripScroll, stripWindow } from './image-siblings';
 
 const entry = (name: string, extra: Partial<FolderEntry> = {}): FolderEntry =>
   ({ path: `/p/${name}`, name, kind: 'document', size: 0, modified: 0, hidden: name.startsWith('.'), ...extra });
@@ -11,6 +11,58 @@ describe('sibling pictures', () => {
     const entries = [entry('img10.png'), entry('IMG2.jpg'), entry('notes.md'), entry('img1.webp'), entry('clip.mp4'),
       entry('album.png', { kind: 'directory' }), entry('b.SVG'), entry('a.gif'), entry('raw.tiff', { kind: 'file' })];
     expect(names(siblingImages(entries))).toEqual(['a.gif', 'b.SVG', 'img1.webp', 'IMG2.jpg', 'img10.png']);
+  });
+
+  it('lists pictures and videos together for stepping, in one order, and nothing else', () => {
+    const entries = [entry('img10.png'), entry('IMG2.jpg'), entry('notes.md'), entry('img1.webp'), entry('clip.mp4'), entry('clip.smi'), entry('main.ts'),
+      entry('album.png', { kind: 'directory' }), entry('films.mkv', { kind: 'directory' }), entry('b.SVG'), entry('a.gif'), entry('img3.MKV'), entry('song.mp3')];
+    expect(names(siblingMedia(entries))).toEqual(['a.gif', 'b.SVG', 'clip.mp4', 'img1.webp', 'IMG2.jpg', 'img3.MKV', 'img10.png']);
+    // The same files as the two lists hold apart, and each list in the order it has within the common one.
+    const media = siblingMedia(entries);
+    expect(media.filter(path => siblingImages(entries).includes(path))).toEqual(siblingImages(entries));
+    expect(names(siblingMedia(entries, { sort: 'name', descending: true }))).toEqual(names(media).reverse());
+  });
+
+  it('does not take a folder named like a video, nor a TypeScript file, for a video', () => {
+    // `.ts` and `.mts` are MPEG transport streams elsewhere; in this application those names are TypeScript's.
+    const entries = [entry('Season 1.mkv', { kind: 'directory' }), entry('main.ts'), entry('worker.mts'), entry('clip.mp4'), entry('raw.m2ts', { kind: 'file' })];
+    expect(names(siblingMedia(entries))).toEqual(['clip.mp4', 'raw.m2ts']);
+  });
+
+  it('orders videos as it orders pictures, so that "next" means the same whatever the files are', () => {
+    const stems = ['b', 'a10', 'A2', 'a1', '가', 'Z', '2화', '10화', 'img_7', 'img_07'];
+    const stem = (path: string) => path.slice(3, path.lastIndexOf('.'));
+    for (const order of [undefined, { sort: 'name' as const, descending: true }]) {
+      expect(siblingMedia(stems.map(name => entry(`${name}.mp4`)), order).map(stem)).toEqual(siblingImages(stems.map(name => entry(`${name}.png`)), order).map(stem));
+    }
+    // Episode 2 before episode 10, whatever the reader's language does with the letters after them.
+    expect(siblingMedia(stems.map(name => entry(`${name}.mkv`))).map(stem).slice(0, 2)).toEqual(['2화', '10화']);
+    const dated = [entry('a.mp4', { modified: 3, size: 1 }), entry('b.png', { modified: 1, size: 9 }), entry('c.avi', { modified: 2, size: 5 })];
+    expect(names(siblingMedia(dated, { sort: 'modified', descending: false }))).toEqual(['b.png', 'c.avi', 'a.mp4']);
+    expect(names(siblingMedia(dated, { sort: 'size', descending: true }))).toEqual(['b.png', 'c.avi', 'a.mp4']);
+  });
+
+  it('gives a list a step can cross from a picture to a video and back, and an empty one for a folder with neither', () => {
+    const list = siblingMedia([entry('3.png'), entry('1.jpg'), entry('2.mkv'), entry('2.srt'), entry('2.smi')]);
+    expect(names(list)).toEqual(['1.jpg', '2.mkv', '3.png']);
+    expect(neighbour(list, '/p/1.jpg', 1, false)).toBe('/p/2.mkv');
+    expect(neighbour(list, '/p/2.mkv', 1, false)).toBe('/p/3.png');
+    expect(neighbour(list, '/p/2.mkv', -1, false)).toBe('/p/1.jpg');
+    expect(neighbour(list, '/p/3.png', 1, false)).toBeNull();
+    expect(siblingMedia([entry('notes.md'), entry('a.srt')])).toEqual([]);
+    expect(siblingMedia([])).toEqual([]);
+  });
+
+  it('does not reorder the list it was given', () => {
+    const entries = Object.freeze([entry('b.mp4'), entry('a.png')]);
+    expect(names(siblingMedia(entries))).toEqual(['a.png', 'b.mp4']);
+    expect(entries.map(item => item.name)).toEqual(['b.mp4', 'a.png']);
+  });
+
+  it('leaves hidden pictures and videos out of the common list except the one being shown', () => {
+    const entries = [entry('.secret.png'), entry('.partial.mp4'), entry('a.png'), entry('b.mp4')];
+    expect(names(siblingMedia(entries))).toEqual(['a.png', 'b.mp4']);
+    expect(names(siblingMedia(entries, undefined, '/p/.partial.mp4'))).toEqual(['.partial.mp4', 'a.png', 'b.mp4']);
   });
 
   it('skips hidden pictures except the one being shown', () => {

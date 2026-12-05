@@ -24,7 +24,9 @@ for source_item in "$source_dir"/*; do
   if [[ "${source_item##*/}" == "setdown" ]]; then
     continue
   fi
-  cp -a "$source_item" "$app_dir/"
+  # A file that is in use (the video player's engine while a video plays, a language tool) is replaced by a new
+  # file and never written into: the running program keeps the old one until it ends.
+  cp -a --remove-destination "$source_item" "$app_dir/"
 done
 install -m 0755 "$source_dir/setdown" "$app_dir/.setdown-update"
 mv -f "$app_dir/.setdown-update" "$app_dir/setdown"
@@ -43,6 +45,10 @@ xdg-mime default setdown.desktop text/plain
 xdg-mime default setdown.desktop application/pdf
 # Setdown is the file manager: folders opened from other applications open a folder tab.
 xdg-mime default setdown.desktop inode/directory
+# Setdown is the video player: every video type its desktop entry names.
+for video_type in $(grep '^MimeType=' "$project_dir/build/setdown.desktop.in" | cut -d= -f2 | tr ';' '\n' | grep -E '^(video/|application/(vnd\.rn-realmedia|mxf))'); do
+  xdg-mime default setdown.desktop "$video_type"
+done
 
 echo "Setdown was installed successfully."
 echo "Application directory: $app_dir"

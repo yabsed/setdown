@@ -355,6 +355,9 @@
     "media/video-reader.spec.ts": {
       "previewContract": true
     },
+    "media/video-player.spec.ts": {
+      "previewContract": false
+    },
     "notebook/notebook.spec.ts": {
       "previewContract": true
     },
@@ -550,7 +553,8 @@
         "test/wayland/tab-drag.spec.ts",
         "test/wayland/folder-drag.spec.ts",
         "test/wayland/clipboard-paste.spec.ts",
-        "test/wayland/window-move.spec.ts"
+        "test/wayland/window-move.spec.ts",
+        "test/wayland/video-gpu.spec.ts"
       ]
     },
     "language-servers": {

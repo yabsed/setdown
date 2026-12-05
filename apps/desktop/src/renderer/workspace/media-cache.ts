@@ -18,7 +18,8 @@ export function webPdfMedia(tab: WorkspaceTab, positions: Record<string, PdfRead
 export const mediaKey = (tab: Pick<MediaInput, 'id' | 'document' | 'remote'>): string =>
   // The picture viewer steps through a folder inside one tab and reloads a changed file in place: its
   // surface belongs to the tab, and keeps its zoom mode, full screen and slideshow across pictures.
-  tab.document.kind === 'image' ? JSON.stringify([tab.id, 'image'])
+  // The video player does the same with Previous and Next, and keeps its engine, volume and full screen.
+  tab.document.kind === 'image' || tab.document.kind === 'video' ? JSON.stringify([tab.id, tab.document.kind])
     : JSON.stringify([tab.id, tab.document.kind, tab.document.path, officeEditorOf(tab.document) ?? tab.document.diskVersion, tab.remote]);
 
 /** Keep only visited, current-version surfaces. Eviction unmounts their resources. */
@@ -33,8 +34,9 @@ export class MediaCache {
     this.entries = this.entries.flatMap((entry) => {
       const tab = current.get(entry.id);
       if (!tab || mediaKey(tab) !== entry.key) return [];
-      // The picture viewer is handed the tab's new picture (or new version), with that picture's own saved position.
-      return tab.document.kind !== 'image' || entry.document === tab.document ? [entry]
+      // The picture viewer is handed the tab's new picture (or new version), with that picture's own saved position;
+      // the video player its new file.
+      return (tab.document.kind !== 'image' && tab.document.kind !== 'video') || entry.document === tab.document ? [entry]
         : [{ ...entry, document: tab.document, position: tab.readingPosition }];
     });
     for (const id of new Set([...visibleIds, ...(activeId ? [activeId] : [])])) {

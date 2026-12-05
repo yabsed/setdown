@@ -1,0 +1,29 @@
+// Sandboxed preload: receives each shared texture, draws it on the page's visible canvas, and keeps timings.
+const { ipcRenderer, sharedTexture } = require('electron');
+const wall = () => performance.timeOrigin + performance.now();
+let context = null, phase = null; const phases = {};
+let pendingPresent = [];
+const raf = (now) => {
+  if (phase) { phase.rafTicks++; if (pendingPresent.length) { phase.rafWithNewFrame++; const at = wall(); for (const sent of pendingPresent) phase.presentLatency.push(at - sent); pendingPresent = []; } }
+  requestAnimationFrame(raf);
+};
+window.addEventListener('DOMContentLoaded', () => { requestAnimationFrame(raf); });
+ipcRenderer.on('spike-phase', (_event, name) => {
+  phase = name ? (phases[name] = { received: 0, drawn: 0, errors: [], receiveLatency: [], presentLatency: [], drawCost: [], rafTicks: 0, rafWithNewFrame: 0, samples: [] }) : null;
+});
+ipcRenderer.on('spike-collect', () => ipcRenderer.send('spike-collected', phases));
+sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }) => {
+  const current = phase;
+  try {
+    const frame = importedSharedTexture.getVideoFrame();
+    const sentAt = frame.timestamp / 1000;
+    if (current) { current.received++; current.receiveLatency.push(wall() - sentAt); }
+    if (!context) { const canvas = document.getElementById('c'); canvas.width = frame.displayWidth; canvas.height = frame.displayHeight; context = canvas.getContext('2d', { alpha: false, desynchronized: true }); }
+    const before = performance.now();
+    context.drawImage(frame, 0, 0);
+    if (current) { current.drawCost.push(performance.now() - before); current.drawn++; pendingPresent.push(sentAt);
+      if (current.received % 121 === 1) current.samples.push(Array.from(context.getImageData(8, 8, 1, 1).data)); }
+    frame.close();
+  } catch (error) { if (current && current.errors.length < 5) current.errors.push(String(error)); }
+  finally { importedSharedTexture.release(); }
+});

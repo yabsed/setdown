@@ -1,0 +1,15 @@
+# Build image of the bundled media runtime: glibc 2.28, so the result runs on every distribution Electron runs on.
+# Only headers of libraries that stay dynamic are installed here; everything else is built by container-build.sh.
+FROM quay.io/pypa/manylinux_2_28_x86_64:latest
+RUN dnf -y -q install nasm alsa-lib-devel pulseaudio-libs-devel libva-devel libdrm-devel \
+      mesa-libEGL-devel mesa-libgbm-devel fontconfig-devel freetype-devel harfbuzz-devel fribidi-devel \
+      zlib-devel hwdata cmake xz rsync \
+    && dnf clean all
+RUN /opt/python/cp312-cp312/bin/python -m pip install -q --no-cache-dir --disable-pip-version-check \
+      meson ninja jinja2 markupsafe glad2
+ENV PATH=/opt/python/cp312-cp312/bin:$PATH
+# Node-API headers for the small addon that receives file descriptors in Electron's main process.
+RUN curl -fsSL -o /tmp/node-headers.tar.xz https://nodejs.org/dist/v22.12.0/node-v22.12.0-headers.tar.xz \
+    && echo "3cde28bb5820cf0f7593c7817c7a9ab1f15016dd85a6e5c240bbdf2a9c59130d  /tmp/node-headers.tar.xz" | sha256sum -c - \
+    && mkdir -p /opt/node-headers && tar xf /tmp/node-headers.tar.xz -C /opt/node-headers --strip-components=1 \
+    && rm /tmp/node-headers.tar.xz
