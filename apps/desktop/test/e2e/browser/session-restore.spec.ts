@@ -16,7 +16,7 @@ async function chooseRow(app: TestApplication, page: Page, id: string) {
   for (const layer of layers()) if (await row(layer).isVisible().catch(() => false)) { await expect(row(layer)).toBeEnabled(); await row(layer).click(); return; }
 }
 
-test('the last run’s web tabs return on request after a quit, and by themselves after a crash', async () => {
+test('the last run’s web tabs return only on request, after a quit and after a crash', async () => {
   test.setTimeout(180_000);
   const f = await fixture(false);
   try {
@@ -53,26 +53,17 @@ test('the last run’s web tabs return on request after a quit, and by themselve
     expect(await f.page.getByRole('tab').count()).toBe(tabs);
     await f.page.waitForTimeout(1200);
 
-    // The application is killed: its tabs come back without being asked for, asleep until they are selected.
+    // The application is killed: the next start is empty all the same.
     await f.crash();
-    await expect(research()).toBeVisible();
-    await expect(next()).toBeVisible();
-    expect(await pagesAt(f.app, first) + await pagesAt(f.app, second)).toBe(0);
-    await next().click();
-    await expect(next()).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(() => pagesAt(f.app, second)).toBe(1);
-    expect(await pagesAt(f.app, first)).toBe(0);
-    await f.page.waitForTimeout(1200);
-
-    // A second crash loses nothing either: the tab that still sleeps is kept as well.
-    await f.crash();
-    await expect(research()).toBeVisible();
-    await expect(next()).toBeVisible();
-    // After the user quits, the session is over again.
-    await f.page.waitForTimeout(1200);
-    await f.restart();
     await expect(f.page.getByRole('button', { name: 'Open Web Page', exact: true })).toBeVisible();
-    await expect(research()).toHaveCount(0);
+    await expect(research()).toHaveCount(0); await expect(next()).toHaveCount(0);
+    expect(await pagesAt(f.app, first) + await pagesAt(f.app, second)).toBe(0);
+    // The killed run's tabs still come back on request.
+    await openApplicationMenu(f.page, 'File');
+    await chooseRow(f.app, f.page, 'menu-reopen-web');
+    await expect(next()).toHaveAttribute('aria-selected', 'true');
+    await expect(research()).toBeVisible();
+    expect(await pagesAt(f.app, first)).toBe(0);
     expect(f.errors).toEqual([]);
   } finally { await f.dispose(); }
 });

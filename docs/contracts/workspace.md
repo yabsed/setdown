@@ -10,12 +10,10 @@ checks, isolated-display rules and the comparative performance gate.
 A fresh app process and each new window start with no selected project folder
 and no tabs. Explicit file launch arguments open only the requested document;
 its directory does not implicitly become the project folder. The web tabs of
-the previous run do not reopen by themselves after a normal quit: File ▸ Reopen
-Closed Web Tab brings them back when nothing was closed in this run (the last
-one shown, the others asleep until selected). After a run that ended without
-quitting (a crash, a kill, a power cut) they return as sleeping tabs in the
-first window; `browser-tabs.json` says which it was, and only the list written
-at exit says "quit" (`browser/session-restore.spec.ts`). Reload reconnects to the same
+the previous run never reopen by themselves, whether it ended with a quit or
+without one (a crash, a kill, a power cut): File ▸ Reopen Closed Web Tab brings
+them back when nothing was closed in this run (the last one shown, the others
+asleep until selected) (`browser/session-restore.spec.ts`). Reload reconnects to the same
 window's current folder and live web pages, preserving page identity and forms.
 The renderer asks for the window's launch document before anything else: a window
 is interactive while its theme loads, and a New Document handled in that interval

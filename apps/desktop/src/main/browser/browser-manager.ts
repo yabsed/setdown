@@ -136,17 +136,15 @@ export class BrowserManager {
   /** "Save … As": where the user chose to put the download of an address. */
   private readonly savePaths = new Map<string, string[]>();
   private readonly tabsFile = path.join(app.getPath('userData'), 'browser-tabs.json');
-  /** What the previous run left behind: its web tabs, and whether it ended on its own. Read before this run writes the file. */
-  private readonly previous: Promise<{ clean: boolean; tabs: PreviousTab[] }> = fs.readFile(this.tabsFile, 'utf8').then(text => {
+  /** The web tabs the previous run left behind. Read before this run writes the file. */
+  private readonly previous: Promise<{ tabs: PreviousTab[] }> = fs.readFile(this.tabsFile, 'utf8').then(text => {
     const stored = JSON.parse(text) as unknown, rows = Array.isArray(stored) ? stored : (stored as { tabs?: unknown })?.tabs;
     const tabs = (Array.isArray(rows) ? rows : []).filter(row => row && typeof row.title === 'string' && (isWebURL(row.url) || isLocalPageURL(row.url)))
       .slice(0, 200).map(row => ({ url: String(row.url), title: String(row.title).slice(0, 500) }));
-    // Files written before this flag existed are a list, and count as a normal end.
-    return { clean: Array.isArray(stored) || (stored as { clean?: unknown })?.clean !== false, tabs };
-  }).catch(() => ({ clean: true, tabs: [] }));
-  /** The previous run's tabs, until "Reopen Closed Web Tab" or crash recovery has brought them back. */
+    return { tabs };
+  }).catch(() => ({ tabs: [] }));
+  /** The previous run's tabs, until "Reopen Closed Web Tab" has brought them back. */
   private previousTabs: PreviousTab[] = [];
-  private recovered = false;
   /** The application is quitting: only `flushOnExit` writes the tab list from here on. */
   private exiting = false;
   private readonly sitePermissions = new SitePermissions(path.join(app.getPath('userData'), 'browser-site-permissions.json'));
@@ -709,9 +707,8 @@ export class BrowserManager {
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flush(), 400);
   }
-  /** `clean`: written only when the application quits on its own. A file without it was left by a crash or a kill. */
-  private serializedTabs(clean = false) {
-    return JSON.stringify({ clean, tabs: [...this.saved.values()].filter(p => isWebURL(p.url) || isLocalPageURL(p.url)).map(p => ({ id: p.id, url: p.url, title: p.title })) });
+  private serializedTabs() {
+    return JSON.stringify({ tabs: [...this.saved.values()].filter(p => isWebURL(p.url) || isLocalPageURL(p.url)).map(p => ({ id: p.id, url: p.url, title: p.title })) });
   }
   flush() {
     clearTimeout(this.saveTimer);
@@ -723,7 +720,7 @@ export class BrowserManager {
       if (this.exiting) return;
       await fs.writeFile(`${file}.tmp`, data);
       // Checked and renamed in one step: a write still on its way when the application quits must not
-      // replace the list written at exit, which alone says that the run ended on its own.
+      // replace the list written at exit.
       if (!this.exiting) renameSync(`${file}.tmp`, file);
     });
     void this.saving.catch(console.error);
@@ -736,7 +733,7 @@ export class BrowserManager {
     // different temporary file from any in-flight debounced write.
     if (!this.restored && !this.saved.size) return;
     const file = this.tabsFile;
-    writeFileSync(`${file}.shutdown`, this.serializedTabs(true));
+    writeFileSync(`${file}.shutdown`, this.serializedTabs());
     renameSync(`${file}.shutdown`, file);
   }
   private trackOwner(owner: number) {
@@ -1817,13 +1814,6 @@ export class BrowserManager {
       if (!this.readyShells.has(owner)) { this.readyShells.add(owner); state.window.once('closed', () => this.readyShells.delete(owner)); }
       const urls = this.requested.get(owner);
       if (urls) { this.requested.delete(owner); this.openRequested(state, urls); }
-      // A run that a crash or a kill ended left its web tabs behind: they come back as sleeping tabs,
-      // which load only when they are selected, in the first window that is ready for them.
-      void this.previous.then(previous => {
-        if (previous.clean || this.recovered || state.window.isDestroyed()) return;
-        this.recovered = true; this.previousTabs = [];
-        this.recover(state, previous.tabs);
-      });
     });
     channels.handle('browser:extensions', async (): Promise<BrowserExtensionInfo[]> => {
       await this.ensureReady();
@@ -1924,8 +1914,8 @@ export class BrowserManager {
       // document-only launches never pay uBlock startup (or gain its
       // background page). The shell window already exists at this point.
       // Reload reconnects to this window's live pages. Fresh windows and app
-      // launches start empty. The previous run's tabs come back only on request
-      // ("Reopen Closed Web Tab"), or as sleeping tabs after a run that crashed.
+      // launches start empty, also after a run that crashed or was killed. The
+      // previous run's tabs come back only on request ("Reopen Closed Web Tab").
       this.restored = true;
       if (own.length) this.warmup();
       return own;
