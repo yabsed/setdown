@@ -47,6 +47,9 @@ export class WorkspaceZoom {
   /** The percentages a tab keeps for the programs it does not show now, by `kept(tab, program)`. */
   private readonly others = new Map<string, number>();
   private readonly documents = new Map<string, number>();
+  /** Files whose percentage is remembered. Every file ever shown was kept, and the whole list is
+   * written to disk at each change. */
+  static readonly DOCUMENT_LIMIT = 2000;
   private readonly contexts = new Map<number, { ids: Set<string>; active: string | null; documents: Map<string, string> }>();
   onChange?: () => void;
   private readonly targets = new Map<number, { target: ZoomTarget; afterApply?: () => void; contentFactor: () => number; applied?: number }>();
@@ -124,7 +127,10 @@ export class WorkspaceZoom {
     this.contexts.delete(owner);
   }
   private remember(id: string, file: string): void {
+    // Most recent last: the history of files is trimmed from its oldest end.
+    this.documents.delete(file);
     this.documents.set(file, this.tabs.get(tabZoomKey(id)) ?? 100);
+    while (this.documents.size > WorkspaceZoom.DOCUMENT_LIMIT) this.documents.delete(this.documents.keys().next().value!);
   }
   activeTab(owner: number): string | null { return this.contexts.get(owner)?.active ?? null; }
   ownsTab(owner: number, id: string): boolean { return this.contexts.get(owner)?.ids.has(tabZoomKey(id)) ?? false; }
@@ -170,7 +176,7 @@ export class WorkspaceZoom {
         && percent >= MIN_TAB_ZOOM && percent <= MAX_TAB_ZOOM) this.others.set(name, percent);
     }
     if (saved.documents && typeof saved.documents === 'object' && !Array.isArray(saved.documents)) {
-      for (const [file, percent] of Object.entries(saved.documents)) {
+      for (const [file, percent] of Object.entries(saved.documents).slice(-WorkspaceZoom.DOCUMENT_LIMIT)) {
         if (file.length > 0 && file.length < 32768 && typeof percent === 'number' && Number.isFinite(percent)
           && percent >= MIN_TAB_ZOOM && percent <= MAX_TAB_ZOOM) this.documents.set(file, percent);
       }

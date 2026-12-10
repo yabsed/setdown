@@ -8,6 +8,7 @@ export class ReadingPositionStore {
   private readonly records = new Map<string, ReadingRecord>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private dirty = false;
+  private dirtySince: number | undefined;
   constructor(private readonly file: string, private readonly limit = 1000) {
     try {
       const data = JSON.parse(readFileSync(file, 'utf8'));
@@ -27,7 +28,12 @@ export class ReadingPositionStore {
     this.records.set(value.path, structuredClone(value));
     while (this.records.size > this.limit) this.records.delete(this.records.keys().next().value!);
     this.dirty = true;
-    if (!this.timer) this.timer = setTimeout(() => this.flush(), 500);
+    // One write when reading pauses, and one every ten seconds of unbroken scrolling. The write is
+    // the whole history at once on the main thread (6–8 ms for a thousand records); half a second
+    // after every first change it held up input for all windows twice a second while a page scrolled.
+    const now = Date.now(); this.dirtySince ??= now;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), Math.max(0, Math.min(1500, this.dirtySince + 10_000 - now)));
     return true;
   }
   move(from: string, to: string) {
@@ -38,7 +44,7 @@ export class ReadingPositionStore {
     }
   }
   flush(): void {
-    clearTimeout(this.timer); this.timer = undefined;
+    clearTimeout(this.timer); this.timer = undefined; this.dirtySince = undefined;
     if (!this.dirty) return;
     try {
       mkdirSync(path.dirname(this.file), { recursive: true });

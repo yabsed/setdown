@@ -15,8 +15,11 @@ coordinates within that page in PDF units, zoom mode/value and rotation.
 
 `main/reading/reading-position-store.ts` owns the only disk writer. It keeps at most
 1,000 file records in `reading-positions.json` under Electron's user-data directory.
-Updates are debounced and written through a temporary file and atomic rename;
-the renderer requests a final synchronous flush when closing. Corrupt or unknown
+Updates are written through a temporary file and atomic rename when reading
+pauses for a second and a half, and at least every ten seconds while a page keeps
+scrolling; the renderer requests a final synchronous flush when closing. The write
+is the whole history on the main thread (6–8 ms for 1,000 records), and half a
+second after each first change it ran twice a second during scrolling. Corrupt or unknown
 history versions do not prevent document opening. Older timestamped observations
 cannot replace newer ones. IPC accepts observations only from the focused owning
 window. Untitled documents have no durable reading record.

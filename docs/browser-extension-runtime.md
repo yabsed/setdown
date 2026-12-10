@@ -54,6 +54,32 @@ or service-worker origin against the extension ID and exposes actions, tab
 ownership, API registration and events to the other adapters. The build patches
 fail if their upstream sites change; upgrading the library requires review.
 
+The bridge announces a window to the library once (`observeWindowsOnce`). 4.9
+forgets a window when its last tab goes and observes it again with the next tab:
+three more listeners on the window and another `windows.onCreated`, nothing
+removed. Sixty web tabs opened and closed one at a time left 200 listeners on the
+window, and each focus or resize sent every extension sixty copies of the event.
+
+`extension-store.ts` keeps the built-in extension's `chrome.storage.local`
+directory the size of what it holds. The area is a LevelDB directory read by the
+browser process, and a replaced value stays in its file until LevelDB merges that
+file. Profiles from the first browser build (2026-10-08) carry a 373 MiB value in
+uBlock's area, replaced long ago: `storage.managed` then answered with the local
+area, and uBlock stored that answer inside the area on each start. uBlock lists
+its cache by reading the whole area (about once an hour and when lists change);
+each time the browser process read that file (1.3–1.5 s) and kept 390 MiB of it,
+a sixth of the memory budget. Four seconds after the extension is ready, a
+directory of 128 MiB or more that is over three times the size in use is
+rewritten: the values are copied to `extension-store-backup/<id>.jsonl`, the area
+is cleared (which deletes the directory) and written back in parts of 8 MiB,
+skipping keys the extension wrote meanwhile. A copy found at start belongs to a
+rewrite that did not finish: its values are written back and the extension starts
+again. On a copy of such a profile the directory went from 472 MiB to 46 MiB, the
+browser process from 557 MiB to about 200 MiB, and a whole read from 1.3 s to
+0.24–0.47 s, with the same 40 keys. A rewrite that frees nothing is marked and
+not tried again. `extension-store.test.ts` runs the page half against a stand-in
+area; `host-bridge.test.ts` covers the single observation.
+
 `extension-permissions.ts` owns optional grants and confirmation.
 `extension-network.ts` owns proxy, WebRTC policy and browsing-data operations.
 `extension-proxy-auth.ts` owns bounded, in-memory authentication challenges.

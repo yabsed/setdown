@@ -19,7 +19,7 @@ type Internals = {
     handle(name: string, handler: Handler): void;
     sendEvent(id: string, name: string, ...args: unknown[]): void;
     onExtensionMessage(event: any, id: string, name: string, ...args: unknown[]): Promise<unknown>;
-  }; store: { on(event: string, listener: (tab: WebContents) => void): void; lastFocusedWindowId?: number; tabs: Set<WebContents>; windows: Set<BrowserWindow>; tabToWindow: Map<WebContents, BrowserWindow>; getActiveTabOfCurrentWindow(): WebContents | undefined } };
+  }; store: { on(event: string, listener: (tab: WebContents) => void): void; emit(event: string, ...args: unknown[]): boolean; lastFocusedWindowId?: number; tabs: Set<WebContents>; windows: Set<BrowserWindow>; tabToWindow: Map<WebContents, BrowserWindow>; getActiveTabOfCurrentWindow(): WebContents | undefined } };
   api: { browserAction: {
     actionMap: Map<string, Action>; getAction(id: string): Action; onUpdate(): void;
     handleCRXRequest(request: { url: string }): Response;
@@ -28,6 +28,22 @@ type Internals = {
     popup?: Popup;
   } };
 };
+/** 4.9 forgets a window when its last tab goes and observes it again when the next one is added:
+ * three more listeners on the window (focus, resized, closed) and another `windows.onCreated`,
+ * with nothing removed. After sixty web tabs opened and closed one at a time a window carried
+ * 200 listeners, and every focus or resize of it sent each extension sixty copies of the event.
+ * A window is announced once; it is the same window when its tabs come back. */
+export function observeWindowsOnce(store: { emit(event: string, ...args: unknown[]): boolean }): void {
+  const seen = new WeakSet<object>(), emit = store.emit.bind(store);
+  store.emit = (event, ...args) => {
+    const window = args[0];
+    if (event === 'window-added' && window && typeof window === 'object') {
+      if (seen.has(window)) return false;
+      seen.add(window);
+    }
+    return emit(event, ...args);
+  };
+}
 export class ExtensionHostBridge {
   private readonly internal: Internals;
   private popupTab?: WebContents;
@@ -41,6 +57,7 @@ export class ExtensionHostBridge {
     if (!(api?.browserAction?.actionMap instanceof Map) || typeof ctx?.router?.handle !== 'function') {
       throw Error('Review the extension host adapter for the installed library version.');
     }
+    if (typeof ctx.store?.emit === 'function') observeWindowsOnce(ctx.store);
     const original = ctx.router.onExtensionMessage.bind(ctx.router);
     ctx.router.onExtensionMessage = async (event, id, name, ...args) => {
       const url = event.type === 'frame' ? event.senderFrame?.url : event.serviceWorker?.scope;

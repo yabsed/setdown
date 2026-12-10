@@ -12,6 +12,7 @@ import { ExtensionHostBridge } from './extensions/host-bridge';
 import { ExtensionPermissions } from './extensions/extension-permissions';
 import { ExtensionNetwork } from './extensions/extension-network';
 import { ExtensionDownloads } from './extensions/extension-downloads';
+import { restoreExtensionStore, rewriteExtensionStore, type StorePage } from './extensions/extension-store';
 import type { BrowserDownloads } from './browser-downloads';
 import type { BrowserExtensionInfo } from '../../protocol/browser';
 
@@ -40,6 +41,7 @@ export class BrowserExtensions {
   private icons = new Map<string, string>();
   private registryLoaded = false;
   private modifying = Promise.resolve();
+  private tidying = false;
   constructor(private readonly session: Session, private readonly tab: (id: number) => WebContents | undefined,
     private readonly callbacks: ConstructorParameters<typeof ElectronChromeExtensions>[0],
     private readonly services: { downloads?: BrowserDownloads; changed?(): void; theme?(): import('../../core/preview/preview-preferences').PreviewThemeId } = {}) {}
@@ -92,11 +94,48 @@ export class BrowserExtensions {
           new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 250); }),
         ]);
         clearTimeout(timer);
-        if (ready) return;
+        if (ready) {
+          // Values written back after an interrupted rewrite are not the ones this page started from.
+          if (await this.restoreStore(extension.id, background)) return this.startBuiltin();
+          this.tidyStore(extension.id, background);
+          return;
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw Error('uBlock Origin could not start. Reload this tab to try again.');
+  }
+
+  private storeBackup(id: string) { return path.join(app.getPath('userData'), 'extension-store-backup', `${id}.jsonl`); }
+  private storePage(background: WebContents): StorePage { return { run: <T>(code: string) => background.mainFrame.executeJavaScript(code) as Promise<T> }; }
+
+  private async restoreStore(id: string, background: WebContents): Promise<boolean> {
+    // A page that restarts leaves its evaluation pending; the copy then waits for the next start.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const restored = await Promise.race([restoreExtensionStore(this.storePage(background), this.storeBackup(id)),
+        new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 30_000); })]);
+      if (restored) console.log('[extensions] wrote back the built-in extension\'s storage after an interrupted rewrite');
+      return restored;
+    } catch (error) { console.warn('[extensions] could not write back the built-in extension\'s storage:', error); return false; }
+    finally { clearTimeout(timer); }
+  }
+
+  /** Rewrites the built-in extension's storage directory when it has grown to several times
+   * what it holds (see extension-store.ts). After the first page load, not in its way. */
+  private tidyStore(id: string, background: WebContents): void {
+    const root = this.session.storagePath;
+    if (!root || this.tidying) return;
+    this.tidying = true;
+    const timer = setTimeout(() => {
+      if (background.isDestroyed() || this.extensionId !== id) { this.tidying = false; return; }
+      const mb = (bytes: number) => `${Math.round(bytes / 1048576)} MiB`;
+      void rewriteExtensionStore(this.storePage(background), path.join(root, 'Local Extension Settings', id), this.storeBackup(id))
+        .then(result => { if (result) console.log(`[extensions] rewrote the built-in extension's storage: ${mb(result.diskBefore)} on disk for ${mb(result.live)} in use, now ${mb(result.diskAfter)}`); },
+          error => console.warn('[extensions] could not rewrite the built-in extension\'s storage:', error))
+        .finally(() => { this.tidying = false; });
+    }, 4000);
+    timer.unref();
   }
 
   /** Staging tokens live only in memory, so a `.staging-*` directory that no

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ReadingPositionStore } from './reading-position-store';
@@ -54,6 +54,25 @@ describe('durable reading positions', () => {
     expect(store.get('/b', { mtimeMs: 4, size: 100 })).not.toHaveProperty('editorView');
     expect(store.get('/b', { mtimeMs: 4, size: 100 })).toMatchObject({ anchor: { sourceLine: 18 } });
     store.flush();
+  }));
+  it('writes when reading pauses, and at least every ten seconds of unbroken scrolling', () => run((file) => {
+    vi.useFakeTimers();
+    try {
+      const store = new ReadingPositionStore(file);
+      // A page that scrolls reports a position several times a second.
+      for (let step = 0; step < 30; step++) { store.save(record('/a.txt', 100 + step)); vi.advanceTimersByTime(300); }
+      expect(existsSync(file)).toBe(false);
+      for (let step = 30; step < 34; step++) { store.save(record('/a.txt', 100 + step)); vi.advanceTimersByTime(300); }
+      const first = statSync(file).mtimeMs;
+      expect(new ReadingPositionStore(file).get('/a.txt', { mtimeMs: 3, size: 100 })).toBeDefined();
+      // Then one change and a pause: written a second and a half later, and nothing after it.
+      store.save(record('/b.txt')); vi.advanceTimersByTime(1400);
+      expect(new ReadingPositionStore(file).get('/b.txt', { mtimeMs: 3, size: 100 })).toBeUndefined();
+      vi.advanceTimersByTime(200);
+      expect(new ReadingPositionStore(file).get('/b.txt', { mtimeMs: 3, size: 100 })).toBeDefined();
+      expect(statSync(file).mtimeMs).toBeGreaterThanOrEqual(first);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   }));
   it('treats corrupt or future history as empty', () => run((file) => {
     writeFileSync(file, '{broken');

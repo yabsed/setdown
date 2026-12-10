@@ -41,7 +41,8 @@ import { installVideoIpc } from './video/video-ipc';
 import { WindowRegistry } from './windows/window-registry';
 import { LanguageManager } from './language/language-manager';
 import { displayBackend, hasGlobalWindowPositions } from './windows/display-backend';
-import { MemoryMonitor } from './memory/memory-monitor';
+import { MemoryMonitor, pressureNote } from './memory/memory-monitor';
+import type { MemoryPressure } from '../core/memory/memory-policy';
 import { installX11Pinch } from './windows/x11-pinch';
 import { installPathPicker } from './dialogs/path-picker';
 import { FolderRequests, folderRequestFromArgs, requestsFromFileManagerCall, startFileManagerDbus } from './files/file-manager-launch';
@@ -118,12 +119,17 @@ const browsers: BrowserManager = new BrowserManager({ createWindow: () => window
   globalTabDragPointer: process.platform === 'linux' && ['', 'auto', 'x11'].includes(backend)
     && hasGlobalWindowPositions(process.platform, process.env, backend),
   openFile: (state, file) => documents.open(state, file), theme: () => themes.id });
-let lastPressure = 'normal';
-const memory = new MemoryMonitor(async (pressure, contexts) => {
+let lastPressure: MemoryPressure = 'normal', notedPressure: MemoryPressure = 'normal';
+const memory: MemoryMonitor = new MemoryMonitor(async (pressure, contexts) => {
   const moving = transfers.memoryProtectedIds();
   const protectedContexts = new Map([...contexts].map(([owner, context]) => [owner, { ...context, protected: [...context.protected, ...moving] }]));
   previews.reclaim(pressure, protectedContexts); renderer.reclaim(pressure); projectSearchRenderer.reclaim(pressure);
   await browsers.reclaim(pressure, contexts);
+  // A slow afternoon is diagnosed from this line: it says when the application started giving
+  // things up and what held the memory. A reclaim asked for by hand is not a change of level.
+  if (memory.snapshot.pressure !== notedPressure) {
+    console.log(pressureNote(notedPressure, memory.snapshot)); notedPressure = memory.snapshot.pressure;
+  }
   if (pressure !== lastPressure) {
     lastPressure = pressure;
     for (const state of registry.values) if (!state.window.isDestroyed()) state.window.webContents.send('memory:pressure', pressure);
@@ -315,7 +321,7 @@ else {
       const snapshot = await memory.sample();
       const mb = (bytes: number) => `${Math.round(bytes / 1048576)} MiB`;
       const answer = await dialog.showMessageBox(state.window, { title: 'Memory Usage', message: `Setdown: ${mb(snapshot.appBytes)} (${snapshot.metric})`,
-        detail: `Available: ${mb(snapshot.available)}\nApp budget: ${mb(snapshot.budget)}\nPressure: ${snapshot.pressure}\n`
+        detail: `Available: ${mb(snapshot.available)}\nApp budget: ${mb(snapshot.budget)}\nPressure: ${snapshot.pressure}${snapshot.cause ? ` (${snapshot.cause})` : ''}\n`
           + Object.entries(snapshot.resources).map(([key, value]) => `${key}: ${key.endsWith('Bytes') ? mb(value) : value}`).join('\n')
           + '\n\nInactive tabs can sleep automatically. Edited forms, media and visible tabs remain awake.',
         buttons: ['Close', 'Reclaim Inactive Resources'], defaultId: 0, cancelId: 0 });

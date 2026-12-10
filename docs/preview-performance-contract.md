@@ -96,6 +96,31 @@ sets and OS free memory. The soft application budget is 18% of usable memory,
 bounded to 768 MiB–3 GiB. Visible groups and in-flight preparation remain protected;
 this is a reclamation trigger, not a hard cap on active documents or websites.
 
+Pressure is a shortage of memory on the machine, not the size of the application
+(changed 2026-12-10). Moderate pressure is free memory under 12 % (at least 512 MiB)
+or a memory stall (`full avg10`) of 2; critical is under 5 % (at least 256 MiB) or a
+stall of 10. Being over the budget counts only once free memory is under 25 % (at
+least 1 GiB): it is then moderate pressure, and with low free memory and 1.35 times
+the budget it is critical. Budget pressure ends when free memory is back over 30 %
+or the application is under 80 % of its budget, after the same 30 seconds. Until
+then the budget alone was pressure. A few websites keep the application over 18 %
+of memory for as long as they are open, and pages that hold state are never put
+to sleep, so that pressure did not end: readers were given up after two minutes,
+the render worker after one, no spare reader was kept, and every return to a tab
+prepared it again. A recorded session had 2.81 GiB against a 2.41 GiB budget with
+4.38 GiB free and no reader, spare or worker left; a live one crossed the budget
+38 minutes after start with 8.5 GiB free. Measured on the same documents and
+pages, a return to a reader took 69–95 ms and to a web page 41–72 ms without
+pressure, and 223–513 ms and 152–337 ms with it (the web page loads again).
+`memory-policy.test.ts` holds the recorded case and both limits. Each change of
+level is written to the log with what was short and the largest processes
+(`pressureNote`), and the Memory Usage dialog names the cause.
+
+Under pressure the monitor samples every three seconds; the per-process
+measurement (a walk over every process's page tables, about 0.14 s of processor
+for 1.5 GiB) is reused for up to nine seconds, and free memory and stalls are
+read every time. A snapshot asked for by the window or a test measures afresh.
+
 Inactive native Markdown and Git readers can be discarded after 10 minutes,
 2 minutes under moderate pressure, or 30 seconds under critical pressure. Git's
 two buffers share protection. Renderer cache metadata is invalidated when a view

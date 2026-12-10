@@ -235,6 +235,26 @@ test('document zoom survives a disk round trip without coupling open tabs or tru
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('the remembered zoom of files is a bounded history, most recent kept', () => {
+  const zoom = new WorkspaceZoom(), limit = WorkspaceZoom.DOCUMENT_LIMIT;
+  zoom.context(1, ['a'], 'a', { a: '/first.md' });
+  zoom.changeTab('a', 1);
+  for (let index = 0; index < limit + 5; index++) zoom.context(1, ['a'], 'a', { a: `/file-${index}.md` });
+  const files = Object.keys(zoom.settings.documents);
+  assert.equal(files.length, limit);
+  assert.equal(files.includes('/first.md'), false);
+  assert.equal(files.at(-1), `/file-${limit + 4}.md`);
+  // A file shown again moves to the recent end and is not the next one dropped.
+  zoom.context(1, ['a'], 'a', { a: `/file-10.md` });
+  zoom.context(1, ['a'], 'a', { a: '/another.md' });
+  assert.equal(Object.keys(zoom.settings.documents).at(-1), '/another.md');
+  assert.equal(zoom.settings.documents['/file-10.md'], 110);
+  const restored = new WorkspaceZoom();
+  restored.restore({ documents: Object.fromEntries(Array.from({ length: limit + 50 }, (_, index) => [`/old-${index}.md`, 90])) });
+  assert.equal(Object.keys(restored.settings.documents).length, limit);
+  assert.equal(restored.settings.documents[`/old-${limit + 49}.md`], 90);
+});
+
 test('shell/front/back/another window use one scale', () => {
   const zoom = new WorkspaceZoom(); const views = [1, 2, 3, 4].map(target);
   views.forEach(view => zoom.track(view)); zoom.change(1);
