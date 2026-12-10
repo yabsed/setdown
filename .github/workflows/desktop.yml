@@ -22,7 +22,7 @@ jobs:
     name: Tests, typecheck and build
     if: inputs.channel == 'none'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -75,6 +75,20 @@ jobs:
         run: git submodule update --init -- vendor/darkreader
       - name: CI policy, test inventory and build adapters
         run: npm run test:tooling
+      # The build also makes the video engine (tooling/media-build) from vendor/mpv and vendor/ffmpeg
+      # and starts it once, which needs the libraries it loads on the user's computer.
+      - name: Prepare the video engine build
+        id: media
+        run: |
+          git submodule update --init --depth 1 -- vendor/mpv vendor/ffmpeg
+          sudo apt-get install --no-install-recommends -y libegl1 libgbm1 libdrm2 libva2 libva-drm2 libpulse0 libharfbuzz0b libfribidi0
+          echo "key=$(basename "$(tooling/media-build/build.sh --print-dir)")" >> "$GITHUB_OUTPUT"
+      # The key covers the recipe and the mpv and FFmpeg commits; FFmpeg is compiled again only when one changes.
+      - name: Cache the video engine
+        uses: actions/cache@v6
+        with:
+          path: target/media/${{ steps.media.outputs.key }}
+          key: media-${{ runner.os }}-${{ steps.media.outputs.key }}
       - run: npm run build
 
   installers:

@@ -69,6 +69,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y rpm build-essential clang cmake pkg-config libfontconfig1-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libssl-dev
+      # The Linux build also makes the video engine (tooling/media-build) from vendor/mpv and vendor/ffmpeg
+      # and starts it once, which needs the libraries it loads on the user's computer.
+      - name: Prepare the video engine build
+        if: runner.os == 'Linux'
+        run: |
+          git submodule update --init --depth 1 -- vendor/mpv vendor/ffmpeg
+          sudo apt-get install --no-install-recommends -y libegl1 libgbm1 libdrm2 libva2 libva-drm2 libpulse0 libharfbuzz0b libfribidi0
       - name: Prepare pinned Zed language host
         run: |
           git submodule update --init --depth 1 -- vendor/zed

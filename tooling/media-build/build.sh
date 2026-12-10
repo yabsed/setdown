@@ -9,6 +9,12 @@
 set -euo pipefail
 recipe=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$recipe/../.." && pwd)
+# A submodule that is not checked out is an empty directory: git would answer with this repository's own commit
+# and the container would find nothing to build.
+if [[ ! -f "$root/vendor/mpv/meson.build" || ! -f "$root/vendor/ffmpeg/configure" ]]; then
+  echo "vendor/mpv and vendor/ffmpeg are not checked out: git submodule update --init --depth 1 -- vendor/mpv vendor/ffmpeg" >&2
+  exit 1
+fi
 mpv_commit=$(git -C "$root/vendor/mpv" rev-parse HEAD)
 ffmpeg_commit=$(git -C "$root/vendor/ffmpeg" rev-parse HEAD)
 image_key=$(sha256sum "$recipe/Containerfile" | cut -c1-12)
